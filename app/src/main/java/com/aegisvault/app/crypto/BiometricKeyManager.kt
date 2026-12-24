@@ -262,18 +262,43 @@ object BiometricKeyManager : BiometricKeyDeleter {
         BiometricSelfTestProbeResult.Failed(
           "Biometric-bound key allowed encryption without authentication.",
         )
-      } catch (_: UserNotAuthenticatedException) {
-        BiometricSelfTestProbeResult.Passed(backingLabel)
-      } catch (_: Exception) {
-        BiometricSelfTestProbeResult.Skipped(
-          "Device keystore rejected unauthenticated cipher initialization before auth check.",
-        )
+      } catch (t: Throwable) {
+        classifyProbeException(t, backingLabel)
       } finally {
         MemoryWipe.zero(probeData)
       }
     } finally {
       deleteAliasQuietly(tempAlias)
     }
+  }
+
+  internal fun classifyProbeException(
+    throwable: Throwable,
+    backingLabel: String,
+  ): BiometricSelfTestProbeResult {
+    if (isUserNotAuthenticatedError(throwable)) {
+      return BiometricSelfTestProbeResult.Passed(backingLabel)
+    }
+    return BiometricSelfTestProbeResult.Skipped(
+      "Device keystore rejected unauthenticated cipher use with an unrecognized error (${throwable::class.java.simpleName}).",
+    )
+  }
+
+  internal fun isUserNotAuthenticatedError(throwable: Throwable): Boolean {
+    if (throwable is UserNotAuthenticatedException) return true
+    if (throwable is javax.crypto.IllegalBlockSizeException) {
+      var cause: Throwable? = throwable
+      var depth = 0
+      while (cause != null && depth < 6) {
+        val msg = cause.message?.lowercase().orEmpty()
+        if (cause is UserNotAuthenticatedException || msg.contains("key user not authenticated")) {
+          return true
+        }
+        cause = cause.cause
+        depth++
+      }
+    }
+    return false
   }
 
   private fun generateVerifiedHardwareKey(alias: String): Pair<SecretKey, String>? {

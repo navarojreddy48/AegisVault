@@ -15,6 +15,7 @@ import com.aegisvault.app.vault.PassphraseValidationResult
 import com.aegisvault.app.vault.PassphraseValidator
 import com.aegisvault.app.vault.VaultBackupManager
 import com.aegisvault.app.vault.VaultRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +45,7 @@ data class RestoreVaultUiState(
   val strength: PassphraseStrength = PassphraseStrength.TOO_SHORT,
   val restoreProgress: BackupProgress? = null,
   val errorRes: Int? = null,
+  val hasUnfinishedSetup: Boolean = false,
 )
 
 class RestoreVaultViewModel(
@@ -54,8 +56,8 @@ class RestoreVaultViewModel(
 
   private var selectedBackupUri: Uri? = null
 
-  fun syncVaultExists(exists: Boolean) {
-    _uiState.update { it.copy(vaultAlreadyExists = exists) }
+  fun syncVaultExists(exists: Boolean, unfinishedSetup: Boolean = false) {
+    _uiState.update { it.copy(vaultAlreadyExists = exists, hasUnfinishedSetup = unfinishedSetup) }
   }
 
   fun onBackupFileSelected(uri: Uri) {
@@ -116,11 +118,18 @@ class RestoreVaultViewModel(
           is BackupResult.Failure -> {
             val errRes = when (result.error) {
               BackupError.WRONG_RECOVERY_CODE -> R.string.restore_error_wrong_code
+              BackupError.IO_ERROR -> R.string.backup_test_open_failed
               else -> R.string.restore_error_corrupt
             }
             _uiState.update { it.copy(isInspecting = false, errorRes = errRes) }
           }
         }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        _uiState.update { it.copy(isInspecting = false, errorRes = R.string.backup_test_open_failed) }
+      } catch (_: OutOfMemoryError) {
+        _uiState.update { it.copy(isInspecting = false, errorRes = R.string.backup_test_open_failed) }
       } finally {
         MemoryWipe.zero(codeChars)
       }
@@ -153,12 +162,25 @@ class RestoreVaultViewModel(
     _uiState.update { it.copy(showPassphrase = !it.showPassphrase) }
   }
 
-  fun startRestore(contentResolver: ContentResolver, repository: VaultRepository) {
+  fun startRestore(
+    contentResolver: ContentResolver,
+    repository: VaultRepository,
+    onRestoreRunningChanged: (Boolean) -> Unit = {},
+  ) {
     if (repository.vaultExists()) {
       _uiState.update { it.copy(vaultAlreadyExists = true, errorRes = R.string.restore_error_exists) }
       return
     }
-    val uri = selectedBackupUri ?: return
+    val uri = selectedBackupUri ?: run {
+      _uiState.update {
+        it.copy(
+          step = RestoreStep.PICK_FILE,
+          hasSelectedFile = false,
+          errorRes = R.string.backup_test_open_failed,
+        )
+      }
+      return
+    }
     val state = _uiState.value
     if (state.step == RestoreStep.RESTORING) return
 
@@ -187,6 +209,7 @@ class RestoreVaultViewModel(
         errorRes = null,
       )
     }
+    onRestoreRunningChanged(true)
 
     viewModelScope.launch {
       try {
@@ -221,20 +244,33 @@ class RestoreVaultViewModel(
               BackupError.CORRUPTED_OR_INVALID_BACKUP -> R.string.restore_error_corrupt
               else -> R.string.restore_error_io
             }
-            _uiState.update {
-              it.copy(
-                step = RestoreStep.SET_PASSPHRASE,
-                restoreProgress = null,
-                errorRes = errRes,
-                vaultAlreadyExists = result.error == BackupError.VAULT_ALREADY_EXISTS,
-              )
-            }
+            handleRestoreFailure(errRes, vaultExists = result.error == BackupError.VAULT_ALREADY_EXISTS)
           }
         }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        handleRestoreFailure(R.string.restore_error_io, vaultExists = false)
+      } catch (_: OutOfMemoryError) {
+        handleRestoreFailure(R.string.restore_error_io, vaultExists = false)
       } finally {
+        onRestoreRunningChanged(false)
         MemoryWipe.zero(codeChars)
         MemoryWipe.zero(passChars)
       }
+    }
+  }
+
+  private fun handleRestoreFailure(errRes: Int, vaultExists: Boolean) {
+    _uiState.update { current ->
+      val missingInputs = selectedBackupUri == null || current.recoveryCodeInput.isBlank()
+      current.copy(
+        step = if (missingInputs) RestoreStep.PICK_FILE else RestoreStep.SET_PASSPHRASE,
+        hasSelectedFile = !missingInputs && current.hasSelectedFile,
+        restoreProgress = null,
+        errorRes = errRes,
+        vaultAlreadyExists = vaultExists,
+      )
     }
   }
 

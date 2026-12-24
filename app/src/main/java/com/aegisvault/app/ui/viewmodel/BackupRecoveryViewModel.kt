@@ -19,6 +19,7 @@ import com.aegisvault.app.vault.VaultSession
 import com.aegisvault.app.vault.VaultSessionManager
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +59,7 @@ data class BackupRecoveryUiState(
   val testRestoreErrorRes: Int? = null,
   val testRestorePreview: BackupPreview? = null,
   val testRestoreSucceeded: Boolean = false,
+  val testRestoreOtherVault: Boolean = false,
   // New recovery code state
   val rotateStep: RotateRecoveryStep = RotateRecoveryStep.NONE,
   val rotatePassphraseInput: String = "",
@@ -127,7 +129,7 @@ class BackupRecoveryViewModel(
         val result = backupManager.createAndVerifyBackupAsync(
           repository = repository,
           session = session,
-          outputStreamProvider = { contentResolver.openOutputStream(uri, "w") },
+          outputStreamProvider = { com.aegisvault.app.platform.openTruncatingOutputStream(contentResolver, uri) },
           verifyInputStreamProvider = { contentResolver.openInputStream(uri) },
           isCancelled = { backupCancelled.get() || !isStillValid(session, epoch) },
           onProgress = { progress ->
@@ -171,6 +173,8 @@ class BackupRecoveryViewModel(
             }
           }
         }
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Exception) {
         val deleted = deleteDocumentQuietly(contentResolver, uri)
         if (!isStillValid(session, epoch)) return@launch
@@ -218,6 +222,7 @@ class BackupRecoveryViewModel(
         testRestoreErrorRes = null,
         testRestorePreview = null,
         testRestoreSucceeded = false,
+        testRestoreOtherVault = false,
         testRestoreProgress = null,
       )
     }
@@ -266,7 +271,22 @@ class BackupRecoveryViewModel(
         testRestoreErrorRes = null,
         testRestoreProgress = BackupProgress(0, 0, isVerifying = true),
         testRestoreSucceeded = false,
+        testRestoreOtherVault = false,
       )
+    }
+
+    val expectedVaultId = try {
+      session.copyVaultId()
+    } catch (_: IllegalStateException) {
+      _uiState.update {
+        it.copy(
+          testRestoreStep = TestRestoreStep.ENTER_CODE,
+          testRestoreProgress = null,
+          testRestoreErrorRes = R.string.backup_test_failed,
+        )
+      }
+      MemoryWipe.zero(codeChars)
+      return
     }
 
     viewModelScope.launch {
@@ -274,6 +294,7 @@ class BackupRecoveryViewModel(
         val result = backupManager.verifyBackupForTestRestoreAsync(
           inputStreamProvider = { contentResolver.openInputStream(uri) },
           recoveryCodeInput = codeChars,
+          expectedVaultId = expectedVaultId,
           isCancelled = { testRestoreCancelled.get() || !isStillValid(session, epoch) },
           onProgress = { progress ->
             if (isStillValid(session, epoch)) {
@@ -284,6 +305,23 @@ class BackupRecoveryViewModel(
         if (!isStillValid(session, epoch)) return@launch
         when (result) {
           is BackupResult.Success -> {
+            if (result.value.belongsToOtherVault) {
+              // Valid backup, but belongs to another vault: do NOT record last test date.
+              pendingTestUri = null
+              _uiState.update {
+                it.copy(
+                  testRestoreStep = TestRestoreStep.NONE,
+                  testRecoveryInput = "",
+                  showTestRecoveryInput = false,
+                  testRestoreProgress = null,
+                  testRestorePreview = result.value,
+                  testRestoreSucceeded = false,
+                  testRestoreOtherVault = true,
+                  testRestoreErrorRes = R.string.backup_test_other_vault,
+                )
+              }
+              return@launch
+            }
             val now = System.currentTimeMillis()
             val saved = withContext(Dispatchers.IO) {
               backupManager.saveLastTestRestoreTimestamp(session, repository.vaultDirForBackup(), now)
@@ -299,6 +337,7 @@ class BackupRecoveryViewModel(
                 testRestoreProgress = null,
                 testRestorePreview = result.value,
                 testRestoreSucceeded = true,
+                testRestoreOtherVault = false,
                 testRestoreErrorRes = null,
               )
             }
@@ -306,6 +345,7 @@ class BackupRecoveryViewModel(
           is BackupResult.Failure -> {
             val errRes = when (result.error) {
               BackupError.WRONG_RECOVERY_CODE -> R.string.backup_test_wrong_code
+              BackupError.IO_ERROR -> R.string.backup_test_open_failed
               else -> R.string.backup_test_failed
             }
             _uiState.update {
@@ -314,8 +354,35 @@ class BackupRecoveryViewModel(
                 testRestoreProgress = null,
                 testRestoreErrorRes = errRes,
                 testRestoreSucceeded = false,
+                testRestoreOtherVault = false,
               )
             }
+          }
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        if (isStillValid(session, epoch)) {
+          _uiState.update {
+            it.copy(
+              testRestoreStep = TestRestoreStep.ENTER_CODE,
+              testRestoreProgress = null,
+              testRestoreErrorRes = R.string.backup_test_open_failed,
+              testRestoreSucceeded = false,
+              testRestoreOtherVault = false,
+            )
+          }
+        }
+      } catch (_: OutOfMemoryError) {
+        if (isStillValid(session, epoch)) {
+          _uiState.update {
+            it.copy(
+              testRestoreStep = TestRestoreStep.ENTER_CODE,
+              testRestoreProgress = null,
+              testRestoreErrorRes = R.string.backup_test_open_failed,
+              testRestoreSucceeded = false,
+              testRestoreOtherVault = false,
+            )
           }
         }
       } finally {

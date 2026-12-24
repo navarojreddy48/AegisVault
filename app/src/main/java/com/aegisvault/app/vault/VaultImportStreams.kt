@@ -148,6 +148,26 @@ internal object ItemNameSanitizer {
     return truncateUtf8(filtered, VaultConstants.MAX_ITEM_NAME_BYTES)
   }
 
+  /**
+   * Sanitizes note display titles by replacing `/` and `\` with `-` instead of discarding text
+   * before separators. Imported file names continue using [sanitize].
+   */
+  fun sanitizeNoteTitle(rawTitle: String?, fallback: String): String {
+    if (rawTitle.isNullOrBlank()) return fallback
+    val filtered = buildString(rawTitle.length) {
+      for (ch in rawTitle) {
+        when {
+          ch == '/' || ch == '\\' -> append('-')
+          !ch.isISOControl() -> append(ch)
+        }
+      }
+    }.trim()
+    if (filtered.isEmpty() || filtered == "." || filtered == "..") {
+      return fallback
+    }
+    return truncateUtf8(filtered, VaultConstants.MAX_ITEM_NAME_BYTES)
+  }
+
   fun isValidRename(name: String): Boolean {
     val trimmed = name.trim()
     if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") return false

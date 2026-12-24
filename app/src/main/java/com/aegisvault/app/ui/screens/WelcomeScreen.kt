@@ -35,8 +35,21 @@ import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.components.InterfaceScaffoldNotice
 import com.aegisvault.app.ui.components.OfflineBadge
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Icon
+
 @Composable
 fun WelcomeScreen(
+  hasUnfinishedSetup: Boolean = false,
+  showRemoveUnfinishedDialog: Boolean = false,
+  removeUnfinishedError: Boolean = false,
+  onRequestRemoveUnfinishedSetup: () -> Unit = {},
+  onDismissRemoveUnfinishedSetup: () -> Unit = {},
+  onConfirmRemoveUnfinishedSetup: () -> Unit = {},
   onCreateVaultClick: () -> Unit,
   onUnlockClick: () -> Unit,
   onRestoreBackupClick: () -> Unit,
@@ -84,6 +97,62 @@ fun WelcomeScreen(
               style = MaterialTheme.typography.bodyLarge,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+          }
+
+          if (hasUnfinishedSetup) {
+            Surface(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("welcome_unfinished_setup_card"),
+              shape = MaterialTheme.shapes.medium,
+              color = MaterialTheme.colorScheme.errorContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+            ) {
+              Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                  Text(
+                    text = stringResource(R.string.welcome_unfinished_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+                Text(
+                  text = stringResource(R.string.welcome_unfinished_body),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                if (removeUnfinishedError) {
+                  Text(
+                    text = stringResource(R.string.welcome_unfinished_remove_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                }
+                OutlinedButton(
+                  onClick = onRequestRemoveUnfinishedSetup,
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("welcome_remove_unfinished_button"),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
+                ) {
+                  Text(
+                    text = stringResource(R.string.welcome_unfinished_remove_action),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+              }
+            }
           }
 
           InterfaceScaffoldNotice()
@@ -163,5 +232,29 @@ fun WelcomeScreen(
         }
       }
     }
+  }
+
+  if (showRemoveUnfinishedDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissRemoveUnfinishedSetup,
+      title = { Text(text = stringResource(R.string.welcome_unfinished_dialog_title)) },
+      text = { Text(text = stringResource(R.string.welcome_unfinished_dialog_body)) },
+      confirmButton = {
+        TextButton(
+          onClick = onConfirmRemoveUnfinishedSetup,
+          modifier = Modifier.testTag("welcome_confirm_remove_unfinished_button"),
+        ) {
+          Text(
+            text = stringResource(R.string.welcome_unfinished_dialog_confirm),
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = onDismissRemoveUnfinishedSetup) {
+          Text(text = stringResource(R.string.action_cancel))
+        }
+      },
+    )
   }
 }

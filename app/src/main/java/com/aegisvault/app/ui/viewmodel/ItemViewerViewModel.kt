@@ -382,12 +382,24 @@ class ItemViewerViewModel : ViewModel() {
     repository: VaultRepository,
     session: VaultSession,
   ) {
-    val item = _uiState.value.item ?: return
-    if (exportAuthorizedItemId != item.objectFileName()) {
-      exportAuthorizedItemId = null
+    val item = _uiState.value.item
+    val authorizedId = exportAuthorizedItemId
+    exportAuthorizedItemId = null
+    if (item == null || authorizedId != item.objectFileName()) {
+      viewModelScope.launch {
+        val deleted = withContext(Dispatchers.IO) { tryDeleteDocument(contentResolver, uri) }
+        _uiState.update {
+          it.copy(
+            export = ExportUiState(
+              step = ExportDialogStep.NONE,
+              statusMessageRes = if (deleted) R.string.export_refused_deleted else R.string.export_refused_manual_delete,
+              statusIsError = true,
+            ),
+          )
+        }
+      }
       return
     }
-    exportAuthorizedItemId = null
     _uiState.update {
       it.copy(export = ExportUiState(step = ExportDialogStep.EXPORTING))
     }
@@ -395,8 +407,7 @@ class ItemViewerViewModel : ViewModel() {
     viewModelScope.launch {
       val outcome = withContext(Dispatchers.IO) {
         try {
-          val stream = contentResolver.openOutputStream(uri, "w")
-            ?: throw IOException("Unable to open destination stream.")
+          val stream = com.aegisvault.app.platform.openTruncatingOutputStream(contentResolver, uri)
           val result = stream.use { out ->
             repository.writeVerifiedExportAsync(session, item, out)
           }
@@ -421,6 +432,12 @@ class ItemViewerViewModel : ViewModel() {
             if (deleted) R.string.export_failed_deleted else R.string.export_failed_manual_delete,
             true,
           )
+        } catch (_: Exception) {
+          val deleted = tryDeleteDocument(contentResolver, uri)
+          Pair(
+            if (deleted) R.string.export_failed_deleted else R.string.export_failed_manual_delete,
+            true,
+          )
         }
       }
       if (!session.isActive) {
@@ -436,6 +453,19 @@ class ItemViewerViewModel : ViewModel() {
           ),
         )
       }
+    }
+  }
+
+  fun showExportLostMessage(deletedEmptyDocument: Boolean) {
+    exportAuthorizedItemId = null
+    _uiState.update {
+      it.copy(
+        export = ExportUiState(
+          step = ExportDialogStep.NONE,
+          statusMessageRes = if (deletedEmptyDocument) R.string.export_refused_deleted else R.string.export_refused_manual_delete,
+          statusIsError = true,
+        ),
+      )
     }
   }
 

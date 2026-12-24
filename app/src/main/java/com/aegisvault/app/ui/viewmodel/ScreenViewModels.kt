@@ -58,6 +58,7 @@ enum class CreateVaultError {
   RECOVERY_VERIFY_MISMATCH,
   VAULT_ALREADY_EXISTS,
   INTERRUPTED_RESTART,
+  CREATED_LOCKED_AFTER_BACKGROUND,
 }
 
 class CreateVaultViewModel : ViewModel() {
@@ -68,6 +69,10 @@ class CreateVaultViewModel : ViewModel() {
   private var recoveryCodeChars: CharArray? = null
   private var createAttemptEpoch: Long? = null
   private var sessionManagerRef: com.aegisvault.app.vault.VaultSessionManager? = null
+  @Volatile
+  private var isCommitting: Boolean = false
+  @Volatile
+  private var interruptedDuringCommit: Boolean = false
 
   fun updatePassphrase(value: String) {
     _uiState.update {
@@ -238,12 +243,29 @@ class CreateVaultViewModel : ViewModel() {
       return
     }
 
+    isCommitting = true
+    interruptedDuringCommit = false
     _uiState.update { it.copy(isWorking = true, errorType = null) }
     viewModelScope.launch {
-      val commitResult = repository.commitPreparedVaultAsync(prepared)
+      val commitResult = try {
+        repository.commitPreparedVaultAsync(prepared)
+      } finally {
+        isCommitting = false
+      }
+      val wasInterrupted = interruptedDuringCommit
+      interruptedDuringCommit = false
       when (commitResult) {
         is VaultOperationResult.Success -> {
           val session = commitResult.value
+          if (wasInterrupted) {
+            // Vault was fully written and verified; keep it, lock the session, and tell user to unlock.
+            session.lock()
+            prepared.wipe(lockSession = false)
+            preparedVault = null
+            clearSensitiveState(lockPendingSession = false)
+            _uiState.value = CreateVaultUiState(errorType = CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND)
+            return@launch
+          }
           if (manager != null) {
             val started = manager.startSession(
               session = session,
@@ -251,13 +273,13 @@ class CreateVaultViewModel : ViewModel() {
               attemptEpoch = epoch,
             )
             if (!started) {
-              // startSession already locked the session.
+              // Vault was written to disk and startSession already locked the session.
               prepared.wipe(lockSession = false)
               preparedVault = null
               MemoryWipe.zero(recoveryCodeChars)
               recoveryCodeChars = null
               createAttemptEpoch = null
-              _uiState.value = CreateVaultUiState(errorType = CreateVaultError.INTERRUPTED_RESTART)
+              _uiState.value = CreateVaultUiState(errorType = CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND)
               return@launch
             }
           }
@@ -267,10 +289,10 @@ class CreateVaultViewModel : ViewModel() {
           onCompleted(session)
         }
         is VaultOperationResult.Failure -> {
-          val err = if (commitResult.error == VaultError.VAULT_ALREADY_EXISTS) {
-            CreateVaultError.VAULT_ALREADY_EXISTS
-          } else {
-            CreateVaultError.CREATE_FAILED
+          val err = when {
+            wasInterrupted -> CreateVaultError.INTERRUPTED_RESTART
+            commitResult.error == VaultError.VAULT_ALREADY_EXISTS -> CreateVaultError.VAULT_ALREADY_EXISTS
+            else -> CreateVaultError.CREATE_FAILED
           }
           clearSensitiveState(lockPendingSession = true)
           _uiState.update { it.copy(isWorking = false, errorType = err) }
@@ -281,11 +303,20 @@ class CreateVaultViewModel : ViewModel() {
 
   /**
    * Called when the app leaves the foreground, screen turns off, or inactivity timeout fires
-   * while vault creation is active. Wipes all pending keys, recovery code, and passphrases
-   * without writing anything to disk, and returns to ENTER_PASSPHRASE.
+   * while vault creation is active. If a commit is currently writing to disk, defers the wipe
+   * without blocking the main thread so the header is never damaged and waits for the commit
+   * outcome to show the right message.
    */
   fun onSetupInterrupted() {
     sessionManagerRef?.endPendingCreation()
+    if (isCommitting) {
+      interruptedDuringCommit = true
+      preparedVault?.wipe(lockSession = false)
+      MemoryWipe.zero(recoveryCodeChars)
+      recoveryCodeChars = null
+      createAttemptEpoch = null
+      return
+    }
     preparedVault?.wipe(lockSession = true)
     preparedVault = null
     MemoryWipe.zero(recoveryCodeChars)
@@ -853,9 +884,39 @@ class PassphraseUpdateViewModel : ViewModel() {
 
 data class PlaceholderScreenUiState(
   val isLocked: Boolean = true,
+  val hasUnfinishedSetup: Boolean = false,
+  val showRemoveUnfinishedDialog: Boolean = false,
+  val removeUnfinishedError: Boolean = false,
 )
 
 class WelcomeViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(PlaceholderScreenUiState())
   val uiState: StateFlow<PlaceholderScreenUiState> = _uiState.asStateFlow()
+
+  fun syncUnfinishedSetup(repository: VaultRepository) {
+    _uiState.update {
+      it.copy(
+        hasUnfinishedSetup = repository.hasUnfinishedSetupArtifacts(),
+      )
+    }
+  }
+
+  fun requestRemoveUnfinishedSetup() {
+    _uiState.update { it.copy(showRemoveUnfinishedDialog = true, removeUnfinishedError = false) }
+  }
+
+  fun dismissRemoveUnfinishedSetup() {
+    _uiState.update { it.copy(showRemoveUnfinishedDialog = false) }
+  }
+
+  fun confirmRemoveUnfinishedSetup(repository: VaultRepository) {
+    val removed = repository.removeUnfinishedSetup()
+    _uiState.update {
+      it.copy(
+        showRemoveUnfinishedDialog = false,
+        hasUnfinishedSetup = repository.hasUnfinishedSetupArtifacts(),
+        removeUnfinishedError = !removed,
+      )
+    }
+  }
 }

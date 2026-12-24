@@ -236,12 +236,17 @@ private fun EnterPassphraseStep(
       CreateVaultError.MISMATCH -> stringResource(R.string.create_vault_mismatch)
       CreateVaultError.VAULT_ALREADY_EXISTS -> stringResource(R.string.create_vault_already_exists)
       CreateVaultError.INTERRUPTED_RESTART -> stringResource(R.string.create_vault_interrupted_restart)
+      CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND -> stringResource(R.string.create_vault_created_locked)
       else -> stringResource(R.string.create_vault_error_generic)
     }
     Text(
       text = message,
       style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.error,
+      color = if (error == CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND) {
+        MaterialTheme.colorScheme.secondary
+      } else {
+        MaterialTheme.colorScheme.error
+      },
     )
   }
 

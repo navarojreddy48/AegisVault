@@ -96,10 +96,70 @@ class VaultRepository(
     val session: VaultSession,
     val recoveryCodeChars: CharArray,
   ) {
+    private val lifecycleLock = Any()
+    private var commitInProgress = false
+    private var commitSucceeded = false
+    private var wiped = false
+    private var deferredWipeRequested = false
+    private var deferredWipeLockSession = false
+
+    internal fun beginCommit(): ByteArray? = synchronized(lifecycleLock) {
+      if (wiped || commitInProgress || !session.isActive) return null
+      commitInProgress = true
+      try {
+        header.encode()
+      } catch (_: Exception) {
+        commitInProgress = false
+        null
+      }
+    }
+
+    internal fun finishCommit(succeeded: Boolean) {
+      val runDeferredWipe: Boolean
+      val lockAfter: Boolean
+      synchronized(lifecycleLock) {
+        commitInProgress = false
+        commitSucceeded = succeeded
+        runDeferredWipe = deferredWipeRequested
+        lockAfter = deferredWipeLockSession
+        if (runDeferredWipe) {
+          wiped = true
+          deferredWipeRequested = false
+          deferredWipeLockSession = false
+        }
+      }
+      if (runDeferredWipe) {
+        MemoryWipe.zero(recoveryCodeChars)
+        header.argon2Parameters.wipeSalt()
+        if (lockAfter && !succeeded) {
+          session.lock()
+        }
+      }
+    }
+
+    internal fun wasWipeRequestedDuringCommit(): Boolean = synchronized(lifecycleLock) {
+      wiped && !commitInProgress
+    }
+
     fun wipe(lockSession: Boolean = true) {
+      val shouldLockNow: Boolean
+      synchronized(lifecycleLock) {
+        if (commitInProgress) {
+          // Defer wipe until the commit finishes so we never zero the salt mid-encode or block main thread.
+          deferredWipeRequested = true
+          deferredWipeLockSession = deferredWipeLockSession || lockSession
+          return
+        }
+        if (wiped) {
+          shouldLockNow = lockSession && !commitSucceeded
+        } else {
+          wiped = true
+          shouldLockNow = lockSession
+        }
+      }
       MemoryWipe.zero(recoveryCodeChars)
       header.argon2Parameters.wipeSalt()
-      if (lockSession) {
+      if (shouldLockNow) {
         session.lock()
       }
     }
@@ -215,12 +275,9 @@ class VaultRepository(
   fun commitPreparedVault(prepared: PreparedVault): VaultOperationResult<VaultSession> =
     synchronized(headerLock) {
       synchronized(indexLock) {
-        if (!prepared.session.isActive) {
-          return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
-        }
-        if (hasExistingVaultArtifacts()) {
-          return@synchronized VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
-        }
+        // Encode complete header bytes BEFORE writing any file and guard against concurrent wipe.
+        val headerBytes = prepared.beginCommit()
+          ?: return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
 
         var createdVaultDir = false
         var createdObjectsDir = false
@@ -228,6 +285,12 @@ class VaultRepository(
         var wroteHeader = false
         var succeeded = false
         try {
+          if (!prepared.session.isActive) {
+            return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+          }
+          if (hasExistingVaultArtifacts()) {
+            return@synchronized VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
+          }
           if (!vaultDir.exists()) {
             if (!vaultDir.mkdirs()) {
               return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
@@ -254,21 +317,25 @@ class VaultRepository(
           }
           wroteIndex = true
 
-          // Write header LAST as the commit point.
-          AtomicFileWriter.writeAtomically(headerFile, prepared.header.encode())
+          // Write pre-encoded header LAST as the commit point.
+          AtomicFileWriter.writeAtomically(headerFile, headerBytes)
           wroteHeader = true
           succeeded = true
           recordPassphraseTypedNow()
           VaultOperationResult.Success(prepared.session)
         } catch (_: IOException) {
           VaultOperationResult.Failure(VaultError.IO_ERROR)
+        } catch (_: IllegalStateException) {
+          VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
         } finally {
+          MemoryWipe.zero(headerBytes)
           if (!succeeded) {
             if (wroteHeader && headerFile.exists()) headerFile.delete()
             if (wroteIndex && indexFile.exists()) indexFile.delete()
             if (createdObjectsDir && objectsDir.exists()) objectsDir.delete()
             if (createdVaultDir && vaultDir.exists()) vaultDir.delete()
           }
+          prepared.finishCommit(succeeded)
         }
       }
     }
@@ -308,6 +375,54 @@ class VaultRepository(
       if (children != null && children.isNotEmpty()) return true
     }
     return false
+  }
+
+  /**
+   * True ONLY when there is no header file and no files inside `objects/`, yet leftover files
+   * (such as an `index` or temp file from an interrupted setup) remain in `vaultDir`.
+   */
+  fun hasUnfinishedSetupArtifacts(): Boolean {
+    if (headerFile.exists()) return false
+    if (objectsDir.exists() && objectsDir.isDirectory) {
+      val objChildren = objectsDir.listFiles() ?: return false
+      if (objChildren.isNotEmpty()) return false
+    }
+    if (!vaultDir.exists() || !vaultDir.isDirectory) return false
+    val entries = vaultDir.listFiles() ?: return false
+    return entries.any { entry ->
+      entry.isFile && entry.name != VaultConstants.HEADER_FILE_NAME
+    }
+  }
+
+  /**
+   * Removes leftover files from an interrupted vault creation. Strictly refuses to delete
+   * anything if a `header` file or any file inside `objects/` exists.
+   */
+  fun removeUnfinishedSetup(): Boolean = synchronized(headerLock) {
+    synchronized(indexLock) {
+      if (!hasUnfinishedSetupArtifacts()) return@synchronized false
+      val entries = vaultDir.listFiles() ?: return@synchronized false
+      var allDeleted = true
+      for (entry in entries) {
+        if (entry.isFile && entry.name != VaultConstants.HEADER_FILE_NAME) {
+          if (!entry.delete()) allDeleted = false
+        } else if (entry.isDirectory && entry.name == VaultConstants.OBJECTS_DIR_NAME) {
+          val children = entry.listFiles()
+          if (children != null && children.isEmpty()) {
+            entry.delete()
+          } else {
+            return@synchronized false
+          }
+        }
+      }
+      if (vaultDir.exists()) {
+        val remaining = vaultDir.listFiles()
+        if (remaining != null && remaining.isEmpty()) {
+          vaultDir.delete()
+        }
+      }
+      allDeleted
+    }
   }
 
   suspend fun unlockWithPassphraseAsync(passphrase: CharArray): VaultOperationResult<VaultSession> =
@@ -1188,7 +1303,7 @@ class VaultRepository(
       return VaultOperationResult.Failure(VaultError.FILE_TOO_LARGE)
     }
 
-    val safeTitle = ItemNameSanitizer.sanitize(title, "Untitled note")
+    val safeTitle = ItemNameSanitizer.sanitizeNoteTitle(title, "Untitled note")
     var dek: ByteArray? = null
     var partialFile: File? = null
     var finalFile: File? = null

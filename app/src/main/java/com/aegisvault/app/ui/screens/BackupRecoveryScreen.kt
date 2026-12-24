@@ -303,6 +303,11 @@ fun BackupRecoveryScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+            } else if (uiState.testRestoreOtherVault && uiState.testRestoreErrorRes != null) {
+              StatusBanner(
+                text = stringResource(uiState.testRestoreErrorRes),
+                isError = true,
+              )
             }
 
             OutlinedButton(

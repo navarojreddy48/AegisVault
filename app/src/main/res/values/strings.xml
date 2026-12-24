@@ -35,6 +35,13 @@
     <string name="welcome_create_vault">Create vault</string>
     <string name="welcome_unlock_vault">Unlock vault</string>
     <string name="welcome_architecture_note">No INTERNET permission is declared in this application. Vault data is stored locally under app-private storage.</string>
+    <string name="welcome_unfinished_title">Unfinished setup found</string>
+    <string name="welcome_unfinished_body">A previous vault setup was interrupted before finishing. No vault header or encrypted item files exist, but leftover setup files are blocking creating or restoring a vault.</string>
+    <string name="welcome_unfinished_remove_action">Remove unfinished setup</string>
+    <string name="welcome_unfinished_dialog_title">Remove unfinished setup?</string>
+    <string name="welcome_unfinished_dialog_body">This removes leftover files from an incomplete setup. It is only offered when no vault header and no encrypted item files exist.</string>
+    <string name="welcome_unfinished_dialog_confirm">Remove</string>
+    <string name="welcome_unfinished_remove_failed">Could not remove the leftover setup files.</string>
 
     <!-- Create vault screen -->
     <string name="create_vault_title">Create vault</string>
@@ -56,6 +63,7 @@
     <string name="create_vault_error_generic">Could not create the vault. Please try again.</string>
     <string name="create_vault_already_exists">A vault already exists on this device. Unlock it instead of creating a new one.</string>
     <string name="create_vault_interrupted_restart">Setup was cleared because you left the app or timed out. No vault was saved; please start again.</string>
+    <string name="create_vault_created_locked">Your vault was created and locked when you left the app. Unlock it with your passphrase.</string>
 
     <!-- Recovery code display and verification -->
     <string name="recovery_display_eyebrow">RECOVERY CODE</string>
@@ -233,6 +241,8 @@
     <string name="export_failed_deleted">Export failed midway. The partial destination file was removed.</string>
     <string name="export_failed_manual_delete">Export failed midway. The partial file could not be removed automatically; delete it from your chosen location.</string>
     <string name="export_picker_unavailable">No save location picker is available on this device.</string>
+    <string name="export_refused_deleted">Export could not finish because the item changed or the vault session ended. The empty destination file was removed; try exporting again.</string>
+    <string name="export_refused_manual_delete">Export could not finish because the item changed or the vault session ended. Delete the empty file from your chosen location and try again.</string>
 
     <!-- Note editor screen -->
     <string name="note_editor_title">Note editor</string>
@@ -286,6 +296,8 @@
     <string name="backup_test_success">Backup verified (%1$d items, created %2$s). Nothing was written.</string>
     <string name="backup_test_wrong_code">Could not open the backup with that recovery code.</string>
     <string name="backup_test_failed">Backup verification failed. Do not rely on this backup file.</string>
+    <string name="backup_test_open_failed">Could not open or read the selected backup file.</string>
+    <string name="backup_test_other_vault">This backup is valid, but it belongs to a different vault. The last test date for this vault was not updated.</string>
 
     <string name="backup_rotate_title">New recovery code</string>
     <string name="backup_rotate_sub">Requires your passphrase. Generates a new code and envelope for the same vault key.</string>

@@ -54,10 +54,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class ExportTarget {
-  VIEWER,
-  NOTE_EDITOR,
-}
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun AegisVaultApp(
@@ -65,6 +65,7 @@ fun AegisVaultApp(
   sessionHolder: VaultSessionHolder,
 ) {
   val context = LocalContext.current
+  val appScope = rememberCoroutineScope()
   val navController = rememberNavController()
   val vaultRepository = sessionHolder.vaultRepository
   val sessionManager = sessionHolder.sessionManager
@@ -79,7 +80,7 @@ fun AegisVaultApp(
   // Never written to saved instance state or nav arguments.
   var selectedViewerItemId by remember(sessionHolder) { mutableStateOf(sessionHolder.selectedViewerItemId) }
   var selectedNoteItemId by remember(sessionHolder) { mutableStateOf(sessionHolder.selectedNoteItemId) }
-  var pendingExportTarget by remember { mutableStateOf<ExportTarget?>(null) }
+  var activeNoteSessionId by remember(sessionHolder) { mutableStateOf(sessionHolder.activeNoteEditingSessionId) }
 
   fun setViewerItemId(id: String?) {
     sessionHolder.selectedViewerItemId = id
@@ -91,15 +92,27 @@ fun AegisVaultApp(
     selectedNoteItemId = id
   }
 
+  fun beginNoteSession(existingObjectId: String?) {
+    val sid = sessionHolder.beginNoteEditingSession(existingObjectId)
+    selectedNoteItemId = existingObjectId
+    activeNoteSessionId = sid
+  }
+
+  fun clearNoteSession() {
+    sessionHolder.clearNoteEditingSession()
+    selectedNoteItemId = null
+    activeNoteSessionId = null
+  }
+
   fun clearDecryptedState() {
+    securitySettingsViewModel.clearSecrets()
     backupRecoveryViewModel.clearOnLock()
     dashboardViewModel.resetTransientState()
     itemViewerViewModel.clearAll()
     noteEditorViewModel.clearAll()
     sessionHolder.clearInMemorySelection()
     setViewerItemId(null)
-    setNoteItemId(null)
-    pendingExportTarget = null
+    clearNoteSession()
   }
 
   val startRoute = remember(vaultRepository) {
@@ -121,11 +134,29 @@ fun AegisVaultApp(
   ) { result ->
     // Always cancel the narrow picker exception immediately when the system picker returns.
     sessionManager.endSystemFilePickerException()
-    val target = pendingExportTarget
-    pendingExportTarget = null
+    val target = sessionHolder.pendingExportTarget
+    sessionHolder.pendingExportTarget = null
     val uri = result.data?.data
     val session = sessionManager.currentSession()
-    if (result.resultCode == Activity.RESULT_OK && uri != null && session != null && target != null) {
+    if (result.resultCode == Activity.RESULT_OK && uri != null) {
+      if (session == null || !session.isActive || target == null) {
+        appScope.launch {
+          val deleted = withContext(Dispatchers.IO) {
+            runCatching {
+              android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri)
+            }.getOrDefault(false)
+          }
+          when (target) {
+            ExportTarget.VIEWER -> itemViewerViewModel.showExportLostMessage(deleted)
+            ExportTarget.NOTE_EDITOR -> noteEditorViewModel.showExportLostMessage(deleted)
+            null -> {
+              itemViewerViewModel.showExportLostMessage(deleted)
+              noteEditorViewModel.showExportLostMessage(deleted)
+            }
+          }
+        }
+        return@rememberLauncherForActivityResult
+      }
       when (target) {
         ExportTarget.VIEWER -> itemViewerViewModel.performExportWrite(
           uri = uri,
@@ -140,13 +171,15 @@ fun AegisVaultApp(
           session = session,
         )
       }
+    } else if (target == ExportTarget.NOTE_EDITOR) {
+      noteEditorViewModel.onExportPickerCancelled()
     }
   }
 
   fun launchExportPicker(target: ExportTarget, item: VaultItemMetadata) {
     val session = sessionManager.currentSession() ?: return
     if (!session.isActive) return
-    pendingExportTarget = target
+    sessionHolder.pendingExportTarget = target
     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
       addCategory(Intent.CATEGORY_OPENABLE)
       type = item.mimeType.ifBlank { "application/octet-stream" }
@@ -157,14 +190,14 @@ fun AegisVaultApp(
       exportCreateDocLauncher.launch(intent)
     } catch (_: ActivityNotFoundException) {
       sessionManager.endSystemFilePickerException()
-      pendingExportTarget = null
+      sessionHolder.pendingExportTarget = null
       when (target) {
         ExportTarget.VIEWER -> itemViewerViewModel.showExportPickerUnavailable()
         ExportTarget.NOTE_EDITOR -> noteEditorViewModel.showExportPickerUnavailable()
       }
     } catch (_: SecurityException) {
       sessionManager.endSystemFilePickerException()
-      pendingExportTarget = null
+      sessionHolder.pendingExportTarget = null
       when (target) {
         ExportTarget.VIEWER -> itemViewerViewModel.showExportPickerUnavailable()
         ExportTarget.NOTE_EDITOR -> noteEditorViewModel.showExportPickerUnavailable()
@@ -242,8 +275,17 @@ fun AegisVaultApp(
   ) {
     composable(AegisRoute.ROUTE_WELCOME) {
       val welcomeViewModel: WelcomeViewModel = viewModel()
-      welcomeViewModel.uiState.collectAsStateWithLifecycle()
+      val welcomeUiState by welcomeViewModel.uiState.collectAsStateWithLifecycle()
+      LaunchedEffect(vaultRepository) {
+        welcomeViewModel.syncUnfinishedSetup(vaultRepository)
+      }
       WelcomeScreen(
+        hasUnfinishedSetup = welcomeUiState.hasUnfinishedSetup,
+        showRemoveUnfinishedDialog = welcomeUiState.showRemoveUnfinishedDialog,
+        removeUnfinishedError = welcomeUiState.removeUnfinishedError,
+        onRequestRemoveUnfinishedSetup = welcomeViewModel::requestRemoveUnfinishedSetup,
+        onDismissRemoveUnfinishedSetup = welcomeViewModel::dismissRemoveUnfinishedSetup,
+        onConfirmRemoveUnfinishedSetup = { welcomeViewModel.confirmRemoveUnfinishedSetup(vaultRepository) },
         onCreateVaultClick = {
           navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
         },
@@ -260,7 +302,10 @@ fun AegisVaultApp(
       val restoreVm: RestoreVaultViewModel = viewModel()
       val uiState by restoreVm.uiState.collectAsStateWithLifecycle()
       LaunchedEffect(vaultRepository) {
-        restoreVm.syncVaultExists(vaultRepository.vaultExists())
+        restoreVm.syncVaultExists(
+          exists = vaultRepository.vaultExists(),
+          unfinishedSetup = vaultRepository.hasUnfinishedSetupArtifacts(),
+        )
       }
       LaunchedEffect(sessionManager) {
         sessionManager.backgroundEvents.collect {
@@ -297,7 +342,13 @@ fun AegisVaultApp(
         onNewPassphraseChange = restoreVm::updateNewPassphrase,
         onConfirmPassphraseChange = restoreVm::updateConfirmPassphrase,
         onToggleShowPassphrase = restoreVm::toggleShowPassphrase,
-        onStartRestore = { restoreVm.startRestore(context.contentResolver, vaultRepository) },
+        onStartRestore = {
+          restoreVm.startRestore(
+            contentResolver = context.contentResolver,
+            repository = vaultRepository,
+            onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
+          )
+        },
         onGoToUnlock = {
           restoreVm.clearAll()
           navController.navigate(AegisRoute.ROUTE_UNLOCK) {
@@ -567,13 +618,12 @@ fun AegisVaultApp(
         onDamagedItemClick = dashboardViewModel::openDamagedDialog,
         onDismissDamagedDialog = dashboardViewModel::dismissDamagedDialog,
         onNewNoteClick = {
-          setNoteItemId(null)
-          noteEditorViewModel.openNewNote()
+          beginNoteSession(null)
           navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
         },
         onOpenItem = { item ->
           if (item.metadata.type == VaultItemType.NOTE) {
-            setNoteItemId(item.id)
+            beginNoteSession(item.id)
             navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
           } else {
             setViewerItemId(item.id)
@@ -622,7 +672,7 @@ fun AegisVaultApp(
           val noteId = uiState.item?.objectFileName() ?: return@ItemViewerScreen
           itemViewerViewModel.clearAll()
           setViewerItemId(null)
-          setNoteItemId(noteId)
+          beginNoteSession(noteId)
           navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) {
             popUpTo(AegisRoute.ROUTE_ITEM_VIEWER) { inclusive = true }
             launchSingleTop = true
@@ -650,22 +700,39 @@ fun AegisVaultApp(
       if (!sessionState.isUnlocked || activeSession == null) return@composable
       val uiState by noteEditorViewModel.uiState.collectAsStateWithLifecycle()
       val noteId = selectedNoteItemId
+      val editingSessionId = activeNoteSessionId ?: remember(sessionHolder) {
+        sessionHolder.beginNoteEditingSession(noteId).also { activeNoteSessionId = it }
+      }
+
+      DisposableEffect(noteEditorViewModel, sessionHolder) {
+        noteEditorViewModel.onObjectIdCommitted = { committedId ->
+          setNoteItemId(committedId)
+        }
+        onDispose {
+          noteEditorViewModel.onObjectIdCommitted = null
+        }
+      }
 
       LaunchedEffect(sessionHolder.appPreferences) {
         noteEditorViewModel.setAutosaveEnabled(sessionHolder.appPreferences.isNoteAutosaveEnabled())
       }
 
-      LaunchedEffect(activeSession, noteId) {
+      LaunchedEffect(activeSession, editingSessionId) {
         if (noteId != null) {
-          noteEditorViewModel.loadExistingNote(vaultRepository, activeSession, noteId)
+          noteEditorViewModel.loadExistingNote(
+            repository = vaultRepository,
+            session = activeSession,
+            objectIdHex = noteId,
+            editingSessionId = editingSessionId,
+          )
         } else {
-          noteEditorViewModel.openNewNote()
+          noteEditorViewModel.openNewNote(editingSessionId = editingSessionId)
         }
       }
 
       fun leaveNoteEditor() {
         noteEditorViewModel.clearAll()
-        setNoteItemId(null)
+        clearNoteSession()
         sessionManager.currentSession()?.let { session ->
           dashboardViewModel.loadItems(vaultRepository, session)
         }
@@ -738,7 +805,9 @@ fun AegisVaultApp(
         },
         onDismissLeaveFailedDialog = noteEditorViewModel::dismissLeaveFailedDialog,
         onLockVault = { lockVault() },
-        onRequestExport = noteEditorViewModel::requestExport,
+        onRequestExport = {
+          noteEditorViewModel.requestExport(vaultRepository, sessionManager.currentSession())
+        },
         onContinueExportWarning = noteEditorViewModel::proceedToExportReauth,
         onExportPassphraseChange = { value ->
           sessionManager.recordUserInteraction()

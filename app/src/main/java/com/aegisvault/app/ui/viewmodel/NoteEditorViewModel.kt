@@ -80,12 +80,14 @@ class NoteEditorViewModel(
 
   private val clearEpoch = AtomicInteger(0)
   private val saveLock = Any()
-  private var loadedForKey: String? = null
+  private var activeEditingSessionId: String? = null
   private var exportAuthorizedItemId: String? = null
+  private var exportPausedAutosave: Boolean = false
   private var latestSavedObjectIdHex: String? = null
   private var latestSavedTitle: String = ""
   private var latestSavedBody: String = ""
   private var hasSavedSnapshot: Boolean = false
+  var onObjectIdCommitted: ((String) -> Unit)? = null
 
   // In-memory only undo snapshot captured when opening an existing note. Wiped in clearAll().
   private var openedTitle: String? = null
@@ -110,14 +112,15 @@ class NoteEditorViewModel(
     }
   }
 
-  fun openNewNote() {
-    if (loadedForKey == NEW_NOTE_KEY) return
+  fun openNewNote(editingSessionId: String = NEW_NOTE_KEY) {
+    if (activeEditingSessionId == editingSessionId) return
     val autosave = _uiState.value.autosaveEnabled
     clearEpoch.incrementAndGet()
     cancelAutosaveTimers()
     synchronized(saveLock) {
-      loadedForKey = NEW_NOTE_KEY
+      activeEditingSessionId = editingSessionId
       exportAuthorizedItemId = null
+      exportPausedAutosave = false
       latestSavedObjectIdHex = null
       latestSavedTitle = ""
       latestSavedBody = ""
@@ -137,13 +140,15 @@ class NoteEditorViewModel(
     repository: VaultRepository,
     session: VaultSession,
     objectIdHex: String,
+    editingSessionId: String = objectIdHex,
   ) {
-    if (loadedForKey == objectIdHex && !_uiState.value.loadError) return
+    if (activeEditingSessionId == editingSessionId && !_uiState.value.loadError) return
     val autosave = _uiState.value.autosaveEnabled
     val epoch = clearEpoch.incrementAndGet()
     cancelAutosaveTimers()
-    loadedForKey = objectIdHex
+    activeEditingSessionId = editingSessionId
     exportAuthorizedItemId = null
+    exportPausedAutosave = false
     activeSaveRepo = repository
     activeSaveSession = session
     _uiState.value = NoteEditorUiState(
@@ -275,7 +280,7 @@ class NoteEditorViewModel(
     val repo = activeSaveRepo
     val sess = activeSaveSession
     val state = _uiState.value
-    if (!state.autosaveEnabled || repo == null || sess == null || !sess.isActive || state.loadError) {
+    if (!state.autosaveEnabled || exportPausedAutosave || repo == null || sess == null || !sess.isActive || state.loadError) {
       return
     }
 
@@ -321,7 +326,7 @@ class NoteEditorViewModel(
 
   private fun fireScheduledAutosave(repository: VaultRepository, session: VaultSession) {
     val state = _uiState.value
-    if (!state.autosaveEnabled || state.loadError || !session.isActive) return
+    if (!state.autosaveEnabled || exportPausedAutosave || state.loadError || !session.isActive) return
     if (!state.hasContent) return
     if (!isActuallyDirtyLockedOrUnlocked()) {
       dirtySinceElapsedMs = null
@@ -450,14 +455,17 @@ class NoteEditorViewModel(
                 when (result) {
                   is VaultOperationResult.Success -> {
                     val saved = result.value
-                    latestSavedObjectIdHex = saved.objectFileName()
-                    latestSavedTitle = saved.name
+                    val newObjectId = saved.objectFileName()
+                    latestSavedObjectIdHex = newObjectId
+                    // Always record the exact RAW title and body submitted for dirty checks.
+                    // saved.name is sanitized display metadata only.
+                    latestSavedTitle = snapshotTitle
                     latestSavedBody = snapshotBody
                     hasSavedSnapshot = true
-                    loadedForKey = saved.objectFileName()
+                    onObjectIdCommitted?.invoke(newObjectId)
                     // Do NOT overwrite title or body so text typed during save is preserved.
                     val nowState = _uiState.value
-                    val stillDirty = nowState.title != saved.name || nowState.body != snapshotBody
+                    val stillDirty = nowState.title != snapshotTitle || nowState.body != snapshotBody
                     if (stillDirty) {
                       pendingSaveAfterCurrent = true
                     } else {
@@ -466,9 +474,9 @@ class NoteEditorViewModel(
                     _uiState.update {
                       it.copy(
                         isSaving = stillDirty && pendingSaveAfterCurrent,
-                        currentObjectIdHex = saved.objectFileName(),
+                        currentObjectIdHex = newObjectId,
                         savedMetadata = saved,
-                        savedTitle = saved.name,
+                        savedTitle = snapshotTitle,
                         savedBody = snapshotBody,
                         saveStatus = if (stillDirty) NoteSaveStatus.SAVING else NoteSaveStatus.SAVED,
                         statusMessageRes = null,
@@ -592,7 +600,7 @@ class NoteEditorViewModel(
           )
           if (result is VaultOperationResult.Success) {
             latestSavedObjectIdHex = result.value.objectFileName()
-            latestSavedTitle = result.value.name
+            latestSavedTitle = state.title
             latestSavedBody = state.body
             hasSavedSnapshot = true
           }
@@ -787,8 +795,49 @@ class NoteEditorViewModel(
     onLeave()
   }
 
-  fun requestExport() {
-    if (_uiState.value.savedMetadata == null) return
+  fun requestExport(
+    repository: VaultRepository? = null,
+    session: VaultSession? = null,
+  ) {
+    val state = _uiState.value
+    if (state.savedMetadata == null && !state.hasContent) return
+    val repo = repository ?: activeSaveRepo
+    val sess = session ?: activeSaveSession
+    // Pause autosave immediately so the object ID cannot change while the export dialog/picker is open.
+    exportPausedAutosave = true
+    cancelAutosaveTimers()
+
+    if (state.isDirty && state.hasContent && repo != null && sess != null && sess.isActive) {
+      saveNote(
+        repository = repo,
+        session = sess,
+        allowEmpty = false,
+        onFailed = {
+          exportPausedAutosave = false
+          _uiState.update {
+            it.copy(
+              export = ExportUiState(
+                step = ExportDialogStep.NONE,
+                statusMessageRes = R.string.note_editor_save_error,
+                statusIsError = true,
+              ),
+            )
+          }
+        },
+        onSaved = {
+          if (_uiState.value.savedMetadata != null) {
+            _uiState.update { it.copy(export = ExportUiState(step = ExportDialogStep.WARNING)) }
+          } else {
+            exportPausedAutosave = false
+          }
+        },
+      )
+      return
+    }
+    if (_uiState.value.savedMetadata == null) {
+      exportPausedAutosave = false
+      return
+    }
     _uiState.update { it.copy(export = ExportUiState(step = ExportDialogStep.WARNING)) }
   }
 
@@ -807,14 +856,23 @@ class NoteEditorViewModel(
   fun dismissExportDialog() {
     if (_uiState.value.export.step == ExportDialogStep.EXPORTING) return
     exportAuthorizedItemId = null
+    resumeAutosaveAfterExport()
     _uiState.update { it.copy(export = ExportUiState()) }
+  }
+
+  fun onExportPickerCancelled() {
+    exportAuthorizedItemId = null
+    resumeAutosaveAfterExport()
   }
 
   fun verifyPassphraseForExport(
     repository: VaultRepository,
     onAuthorized: (VaultItemMetadata) -> Unit,
   ) {
-    val item = _uiState.value.savedMetadata ?: return
+    val item = _uiState.value.savedMetadata ?: run {
+      resumeAutosaveAfterExport()
+      return
+    }
     val current = _uiState.value.export
     if (current.isVerifying) return
     val chars = current.passphraseInput.toCharArray()
@@ -849,19 +907,33 @@ class NoteEditorViewModel(
     repository: VaultRepository,
     session: VaultSession,
   ) {
-    val item = _uiState.value.savedMetadata ?: return
-    if (exportAuthorizedItemId != item.objectFileName()) {
-      exportAuthorizedItemId = null
+    val item = _uiState.value.savedMetadata
+    val authorizedId = exportAuthorizedItemId
+    exportAuthorizedItemId = null
+    if (item == null || authorizedId != item.objectFileName()) {
+      viewModelScope.launch {
+        val deleted = withContext(Dispatchers.IO) {
+          runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
+        }
+        resumeAutosaveAfterExport()
+        _uiState.update {
+          it.copy(
+            export = ExportUiState(
+              step = ExportDialogStep.NONE,
+              statusMessageRes = if (deleted) R.string.export_refused_deleted else R.string.export_refused_manual_delete,
+              statusIsError = true,
+            ),
+          )
+        }
+      }
       return
     }
-    exportAuthorizedItemId = null
     _uiState.update { it.copy(export = ExportUiState(step = ExportDialogStep.EXPORTING)) }
 
     viewModelScope.launch {
       val outcome = withContext(Dispatchers.IO) {
         try {
-          val stream = contentResolver.openOutputStream(uri, "w")
-            ?: throw IOException("Unable to open destination stream.")
+          val stream = com.aegisvault.app.platform.openTruncatingOutputStream(contentResolver, uri)
           val result = stream.use { out ->
             repository.writeVerifiedExportAsync(session, item, out)
           }
@@ -880,6 +952,7 @@ class NoteEditorViewModel(
         clearAll()
         return@launch
       }
+      resumeAutosaveAfterExport()
       _uiState.update {
         it.copy(
           export = ExportUiState(
@@ -892,8 +965,23 @@ class NoteEditorViewModel(
     }
   }
 
+  fun showExportLostMessage(deletedEmptyDocument: Boolean) {
+    exportAuthorizedItemId = null
+    resumeAutosaveAfterExport()
+    _uiState.update {
+      it.copy(
+        export = ExportUiState(
+          step = ExportDialogStep.NONE,
+          statusMessageRes = if (deletedEmptyDocument) R.string.export_refused_deleted else R.string.export_refused_manual_delete,
+          statusIsError = true,
+        ),
+      )
+    }
+  }
+
   fun showExportPickerUnavailable() {
     exportAuthorizedItemId = null
+    resumeAutosaveAfterExport()
     _uiState.update {
       it.copy(
         export = ExportUiState(
@@ -911,6 +999,15 @@ class NoteEditorViewModel(
     }
   }
 
+  internal fun isAutosavePausedForExport(): Boolean = exportPausedAutosave
+
+  private fun resumeAutosaveAfterExport() {
+    exportPausedAutosave = false
+    if (_uiState.value.autosaveEnabled && _uiState.value.isDirty && _uiState.value.hasContent) {
+      onEditorTextChanged(activeSaveRepo, activeSaveSession)
+    }
+  }
+
   fun clearAll() {
     clearEpoch.incrementAndGet()
     cancelAutosaveTimers()
@@ -921,8 +1018,9 @@ class NoteEditorViewModel(
 
   private fun clearAllLocked() {
     val autosave = _uiState.value.autosaveEnabled
-    loadedForKey = null
+    activeEditingSessionId = null
     exportAuthorizedItemId = null
+    exportPausedAutosave = false
     latestSavedObjectIdHex = null
     latestSavedTitle = ""
     latestSavedBody = ""

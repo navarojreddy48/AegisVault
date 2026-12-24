@@ -25,6 +25,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -51,6 +52,7 @@ data class BackupPreview(
   val createdAtEpochMs: Long,
   val itemCount: Int,
   val indexRevision: Long,
+  val belongsToOtherVault: Boolean = false,
 )
 
 data class BackupProgress(
@@ -85,15 +87,17 @@ class VaultBackupManager(
     onProgress: (BackupProgress) -> Unit = {},
     nowEpochMs: Long = System.currentTimeMillis(),
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
-    createAndVerifyBackup(
-      repository = repository,
-      session = session,
-      outputStreamProvider = outputStreamProvider,
-      verifyInputStreamProvider = verifyInputStreamProvider,
-      isCancelled = isCancelled,
-      onProgress = onProgress,
-      nowEpochMs = nowEpochMs,
-    )
+    runBackupIoSafely {
+      createAndVerifyBackup(
+        repository = repository,
+        session = session,
+        outputStreamProvider = outputStreamProvider,
+        verifyInputStreamProvider = verifyInputStreamProvider,
+        isCancelled = isCancelled,
+        onProgress = onProgress,
+        nowEpochMs = nowEpochMs,
+      )
+    }
   }
 
   fun createAndVerifyBackup(
@@ -220,6 +224,8 @@ class VaultBackupManager(
           input = input,
           session = session,
           expectedVaultId = vaultHeader.vaultId,
+          expectedHeaderBytes = headerBytes,
+          expectedManifestCiphertext = manifestCiphertext,
           isCancelled = isCancelled,
           onProgress = onProgress,
         )
@@ -234,12 +240,18 @@ class VaultBackupManager(
         )
         is BackupResult.Failure -> verifyRes
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: IOException) {
+      BackupResult.Failure(BackupError.IO_ERROR)
+    } catch (_: SecurityException) {
       BackupResult.Failure(BackupError.IO_ERROR)
     } catch (_: IllegalStateException) {
       BackupResult.Failure(BackupError.VAULT_LOCKED)
     } catch (_: IllegalArgumentException) {
       BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+    } catch (_: OutOfMemoryError) {
+      BackupResult.Failure(BackupError.IO_ERROR)
     } finally {
       vaultHeader.argon2Parameters.wipeSalt()
     }
@@ -249,13 +261,22 @@ class VaultBackupManager(
     input: InputStream,
     session: VaultSession,
     expectedVaultId: ByteArray,
+    expectedHeaderBytes: ByteArray,
+    expectedManifestCiphertext: ByteArray,
     isCancelled: () -> Boolean,
     onProgress: (BackupProgress) -> Unit,
   ): BackupResult<BackupPreview> {
     if (!session.isActive) return BackupResult.Failure(BackupError.VAULT_LOCKED)
     if (isCancelled()) return BackupResult.Failure(BackupError.CANCELLED)
 
-    val header = when (val res = BackupHeader.readFrom(input)) {
+    // Compare the exact header bytes (including recovery envelope) with what was written.
+    val actualHeaderBytes = readExactBytes(input, expectedHeaderBytes.size)
+      ?: return BackupResult.Failure(BackupError.VERIFICATION_FAILED)
+    if (!MessageDigest.isEqual(actualHeaderBytes, expectedHeaderBytes)) {
+      return BackupResult.Failure(BackupError.VERIFICATION_FAILED)
+    }
+
+    val header = when (val res = BackupHeader.readFrom(actualHeaderBytes.inputStream())) {
       is CryptoResult.Success -> res.value
       is CryptoResult.Failure -> return BackupResult.Failure(BackupError.VERIFICATION_FAILED)
     }
@@ -265,6 +286,10 @@ class VaultBackupManager(
 
     val manifestCiphertext = readBoundedLengthPrefixedBytes(input, VaultConstants.MAX_BACKUP_MANIFEST_BYTES)
       ?: return BackupResult.Failure(BackupError.VERIFICATION_FAILED)
+    // Compare the exact encrypted manifest bytes with what was written.
+    if (!MessageDigest.isEqual(manifestCiphertext, expectedManifestCiphertext)) {
+      return BackupResult.Failure(BackupError.VERIFICATION_FAILED)
+    }
     val manifestAd = buildManifestAd(header.formatVersion, header.vaultId, header.securityMode)
     val manifestPlaintext = when (
       val dec = session.useBackupManifestKey { key ->
@@ -326,9 +351,11 @@ class VaultBackupManager(
     inputStreamProvider: () -> InputStream?,
     recoveryCodeInput: CharArray,
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
-    val stream = inputStreamProvider() ?: return@withContext BackupResult.Failure(BackupError.IO_ERROR)
-    stream.use { input ->
-      inspectBackup(input, recoveryCodeInput)
+    runBackupIoSafely {
+      val stream = inputStreamProvider() ?: return@runBackupIoSafely BackupResult.Failure(BackupError.IO_ERROR)
+      stream.use { input ->
+        inspectBackup(input, recoveryCodeInput)
+      }
     }
   }
 
@@ -359,12 +386,15 @@ class VaultBackupManager(
   suspend fun verifyBackupForTestRestoreAsync(
     inputStreamProvider: () -> InputStream?,
     recoveryCodeInput: CharArray,
+    expectedVaultId: ByteArray? = null,
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
-    val stream = inputStreamProvider() ?: return@withContext BackupResult.Failure(BackupError.IO_ERROR)
-    stream.use { input ->
-      verifyBackupForTestRestore(input, recoveryCodeInput, isCancelled, onProgress)
+    runBackupIoSafely {
+      val stream = inputStreamProvider() ?: return@runBackupIoSafely BackupResult.Failure(BackupError.IO_ERROR)
+      stream.use { input ->
+        verifyBackupForTestRestore(input, recoveryCodeInput, expectedVaultId, isCancelled, onProgress)
+      }
     }
   }
 
@@ -376,6 +406,7 @@ class VaultBackupManager(
   fun verifyBackupForTestRestore(
     input: InputStream,
     recoveryCodeInput: CharArray,
+    expectedVaultId: ByteArray? = null,
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
   ): BackupResult<BackupPreview> {
@@ -411,11 +442,15 @@ class VaultBackupManager(
         return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
       }
 
+      val belongsToOtherVault = expectedVaultId != null &&
+        !MessageDigest.isEqual(opened.header.vaultId, expectedVaultId)
+
       BackupResult.Success(
         BackupPreview(
           createdAtEpochMs = manifest.createdAtEpochMs,
           itemCount = manifest.items.size,
           indexRevision = manifest.indexRevision,
+          belongsToOtherVault = belongsToOtherVault,
         ),
       )
     } catch (_: IOException) {
@@ -433,9 +468,11 @@ class VaultBackupManager(
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
-    val stream = inputStreamProvider() ?: return@withContext BackupResult.Failure(BackupError.IO_ERROR)
-    stream.use { input ->
-      restoreBackup(input, recoveryCodeInput, newPassphrase, targetVaultDir, isCancelled, onProgress)
+    runBackupIoSafely {
+      val stream = inputStreamProvider() ?: return@runBackupIoSafely BackupResult.Failure(BackupError.IO_ERROR)
+      stream.use { input ->
+        restoreBackup(input, recoveryCodeInput, newPassphrase, targetVaultDir, isCancelled, onProgress)
+      }
     }
   }
 
@@ -822,6 +859,36 @@ class VaultBackupManager(
       offset += n
     }
     return result
+  }
+
+  private inline fun <T> runBackupIoSafely(block: () -> BackupResult<T>): BackupResult<T> {
+    return try {
+      block()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: IOException) {
+      BackupResult.Failure(BackupError.IO_ERROR)
+    } catch (_: SecurityException) {
+      BackupResult.Failure(BackupError.IO_ERROR)
+    } catch (_: IllegalArgumentException) {
+      BackupResult.Failure(BackupError.IO_ERROR)
+    } catch (_: IllegalStateException) {
+      BackupResult.Failure(BackupError.IO_ERROR)
+    } catch (_: OutOfMemoryError) {
+      BackupResult.Failure(BackupError.IO_ERROR)
+    }
+  }
+
+  private fun readExactBytes(input: InputStream, length: Int): ByteArray? {
+    if (length < 0) return null
+    val buf = ByteArray(length)
+    var offset = 0
+    while (offset < length) {
+      val n = input.read(buf, offset, length - offset)
+      if (n == -1) return null
+      offset += n
+    }
+    return buf
   }
 
   private fun readBoundedLengthPrefixedBytes(input: InputStream, maxBytes: Int): ByteArray? {
