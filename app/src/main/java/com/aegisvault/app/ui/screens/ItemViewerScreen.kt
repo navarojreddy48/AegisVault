@@ -1,151 +1,549 @@
 package com.aegisvault.app.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.LayersClear
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.ZoomOutMap
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
 import com.aegisvault.app.ui.components.AegisTopAppBar
-import com.aegisvault.app.ui.components.DetailRow
-import com.aegisvault.app.ui.components.EyebrowLabel
-import com.aegisvault.app.ui.components.InterfaceScaffoldNotice
-import com.aegisvault.app.ui.components.SectionCard
+import com.aegisvault.app.ui.components.ExportDialogsHost
+import com.aegisvault.app.ui.viewmodel.ItemViewerUiState
+import com.aegisvault.app.ui.viewmodel.ViewerContent
+import com.aegisvault.app.vault.ByteSizeFormatter
+import com.aegisvault.app.vault.VaultItemType
 
 @Composable
 fun ItemViewerScreen(
+  uiState: ItemViewerUiState,
   onNavigateBack: () -> Unit,
   onLockVault: () -> Unit,
+  onSelectPdfPage: (Int) -> Unit,
+  onEditNoteClick: () -> Unit,
+  onRequestExport: () -> Unit,
+  onContinueExportWarning: () -> Unit,
+  onExportPassphraseChange: (String) -> Unit,
+  onToggleExportPassphraseVisibility: () -> Unit,
+  onSubmitExportReauth: () -> Unit,
+  onDismissExportDialog: () -> Unit,
+  onDismissExportStatus: () -> Unit,
 ) {
+  var menuExpanded by remember { mutableStateOf(false) }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = stringResource(R.string.item_viewer_title),
+        title = uiState.item?.name ?: stringResource(R.string.item_viewer_title),
         onNavigateBack = onNavigateBack,
         onLockClick = onLockVault,
+        extraActions = {
+          if (uiState.item != null) {
+            Box {
+              IconButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.testTag("viewer_more_menu_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.MoreVert,
+                  contentDescription = stringResource(R.string.item_viewer_more_actions),
+                )
+              }
+              DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+              ) {
+                if (uiState.item.type == VaultItemType.NOTE) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.item_viewer_action_edit_note)) },
+                    leadingIcon = { Icon(Icons.Outlined.EditNote, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onEditNoteClick()
+                    },
+                  )
+                }
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.export_action)) },
+                  leadingIcon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
+                  onClick = {
+                    menuExpanded = false
+                    onRequestExport()
+                  },
+                )
+              }
+            }
+          }
+        },
       )
     },
   ) { innerPadding ->
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(innerPadding),
-      contentAlignment = Alignment.TopCenter,
-    ) {
+    DisableSelection {
       Column(
         modifier = Modifier
-          .widthIn(max = 600.dp)
           .fillMaxSize()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 24.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+          .padding(innerPadding),
       ) {
-        EyebrowLabel(text = stringResource(R.string.item_viewer_eyebrow))
-
-        Surface(
-          modifier = Modifier.fillMaxWidth(),
-          shape = MaterialTheme.shapes.large,
-          color = MaterialTheme.colorScheme.surface,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-          Column(
+        uiState.export.statusMessageRes?.let { msgRes ->
+          val isError = uiState.export.statusIsError
+          Surface(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 24.dp, vertical = 40.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+              .padding(horizontal = 16.dp, vertical = 10.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = if (isError) {
+              MaterialTheme.colorScheme.errorContainer
+            } else {
+              MaterialTheme.colorScheme.secondaryContainer
+            },
           ) {
-            Surface(
-              shape = MaterialTheme.shapes.medium,
-              color = MaterialTheme.colorScheme.surfaceContainer,
-              modifier = Modifier.size(56.dp),
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.Info,
+                contentDescription = null,
+                tint = if (isError) {
+                  MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                  MaterialTheme.colorScheme.onSecondaryContainer
+                },
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = stringResource(msgRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isError) {
+                  MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                  MaterialTheme.colorScheme.onSecondaryContainer
+                },
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(onClick = onDismissExportStatus) {
+                Icon(
+                  imageVector = Icons.Outlined.Close,
+                  contentDescription = stringResource(R.string.dashboard_action_dismiss),
+                  tint = if (isError) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                  } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                  },
+                )
+              }
+            }
+          }
+        }
+
+        when (val content = uiState.content) {
+          ViewerContent.Loading -> {
+            Box(
+              modifier = Modifier.fillMaxSize(),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(28.dp),
+                  strokeWidth = 2.5.dp,
+                  color = MaterialTheme.colorScheme.secondary,
+                )
+                Text(
+                  text = stringResource(R.string.item_viewer_decrypting),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+
+          ViewerContent.Empty -> {
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                modifier = Modifier.widthIn(max = 420.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
                 Icon(
                   imageVector = Icons.Outlined.Image,
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(26.dp),
+                  modifier = Modifier.size(40.dp),
+                )
+                Text(
+                  text = stringResource(R.string.item_viewer_headline),
+                  style = MaterialTheme.typography.titleLarge,
+                  color = MaterialTheme.colorScheme.onBackground,
+                  textAlign = TextAlign.Center,
+                )
+                Text(
+                  text = stringResource(R.string.item_viewer_description),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+                )
+                OutlinedButton(
+                  onClick = onNavigateBack,
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("item_viewer_return_button"),
+                ) {
+                  Text(text = stringResource(R.string.item_viewer_return))
+                }
+              }
+            }
+          }
+
+          is ViewerContent.Error -> {
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Surface(
+                modifier = Modifier.widthIn(max = 460.dp),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+              ) {
+                Column(
+                  modifier = Modifier.padding(24.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(36.dp),
+                  )
+                  Text(
+                    text = stringResource(R.string.item_viewer_error_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                  )
+                  Text(
+                    text = stringResource(content.messageRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                  )
+                  OutlinedButton(
+                    onClick = onNavigateBack,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                  ) {
+                    Text(text = stringResource(R.string.item_viewer_return))
+                  }
+                }
+              }
+            }
+          }
+
+          is ViewerContent.ImageContent -> {
+            ZoomableBitmapSurface(
+              bitmap = content.bitmap,
+              contentDescription = stringResource(R.string.item_viewer_image_cd),
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+
+          is ViewerContent.PdfContent -> {
+            Column(modifier = Modifier.fillMaxSize()) {
+              Box(
+                modifier = Modifier
+                  .weight(1f)
+                  .fillMaxWidth()
+                  .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                contentAlignment = Alignment.Center,
+              ) {
+                val bmp = content.bitmap
+                if (bmp != null && !bmp.isRecycled) {
+                  ZoomableBitmapSurface(
+                    bitmap = bmp,
+                    contentDescription = stringResource(
+                      R.string.item_viewer_pdf_page_cd,
+                      content.currentPage + 1,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                  )
+                } else {
+                  Text(
+                    text = stringResource(R.string.item_viewer_error_pdf_malformed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                }
+              }
+
+              Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  IconButton(
+                    onClick = { onSelectPdfPage(content.currentPage - 1) },
+                    enabled = content.currentPage > 0,
+                    modifier = Modifier.testTag("pdf_prev_page_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                      contentDescription = stringResource(R.string.item_viewer_pdf_prev),
+                    )
+                  }
+                  Text(
+                    text = stringResource(
+                      R.string.item_viewer_pdf_page,
+                      content.currentPage + 1,
+                      content.pageCount.coerceAtLeast(1),
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  IconButton(
+                    onClick = { onSelectPdfPage(content.currentPage + 1) },
+                    enabled = content.currentPage < content.pageCount - 1,
+                    modifier = Modifier.testTag("pdf_next_page_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                      contentDescription = stringResource(R.string.item_viewer_pdf_next),
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          is ViewerContent.TextContent -> {
+            Column(
+              modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              if (content.preview.isTruncated) {
+                Surface(
+                  modifier = Modifier.fillMaxWidth(),
+                  shape = MaterialTheme.shapes.medium,
+                  color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                  Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.Info,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = stringResource(
+                        R.string.item_viewer_text_truncated,
+                        ByteSizeFormatter.format(content.preview.text.toByteArray(Charsets.UTF_8).size.toLong()),
+                        ByteSizeFormatter.format(content.preview.totalBytes.toLong()),
+                      ),
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                  }
+                }
+              }
+
+              Surface(
+                modifier = Modifier
+                  .widthIn(max = 760.dp)
+                  .fillMaxWidth()
+                  .align(Alignment.CenterHorizontally),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              ) {
+                Text(
+                  text = content.preview.text,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.padding(16.dp),
                 )
               }
             }
-            Text(
-              text = stringResource(R.string.item_viewer_headline),
-              style = MaterialTheme.typography.titleLarge,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = stringResource(R.string.item_viewer_description),
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
           }
         }
+      }
+    }
+  }
 
-        SectionCard {
-          DetailRow(
-            icon = Icons.Outlined.Description,
-            title = stringResource(R.string.item_viewer_detail_format),
-            subtitle = stringResource(R.string.item_viewer_detail_formats_value),
-            showDivider = true,
-          )
-          DetailRow(
-            icon = Icons.Outlined.LayersClear,
-            title = stringResource(R.string.item_viewer_detail_storage),
-            subtitle = stringResource(R.string.label_offline_only),
-            showDivider = false,
-          )
+  ExportDialogsHost(
+    exportState = uiState.export,
+    onContinueFromWarning = onContinueExportWarning,
+    onPassphraseChange = onExportPassphraseChange,
+    onTogglePassphraseVisibility = onToggleExportPassphraseVisibility,
+    onSubmitReauth = onSubmitExportReauth,
+    onDismiss = onDismissExportDialog,
+  )
+}
+
+@Composable
+private fun ZoomableBitmapSurface(
+  bitmap: Bitmap,
+  contentDescription: String,
+  modifier: Modifier = Modifier,
+) {
+  var scale by remember(bitmap) { mutableFloatStateOf(1f) }
+  var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+  var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+  Box(
+    modifier = modifier
+      .clipToBounds()
+      .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+      .onSizeChanged { containerSize = it }
+      .pointerInput(bitmap) {
+        detectTapGestures(
+          onDoubleTap = {
+            if (scale > 1.05f) {
+              scale = 1f
+              offset = Offset.Zero
+            } else {
+              scale = 2.5f
+            }
+          },
+        )
+      }
+      .pointerInput(bitmap) {
+        detectTransformGestures { _, pan, zoom, _ ->
+          val newScale = (scale * zoom).coerceIn(1f, 5f)
+          if (newScale <= 1.01f) {
+            scale = 1f
+            offset = Offset.Zero
+          } else {
+            val maxOffsetX = (containerSize.width * (newScale - 1f)) / 2f
+            val maxOffsetY = (containerSize.height * (newScale - 1f)) / 2f
+            val nextX = (offset.x + pan.x).coerceIn(-maxOffsetX, maxOffsetX)
+            val nextY = (offset.y + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
+            scale = newScale
+            offset = Offset(nextX, nextY)
+          }
         }
-
-        InterfaceScaffoldNotice()
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        OutlinedButton(
-          onClick = onNavigateBack,
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .testTag("item_viewer_return_button"),
-          shape = MaterialTheme.shapes.medium,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-          colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = MaterialTheme.colorScheme.primary,
+      },
+    contentAlignment = Alignment.Center,
+  ) {
+    if (!bitmap.isRecycled) {
+      Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer(
+            scaleX = scale,
+            scaleY = scale,
+            translationX = offset.x,
+            translationY = offset.y,
           ),
+      )
+    }
+
+    if (scale > 1.05f) {
+      Surface(
+        modifier = Modifier
+          .align(Alignment.BottomEnd)
+          .padding(16.dp),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      ) {
+        IconButton(
+          onClick = {
+            scale = 1f
+            offset = Offset.Zero
+          },
+          modifier = Modifier.testTag("viewer_reset_zoom_button"),
         ) {
-          Text(
-            text = stringResource(R.string.item_viewer_return),
-            style = MaterialTheme.typography.labelLarge,
+          Icon(
+            imageVector = Icons.Outlined.ZoomOutMap,
+            contentDescription = stringResource(R.string.item_viewer_reset_zoom),
+            tint = MaterialTheme.colorScheme.primary,
           )
         }
       }

@@ -117,8 +117,8 @@ fun VaultDashboardScreen(
   onDismissDelete: () -> Unit,
   onDamagedItemClick: (DashboardVaultItem) -> Unit,
   onDismissDamagedDialog: () -> Unit,
-  onOpenNoteEditor: () -> Unit,
-  onOpenItemViewer: () -> Unit,
+  onNewNoteClick: () -> Unit,
+  onOpenItem: (DashboardVaultItem) -> Unit,
   onOpenBackupRecovery: () -> Unit,
   onOpenSecuritySettings: () -> Unit,
   onLockVault: () -> Unit,
@@ -495,7 +495,7 @@ fun VaultDashboardScreen(
                     if (item.isDamaged) {
                       onDamagedItemClick(item)
                     } else {
-                      onOpenItemViewer()
+                      onOpenItem(item)
                     }
                   },
                   onRenameClick = { onRequestRename(item) },
@@ -513,52 +513,36 @@ fun VaultDashboardScreen(
 
         item(key = "tools_cards") {
           if (isWide) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                SectionCard(modifier = Modifier.weight(1f)) {
-                  DetailRow(
-                    icon = Icons.Outlined.EditNote,
-                    title = stringResource(R.string.dashboard_nav_note_editor),
-                    subtitle = stringResource(R.string.dashboard_nav_note_editor_sub),
-                    onClick = onOpenNoteEditor,
-                    testTag = "dashboard_nav_note_editor",
-                  )
-                }
-                SectionCard(modifier = Modifier.weight(1f)) {
-                  DetailRow(
-                    icon = Icons.Outlined.Description,
-                    title = stringResource(R.string.dashboard_nav_item_viewer),
-                    subtitle = stringResource(R.string.dashboard_nav_item_viewer_sub),
-                    onClick = onOpenItemViewer,
-                    testTag = "dashboard_nav_item_viewer",
-                  )
-                }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              SectionCard(modifier = Modifier.weight(1f)) {
+                DetailRow(
+                  icon = Icons.Outlined.EditNote,
+                  title = stringResource(R.string.dashboard_nav_note_editor),
+                  subtitle = stringResource(R.string.dashboard_nav_note_editor_sub),
+                  onClick = onNewNoteClick,
+                  testTag = "dashboard_nav_note_editor",
+                )
               }
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                SectionCard(modifier = Modifier.weight(1f)) {
-                  DetailRow(
-                    icon = Icons.Outlined.Backup,
-                    title = stringResource(R.string.dashboard_nav_backup),
-                    subtitle = stringResource(R.string.dashboard_nav_backup_sub),
-                    onClick = onOpenBackupRecovery,
-                    testTag = "dashboard_nav_backup",
-                  )
-                }
-                SectionCard(modifier = Modifier.weight(1f)) {
-                  DetailRow(
-                    icon = Icons.Outlined.Security,
-                    title = stringResource(R.string.dashboard_nav_settings),
-                    subtitle = stringResource(R.string.dashboard_nav_settings_sub),
-                    onClick = onOpenSecuritySettings,
-                    testTag = "dashboard_nav_settings",
-                  )
-                }
+              SectionCard(modifier = Modifier.weight(1f)) {
+                DetailRow(
+                  icon = Icons.Outlined.Backup,
+                  title = stringResource(R.string.dashboard_nav_backup),
+                  subtitle = stringResource(R.string.dashboard_nav_backup_sub),
+                  onClick = onOpenBackupRecovery,
+                  testTag = "dashboard_nav_backup",
+                )
+              }
+              SectionCard(modifier = Modifier.weight(1f)) {
+                DetailRow(
+                  icon = Icons.Outlined.Security,
+                  title = stringResource(R.string.dashboard_nav_settings),
+                  subtitle = stringResource(R.string.dashboard_nav_settings_sub),
+                  onClick = onOpenSecuritySettings,
+                  testTag = "dashboard_nav_settings",
+                )
               }
             }
           } else {
@@ -568,16 +552,8 @@ fun VaultDashboardScreen(
                 title = stringResource(R.string.dashboard_nav_note_editor),
                 subtitle = stringResource(R.string.dashboard_nav_note_editor_sub),
                 showDivider = true,
-                onClick = onOpenNoteEditor,
+                onClick = onNewNoteClick,
                 testTag = "dashboard_nav_note_editor",
-              )
-              DetailRow(
-                icon = Icons.Outlined.Description,
-                title = stringResource(R.string.dashboard_nav_item_viewer),
-                subtitle = stringResource(R.string.dashboard_nav_item_viewer_sub),
-                showDivider = true,
-                onClick = onOpenItemViewer,
-                testTag = "dashboard_nav_item_viewer",
               )
               DetailRow(
                 icon = Icons.Outlined.Backup,
@@ -665,7 +641,7 @@ fun VaultDashboardScreen(
             showDivider = true,
             onClick = {
               onSetAddSheetOpen(false)
-              onOpenNoteEditor()
+              onNewNoteClick()
             },
             testTag = "sheet_open_note_editor",
           )

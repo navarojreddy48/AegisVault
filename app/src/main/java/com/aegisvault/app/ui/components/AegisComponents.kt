@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -370,6 +371,7 @@ fun AegisTopAppBar(
   onNavigateBack: (() -> Unit)? = null,
   onSettingsClick: (() -> Unit)? = null,
   onLockClick: (() -> Unit)? = null,
+  extraActions: @Composable RowScope.() -> Unit = {},
 ) {
   Column {
     TopAppBar(
@@ -395,6 +397,7 @@ fun AegisTopAppBar(
         }
       },
       actions = {
+        extraActions()
         if (onSettingsClick != null) {
           IconButton(
             onClick = onSettingsClick,

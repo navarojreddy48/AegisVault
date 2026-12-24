@@ -35,4 +35,9 @@ object VaultConstants {
     "image/webp",
     "text/plain",
   )
+
+  const val MAX_TEXT_DISPLAY_BYTES: Int = 512 * 1024 // 512 KiB max rendered in text viewer
+  const val MAX_NOTE_BODY_BYTES: Int = 2 * 1024 * 1024 // 2 MiB max per note
+  const val MAX_IMAGE_DECODE_DIMENSION_PX: Int = 2048
+  const val MAX_PDF_RENDER_DIMENSION_PX: Int = 1600
 }

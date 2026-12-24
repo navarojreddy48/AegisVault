@@ -190,19 +190,64 @@
     <string name="item_viewer_title">Item viewer</string>
     <string name="item_viewer_eyebrow">MEDIA &amp; DOCUMENTS</string>
     <string name="item_viewer_headline">No item selected</string>
-    <string name="item_viewer_description">Decrypted document and image rendering is not yet implemented. Media will be decoded in memory without writing plaintext files to cache or temporary storage.</string>
+    <string name="item_viewer_description">Decrypted document and image rendering happens strictly in memory without writing plaintext files to cache or temporary storage.</string>
     <string name="item_viewer_detail_format">Supported categories</string>
     <string name="item_viewer_detail_formats_value">Documents, Images</string>
     <string name="item_viewer_detail_storage">Disk cache: Disabled</string>
     <string name="item_viewer_return">Return to vault</string>
+    <string name="item_viewer_decrypting">Decrypting and verifying integrity…</string>
+    <string name="item_viewer_error_title">Could not open item</string>
+    <string name="item_viewer_error_damaged">The file failed integrity verification and was not displayed.</string>
+    <string name="item_viewer_error_image">This image could not be decoded safely in memory.</string>
+    <string name="item_viewer_error_pdf_encrypted">This PDF is password-protected or encrypted and cannot be rendered here.</string>
+    <string name="item_viewer_error_pdf_malformed">This PDF could not be parsed or appears damaged.</string>
+    <string name="item_viewer_error_pdf_empty">This PDF has no readable pages.</string>
+    <string name="item_viewer_error_pdf_memfd">Unable to create an anonymous in-memory buffer for rendering.</string>
+    <string name="item_viewer_error_text">This text file is not valid UTF-8 and was not displayed.</string>
+    <string name="item_viewer_text_truncated">Showing the first %1$s of %2$s to keep viewing responsive. Full content stays encrypted in the vault.</string>
+    <string name="item_viewer_pdf_page">Page %1$d of %2$d</string>
+    <string name="item_viewer_pdf_prev">Previous page</string>
+    <string name="item_viewer_pdf_next">Next page</string>
+    <string name="item_viewer_reset_zoom">Reset zoom</string>
+    <string name="item_viewer_image_cd">Decrypted image</string>
+    <string name="item_viewer_pdf_page_cd">Decrypted PDF page %1$d</string>
+    <string name="item_viewer_more_actions">Item options</string>
+    <string name="item_viewer_action_edit_note">Edit note</string>
+
+    <!-- Export flow -->
+    <string name="export_action">Export unencrypted copy</string>
+    <string name="export_warning_title">Export unencrypted copy?</string>
+    <string name="export_warning_body">The exported file will be written unencrypted to the location you choose, outside AegisVault\'s protection. Other apps or cloud backups may read it.</string>
+    <string name="export_warning_continue">Continue</string>
+    <string name="export_reauth_title">Confirm passphrase</string>
+    <string name="export_reauth_body">Enter your vault passphrase again before exporting an unencrypted copy.</string>
+    <string name="export_reauth_error">Passphrase verification failed. Export cancelled.</string>
+    <string name="export_reauth_submit">Choose destination</string>
+    <string name="export_in_progress">Exporting verified file…</string>
+    <string name="export_success">Exported unencrypted copy to the selected location.</string>
+    <string name="export_failed_deleted">Export failed midway. The partial destination file was removed.</string>
+    <string name="export_failed_manual_delete">Export failed midway. The partial file could not be removed automatically; delete it from your chosen location.</string>
+    <string name="export_picker_unavailable">No save location picker is available on this device.</string>
 
     <!-- Note editor screen -->
     <string name="note_editor_title">Note editor</string>
     <string name="note_editor_eyebrow">NOTES</string>
-    <string name="note_editor_headline">Encrypted note editor pending</string>
-    <string name="note_editor_description">Text entry and saving are disabled in this step so no plaintext note content can be written to memory persistence, saved instance state, or disk.</string>
-    <string name="note_editor_rule_1">No autosave to disk or SharedPreferences</string>
-    <string name="note_editor_rule_2">No saved instance state retention for note text</string>
+    <string name="note_editor_headline">Encrypted note</string>
+    <string name="note_editor_title_label">Title</string>
+    <string name="note_editor_body_label">Note</string>
+    <string name="note_editor_body_placeholder">Write your note. Saved only when encrypted with a new key.</string>
+    <string name="note_editor_save">Save</string>
+    <string name="note_editor_saving">Encrypting…</string>
+    <string name="note_editor_saved">Saved with a new key.</string>
+    <string name="note_editor_unsaved_indicator">Unsaved changes</string>
+    <string name="note_editor_save_error">Could not save the encrypted note. Your text stays in memory.</string>
+    <string name="note_editor_too_large">Note exceeds the 2 MB limit.</string>
+    <string name="note_editor_load_error">Could not decrypt or verify this note.</string>
+    <string name="note_editor_unsaved_title">Unsaved changes</string>
+    <string name="note_editor_unsaved_body">This note has changes that are not saved to the vault yet. Leaving without saving discards them.</string>
+    <string name="note_editor_unsaved_save_leave">Save and leave</string>
+    <string name="note_editor_unsaved_discard">Discard</string>
+    <string name="note_editor_unsaved_stay">Keep editing</string>
     <string name="note_editor_return">Return to vault</string>
 
     <!-- Backup and recovery screen -->

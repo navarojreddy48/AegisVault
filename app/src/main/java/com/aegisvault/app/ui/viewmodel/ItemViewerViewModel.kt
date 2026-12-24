@@ -1,0 +1,440 @@
+package com.aegisvault.app.ui.viewmodel
+
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.aegisvault.app.R
+import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.ui.viewer.BoundedUtf8TextDecoder
+import com.aegisvault.app.ui.viewer.DecodedTextPreview
+import com.aegisvault.app.ui.viewer.InMemoryImageDecoder
+import com.aegisvault.app.ui.viewer.InMemoryPdfSession
+import com.aegisvault.app.ui.viewer.PdfOpenError
+import com.aegisvault.app.ui.viewer.PdfSessionResult
+import com.aegisvault.app.vault.VaultItemMetadata
+import com.aegisvault.app.vault.VaultItemType
+import com.aegisvault.app.vault.VaultOperationResult
+import com.aegisvault.app.vault.VaultRepository
+import com.aegisvault.app.vault.VaultSession
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class ExportDialogStep {
+  NONE,
+  WARNING,
+  REAUTH,
+  EXPORTING,
+}
+
+data class ExportUiState(
+  val step: ExportDialogStep = ExportDialogStep.NONE,
+  val passphraseInput: String = "",
+  val showPassphrase: Boolean = false,
+  val isVerifying: Boolean = false,
+  val errorRes: Int? = null,
+  val statusMessageRes: Int? = null,
+  val statusIsError: Boolean = false,
+)
+
+sealed interface ViewerContent {
+  data object Loading : ViewerContent
+  data object Empty : ViewerContent
+  data class ImageContent(val bitmap: Bitmap) : ViewerContent
+  data class PdfContent(
+    val currentPage: Int,
+    val pageCount: Int,
+    val bitmap: Bitmap?,
+  ) : ViewerContent
+  data class TextContent(val preview: DecodedTextPreview) : ViewerContent
+  data class Error(val messageRes: Int) : ViewerContent
+}
+
+data class ItemViewerUiState(
+  val item: VaultItemMetadata? = null,
+  val content: ViewerContent = ViewerContent.Empty,
+  val export: ExportUiState = ExportUiState(),
+)
+
+/**
+ * Coordinates verified-end in-memory decryption, rendering, and explicit re-authenticated export.
+ * All bitmaps, PdfRenderer, ParcelFileDescriptor, and decrypted text are cleared immediately on
+ * leave or vault lock. Never writes plaintext to cache or temp storage.
+ */
+class ItemViewerViewModel : ViewModel() {
+  private val _uiState = MutableStateFlow(ItemViewerUiState())
+  val uiState: StateFlow<ItemViewerUiState> = _uiState.asStateFlow()
+
+  private var pdfSession: InMemoryPdfSession? = null
+  private var currentImageBitmap: Bitmap? = null
+  private var loadedObjectIdHex: String? = null
+  private var exportAuthorizedItemId: String? = null
+
+  fun loadItem(
+    repository: VaultRepository,
+    session: VaultSession,
+    objectIdHex: String,
+  ) {
+    if (loadedObjectIdHex == objectIdHex &&
+      _uiState.value.content !is ViewerContent.Empty &&
+      _uiState.value.content !is ViewerContent.Error
+    ) {
+      return
+    }
+    releaseResources()
+    loadedObjectIdHex = objectIdHex
+    _uiState.value = ItemViewerUiState(content = ViewerContent.Loading)
+
+    viewModelScope.launch {
+      val itemResult = withContext(Dispatchers.IO) {
+        repository.findDashboardItemById(session, objectIdHex)
+      }
+      if (!session.isActive) {
+        clearAll()
+        return@launch
+      }
+      val dashboardItem = when (itemResult) {
+        is VaultOperationResult.Success -> itemResult.value
+        is VaultOperationResult.Failure -> {
+          _uiState.update { it.copy(content = ViewerContent.Error(R.string.item_viewer_error_damaged)) }
+          return@launch
+        }
+      }
+      val metadata = dashboardItem.metadata
+      if (dashboardItem.isDamaged) {
+        _uiState.value = ItemViewerUiState(
+          item = metadata,
+          content = ViewerContent.Error(R.string.item_viewer_error_damaged),
+        )
+        return@launch
+      }
+
+      // Decrypt fully and verify end of stream BEFORE decoding or showing anything.
+      val decryptResult = repository.readDecryptedItemBytesAsync(session, metadata)
+      if (!session.isActive) {
+        clearAll()
+        return@launch
+      }
+      val plaintextBytes = when (decryptResult) {
+        is VaultOperationResult.Success -> decryptResult.value
+        is VaultOperationResult.Failure -> {
+          _uiState.value = ItemViewerUiState(
+            item = metadata,
+            content = ViewerContent.Error(R.string.item_viewer_error_damaged),
+          )
+          return@launch
+        }
+      }
+
+      try {
+        when {
+          metadata.mimeType == "application/pdf" -> {
+            val openRes = withContext(Dispatchers.IO) {
+              InMemoryPdfSession.open(plaintextBytes)
+            }
+            if (!session.isActive) {
+              if (openRes is PdfSessionResult.Success) openRes.session.close()
+              clearAll()
+              return@launch
+            }
+            when (openRes) {
+              is PdfSessionResult.Success -> {
+                pdfSession = openRes.session
+                val firstPage = withContext(Dispatchers.Default) {
+                  openRes.session.renderPageAndEvictFar(0)
+                }
+                if (!session.isActive) {
+                  clearAll()
+                  return@launch
+                }
+                _uiState.value = ItemViewerUiState(
+                  item = metadata,
+                  content = ViewerContent.PdfContent(
+                    currentPage = 0,
+                    pageCount = openRes.session.pageCount,
+                    bitmap = firstPage,
+                  ),
+                )
+              }
+              is PdfSessionResult.Failure -> {
+                val errRes = when (openRes.error) {
+                  PdfOpenError.ENCRYPTED_PDF -> R.string.item_viewer_error_pdf_encrypted
+                  PdfOpenError.MALFORMED_PDF -> R.string.item_viewer_error_pdf_malformed
+                  PdfOpenError.EMPTY_PDF -> R.string.item_viewer_error_pdf_empty
+                  PdfOpenError.MEMORY_FILE_FAILED -> R.string.item_viewer_error_pdf_memfd
+                }
+                _uiState.value = ItemViewerUiState(
+                  item = metadata,
+                  content = ViewerContent.Error(errRes),
+                )
+              }
+            }
+          }
+
+          metadata.type == VaultItemType.IMAGE || metadata.mimeType.startsWith("image/") -> {
+            val bitmap = withContext(Dispatchers.Default) {
+              InMemoryImageDecoder.decodeSampled(plaintextBytes)
+            }
+            if (!session.isActive) {
+              bitmap?.recycle()
+              clearAll()
+              return@launch
+            }
+            if (bitmap == null) {
+              _uiState.value = ItemViewerUiState(
+                item = metadata,
+                content = ViewerContent.Error(R.string.item_viewer_error_image),
+              )
+            } else {
+              currentImageBitmap = bitmap
+              _uiState.value = ItemViewerUiState(
+                item = metadata,
+                content = ViewerContent.ImageContent(bitmap),
+              )
+            }
+          }
+
+          else -> {
+            val preview = withContext(Dispatchers.Default) {
+              BoundedUtf8TextDecoder.decode(plaintextBytes)
+            }
+            if (!session.isActive) {
+              clearAll()
+              return@launch
+            }
+            if (preview == null) {
+              _uiState.value = ItemViewerUiState(
+                item = metadata,
+                content = ViewerContent.Error(R.string.item_viewer_error_text),
+              )
+            } else {
+              _uiState.value = ItemViewerUiState(
+                item = metadata,
+                content = ViewerContent.TextContent(preview),
+              )
+            }
+          }
+        }
+      } finally {
+        // Plaintext copy is wiped as soon as it has been decoded / copied into memfd.
+        MemoryWipe.zero(plaintextBytes)
+      }
+    }
+  }
+
+  fun goToPdfPage(pageIndex: Int) {
+    val activePdf = pdfSession ?: return
+    val clamped = pageIndex.coerceIn(0, (activePdf.pageCount - 1).coerceAtLeast(0))
+    viewModelScope.launch {
+      val bitmap = withContext(Dispatchers.Default) {
+        activePdf.renderPageAndEvictFar(clamped)
+      }
+      _uiState.update { state ->
+        if (state.content is ViewerContent.PdfContent) {
+          state.copy(
+            content = ViewerContent.PdfContent(
+              currentPage = clamped,
+              pageCount = activePdf.pageCount,
+              bitmap = bitmap,
+            ),
+          )
+        } else {
+          state
+        }
+      }
+    }
+  }
+
+  fun requestExport() {
+    if (_uiState.value.item == null) return
+    _uiState.update {
+      it.copy(
+        export = ExportUiState(step = ExportDialogStep.WARNING),
+      )
+    }
+  }
+
+  fun proceedToExportReauth() {
+    _uiState.update {
+      it.copy(
+        export = ExportUiState(step = ExportDialogStep.REAUTH),
+      )
+    }
+  }
+
+  fun updateExportPassphrase(value: String) {
+    _uiState.update {
+      it.copy(export = it.export.copy(passphraseInput = value, errorRes = null))
+    }
+  }
+
+  fun toggleExportPassphraseVisibility() {
+    _uiState.update {
+      it.copy(export = it.export.copy(showPassphrase = !it.export.showPassphrase))
+    }
+  }
+
+  fun dismissExportDialog() {
+    if (_uiState.value.export.step == ExportDialogStep.EXPORTING) return
+    exportAuthorizedItemId = null
+    _uiState.update {
+      it.copy(export = ExportUiState())
+    }
+  }
+
+  fun dismissExportStatusMessage() {
+    _uiState.update {
+      it.copy(export = it.export.copy(statusMessageRes = null, statusIsError = false))
+    }
+  }
+
+  fun verifyPassphraseForExport(
+    repository: VaultRepository,
+    onAuthorized: (VaultItemMetadata) -> Unit,
+  ) {
+    val item = _uiState.value.item ?: return
+    val current = _uiState.value.export
+    if (current.isVerifying) return
+    val chars = current.passphraseInput.toCharArray()
+    _uiState.update {
+      it.copy(export = it.export.copy(isVerifying = true, errorRes = null))
+    }
+    viewModelScope.launch {
+      try {
+        val ok = repository.verifyPassphraseAsync(chars)
+        if (ok) {
+          exportAuthorizedItemId = item.objectFileName()
+          _uiState.update {
+            it.copy(export = ExportUiState(step = ExportDialogStep.NONE))
+          }
+          onAuthorized(item)
+        } else {
+          _uiState.update {
+            it.copy(
+              export = it.export.copy(
+                isVerifying = false,
+                passphraseInput = "",
+                errorRes = R.string.export_reauth_error,
+              ),
+            )
+          }
+        }
+      } finally {
+        MemoryWipe.zero(chars)
+      }
+    }
+  }
+
+  fun performExportWrite(
+    uri: Uri,
+    contentResolver: ContentResolver,
+    repository: VaultRepository,
+    session: VaultSession,
+  ) {
+    val item = _uiState.value.item ?: return
+    if (exportAuthorizedItemId != item.objectFileName()) {
+      exportAuthorizedItemId = null
+      return
+    }
+    exportAuthorizedItemId = null
+    _uiState.update {
+      it.copy(export = ExportUiState(step = ExportDialogStep.EXPORTING))
+    }
+
+    viewModelScope.launch {
+      val outcome = withContext(Dispatchers.IO) {
+        try {
+          val stream = contentResolver.openOutputStream(uri, "w")
+            ?: throw IOException("Unable to open destination stream.")
+          val result = stream.use { out ->
+            repository.writeVerifiedExportAsync(session, item, out)
+          }
+          if (result is VaultOperationResult.Success) {
+            Pair(R.string.export_success, false)
+          } else {
+            val deleted = tryDeleteDocument(contentResolver, uri)
+            Pair(
+              if (deleted) R.string.export_failed_deleted else R.string.export_failed_manual_delete,
+              true,
+            )
+          }
+        } catch (_: IOException) {
+          val deleted = tryDeleteDocument(contentResolver, uri)
+          Pair(
+            if (deleted) R.string.export_failed_deleted else R.string.export_failed_manual_delete,
+            true,
+          )
+        } catch (_: SecurityException) {
+          val deleted = tryDeleteDocument(contentResolver, uri)
+          Pair(
+            if (deleted) R.string.export_failed_deleted else R.string.export_failed_manual_delete,
+            true,
+          )
+        }
+      }
+      if (!session.isActive) {
+        clearAll()
+        return@launch
+      }
+      _uiState.update {
+        it.copy(
+          export = ExportUiState(
+            step = ExportDialogStep.NONE,
+            statusMessageRes = outcome.first,
+            statusIsError = outcome.second,
+          ),
+        )
+      }
+    }
+  }
+
+  fun showExportPickerUnavailable() {
+    exportAuthorizedItemId = null
+    _uiState.update {
+      it.copy(
+        export = ExportUiState(
+          step = ExportDialogStep.NONE,
+          statusMessageRes = R.string.export_picker_unavailable,
+          statusIsError = true,
+        ),
+      )
+    }
+  }
+
+  fun clearAll() {
+    releaseResources()
+    loadedObjectIdHex = null
+    exportAuthorizedItemId = null
+    _uiState.value = ItemViewerUiState()
+  }
+
+  private fun releaseResources() {
+    pdfSession?.close()
+    pdfSession = null
+    currentImageBitmap?.let { bmp ->
+      if (!bmp.isRecycled) bmp.recycle()
+    }
+    currentImageBitmap = null
+  }
+
+  private fun tryDeleteDocument(contentResolver: ContentResolver, uri: Uri): Boolean {
+    return try {
+      DocumentsContract.deleteDocument(contentResolver, uri)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  override fun onCleared() {
+    clearAll()
+    super.onCleared()
+  }
+}

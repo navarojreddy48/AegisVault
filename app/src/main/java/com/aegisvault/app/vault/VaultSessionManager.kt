@@ -36,12 +36,20 @@ class VaultSessionManager(
   private var pickerExceptionDeadlineMs: Long? = null
   private var inactivityJob: Job? = null
   private var pickerTimeoutJob: Job? = null
+  private var beforeLockHook: ((VaultSession) -> Unit)? = null
+  private var invokingBeforeLockHook: Boolean = false
 
   private val _state = MutableStateFlow(VaultSessionState())
   val state: StateFlow<VaultSessionState> = _state.asStateFlow()
 
   private val _lockEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   val lockEvents: SharedFlow<Unit> = _lockEvents.asSharedFlow()
+
+  fun setBeforeLockHook(hook: ((VaultSession) -> Unit)?) {
+    synchronized(lockObj) {
+      beforeLockHook = hook
+    }
+  }
 
   fun currentSession(): VaultSession? = synchronized(lockObj) {
     activeSession?.takeIf { it.isActive }
@@ -186,9 +194,16 @@ class VaultSessionManager(
   fun lock() {
     val sessionToLock: VaultSession?
     val wasUnlocked: Boolean
+    val hookToRun: ((VaultSession) -> Unit)?
     synchronized(lockObj) {
       sessionToLock = activeSession
       wasUnlocked = activeSession != null || _state.value.isUnlocked
+      hookToRun = if (!invokingBeforeLockHook && sessionToLock?.isActive == true) {
+        invokingBeforeLockHook = true
+        beforeLockHook
+      } else {
+        null
+      }
       activeSession = null
       pickerExceptionDeadlineMs = null
       inactivityJob?.cancel()
@@ -203,9 +218,24 @@ class VaultSessionManager(
         )
       }
     }
-    sessionToLock?.lock()
-    if (wasUnlocked) {
-      _lockEvents.tryEmit(Unit)
+
+    try {
+      // Best-effort encrypted save of dirty notes before wiping session keys.
+      if (hookToRun != null && sessionToLock != null) {
+        try {
+          hookToRun.invoke(sessionToLock)
+        } catch (_: Exception) {
+          // If saving fails on lock, discard unsaved state and continue locking fail-closed.
+        }
+      }
+    } finally {
+      synchronized(lockObj) {
+        invokingBeforeLockHook = false
+      }
+      sessionToLock?.lock()
+      if (wasUnlocked) {
+        _lockEvents.tryEmit(Unit)
+      }
     }
   }
 

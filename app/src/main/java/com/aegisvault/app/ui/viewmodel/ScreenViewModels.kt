@@ -481,16 +481,6 @@ class WelcomeViewModel : ViewModel() {
   val uiState: StateFlow<PlaceholderScreenUiState> = _uiState.asStateFlow()
 }
 
-class ItemViewerViewModel : ViewModel() {
-  private val _uiState = MutableStateFlow(PlaceholderScreenUiState(isLocked = false))
-  val uiState: StateFlow<PlaceholderScreenUiState> = _uiState.asStateFlow()
-}
-
-class NoteEditorViewModel : ViewModel() {
-  private val _uiState = MutableStateFlow(PlaceholderScreenUiState(isLocked = false))
-  val uiState: StateFlow<PlaceholderScreenUiState> = _uiState.asStateFlow()
-}
-
 class BackupRecoveryViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(PlaceholderScreenUiState(isLocked = false))
   val uiState: StateFlow<PlaceholderScreenUiState> = _uiState.asStateFlow()
