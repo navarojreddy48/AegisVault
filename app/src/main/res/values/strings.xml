@@ -338,7 +338,7 @@
     <string name="restore_start_action">Verify and restore vault</string>
     <string name="restore_in_progress">Verifying and restoring (%1$d of %2$d items)</string>
     <string name="restore_success_title">Vault restored</string>
-    <string name="restore_success_body">All items passed hash and full decryption verification. Unlock the vault with your new passphrase.</string>
+    <string name="restore_success_body">All items passed hash and full decryption verification. Unlock the vault with your new passphrase. Fingerprint unlock is off; turn it back on in Security settings if wanted.</string>
     <string name="restore_go_unlock">Go to unlock</string>
     <string name="restore_error_wrong_code">Could not open the backup with that recovery code.</string>
     <string name="restore_error_corrupt">The backup file is invalid, tampered, truncated, has extra trailing data, or contains duplicate entries. Nothing was restored.</string>
@@ -384,7 +384,7 @@
     <string name="settings_biometric_cancel">Cancel</string>
     <string name="settings_biometric_reauth_error">Could not verify passphrase.</string>
     <string name="settings_biometric_enabled_success">Fingerprint unlock turned on.</string>
-    <string name="settings_biometric_disabled_success">Fingerprint unlock turned off. Your key and biometric file were deleted.</string>
+    <string name="settings_biometric_disabled_success">Fingerprint unlock turned off. Your key and biometric file were deleted. Turn it back on in Security settings if wanted.</string>
     <string name="settings_biometric_enable_failed">Could not turn on fingerprint unlock. Hardware biometric key setup failed.</string>
     <string name="settings_biometric_turned_off_notice">Fingerprint unlock was turned off. Turn it back on in Security settings if wanted.</string>
     <string name="settings_note_autosave_title">Note autosave</string>
