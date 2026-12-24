@@ -5,18 +5,21 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -42,11 +45,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -180,7 +186,7 @@ fun NoteEditorScreen(
       modifier = Modifier
         .fillMaxSize()
         .padding(innerPadding)
-        .imePadding(),
+        .consumeWindowInsets(innerPadding),
       contentAlignment = Alignment.TopCenter,
     ) {
       when {
@@ -231,121 +237,147 @@ fun NoteEditorScreen(
         }
 
         else -> {
-          Column(
-            modifier = Modifier
-              .widthIn(max = 760.dp)
-              .fillMaxSize()
-              .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+          val scrollState = rememberScrollState()
+          val density = LocalDensity.current
+          var topSectionHeightPx by remember { mutableIntStateOf(0) }
+          val verticalPadding = 16.dp
+          val sectionSpacing = 12.dp
+          val textFieldColors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            cursorColor = MaterialTheme.colorScheme.secondary,
+            focusedLabelColor = MaterialTheme.colorScheme.secondary,
+            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedBorderColor = MaterialTheme.colorScheme.secondary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+          )
+
+          BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
           ) {
-            // Compact save status indicator (always tappable to retry on failure).
-            if (uiState.export.statusMessageRes != null) {
-              val isError = uiState.export.statusIsError
-              Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.small,
-                color = if (isError) {
-                  MaterialTheme.colorScheme.errorContainer
-                } else {
-                  MaterialTheme.colorScheme.secondaryContainer
-                },
+            val topSectionHeightDp = with(density) { topSectionHeightPx.toDp() }
+            val bodyMinHeight = (maxHeight - verticalPadding * 2 - topSectionHeightDp - sectionSpacing)
+              .coerceAtLeast(160.dp)
+
+            Column(
+              modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp, vertical = verticalPadding),
+              verticalArrangement = Arrangement.spacedBy(sectionSpacing),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .onSizeChanged { topSectionHeightPx = it.height },
+                verticalArrangement = Arrangement.spacedBy(sectionSpacing),
               ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Icon(
-                    imageVector = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
-                    contentDescription = null,
-                    tint = if (isError) {
-                      MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                      MaterialTheme.colorScheme.onSecondaryContainer
-                    },
-                    modifier = Modifier.size(16.dp),
-                  )
-                  Text(
-                    text = stringResource(uiState.export.statusMessageRes),
-                    style = MaterialTheme.typography.bodySmall,
+                // Compact save status indicator (always tappable to retry on failure).
+                if (uiState.export.statusMessageRes != null) {
+                  val isError = uiState.export.statusIsError
+                  Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
                     color = if (isError) {
-                      MaterialTheme.colorScheme.onErrorContainer
+                      MaterialTheme.colorScheme.errorContainer
                     } else {
-                      MaterialTheme.colorScheme.onSecondaryContainer
+                      MaterialTheme.colorScheme.secondaryContainer
                     },
-                  )
-                }
-              }
-            } else {
-              val statusLabelRes = when (uiState.saveStatus) {
-                NoteSaveStatus.SAVING -> R.string.note_status_saving
-                NoteSaveStatus.SAVED -> R.string.note_status_saved
-                NoteSaveStatus.FAILED -> R.string.note_status_not_saved_retry
-                NoteSaveStatus.IDLE -> if (!uiState.autosaveEnabled && uiState.isDirty && uiState.hasContent) {
-                  R.string.note_editor_unsaved_indicator
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Icon(
+                        imageVector = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = if (isError) {
+                          MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                          MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Text(
+                        text = stringResource(uiState.export.statusMessageRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) {
+                          MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                          MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                      )
+                    }
+                  }
                 } else {
-                  null
-                }
-              }
-              if (statusLabelRes != null) {
-                val isFailed = uiState.saveStatus == NoteSaveStatus.FAILED
-                Text(
-                  text = stringResource(statusLabelRes),
-                  style = MaterialTheme.typography.labelMedium,
-                  color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
-                  modifier = Modifier
-                    .then(
-                      if (isFailed) {
-                        Modifier
-                          .heightIn(min = 48.dp)
-                          .clickable(onClick = onRetryAutosave)
-                          .padding(vertical = 12.dp)
-                      } else {
-                        Modifier
-                      },
+                  val statusLabelRes = when (uiState.saveStatus) {
+                    NoteSaveStatus.SAVING -> R.string.note_status_saving
+                    NoteSaveStatus.SAVED -> R.string.note_status_saved
+                    NoteSaveStatus.FAILED -> R.string.note_status_not_saved_retry
+                    NoteSaveStatus.IDLE -> if (!uiState.autosaveEnabled && uiState.isDirty && uiState.hasContent) {
+                      R.string.note_editor_unsaved_indicator
+                    } else {
+                      null
+                    }
+                  }
+                  if (statusLabelRes != null) {
+                    val isFailed = uiState.saveStatus == NoteSaveStatus.FAILED
+                    Text(
+                      text = stringResource(statusLabelRes),
+                      style = MaterialTheme.typography.labelMedium,
+                      color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                      modifier = Modifier
+                        .then(
+                          if (isFailed) {
+                            Modifier
+                              .heightIn(min = 48.dp)
+                              .clickable(onClick = onRetryAutosave)
+                              .padding(vertical = 12.dp)
+                          } else {
+                            Modifier
+                          },
+                        )
+                        .testTag("note_editor_save_status"),
                     )
-                    .testTag("note_editor_save_status"),
+                  }
+                }
+
+                // NEVER disable text fields during autosave so typing, cursor, and keyboard are undisturbed.
+                OutlinedTextField(
+                  value = uiState.title,
+                  onValueChange = onTitleChange,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("note_editor_title_input"),
+                  enabled = true,
+                  singleLine = true,
+                  label = { Text(stringResource(R.string.note_editor_title_label)) },
+                  shape = MaterialTheme.shapes.medium,
+                  colors = textFieldColors,
                 )
               }
+
+              OutlinedTextField(
+                value = uiState.body,
+                onValueChange = onBodyChange,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = bodyMinHeight)
+                  .testTag("note_editor_body_input"),
+                enabled = true,
+                label = { Text(stringResource(R.string.note_editor_body_label)) },
+                placeholder = { Text(stringResource(R.string.note_editor_body_placeholder)) },
+                shape = MaterialTheme.shapes.medium,
+                colors = textFieldColors,
+              )
             }
-
-            // NEVER disable text fields during autosave so typing, cursor, and keyboard are undisturbed.
-            OutlinedTextField(
-              value = uiState.title,
-              onValueChange = onTitleChange,
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("note_editor_title_input"),
-              enabled = true,
-              singleLine = true,
-              label = { Text(stringResource(R.string.note_editor_title_label)) },
-              shape = MaterialTheme.shapes.medium,
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.secondary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-              ),
-            )
-
-            OutlinedTextField(
-              value = uiState.body,
-              onValueChange = onBodyChange,
-              modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .testTag("note_editor_body_input"),
-              enabled = true,
-              label = { Text(stringResource(R.string.note_editor_body_label)) },
-              placeholder = { Text(stringResource(R.string.note_editor_body_placeholder)) },
-              shape = MaterialTheme.shapes.medium,
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.secondary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-              ),
-            )
           }
         }
       }
