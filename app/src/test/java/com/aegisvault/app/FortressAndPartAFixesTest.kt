@@ -1,6 +1,7 @@
 package com.aegisvault.app
 
 import android.app.Application
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.aegisvault.app.crypto.BiometricEnvelope
 import com.aegisvault.app.crypto.CryptoConstants
@@ -8,17 +9,26 @@ import com.aegisvault.app.crypto.CryptoEngine
 import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
 import com.aegisvault.app.crypto.FortressCryptoResult
+import com.aegisvault.app.crypto.FortressKeyGenerationFlow
 import com.aegisvault.app.crypto.FortressKeyProvider
+import com.aegisvault.app.crypto.HardwareLevelCheckResult
 import com.aegisvault.app.crypto.HardwareSecurityLevel
+import com.aegisvault.app.crypto.KeyGenerationAttempt
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.PassphraseEnvelope
 import com.aegisvault.app.crypto.RecoveryEnvelope
+import com.aegisvault.app.crypto.RoundTripCheckResult
 import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.ui.viewmodel.CreateVaultError
 import com.aegisvault.app.ui.viewmodel.CreateVaultStep
 import com.aegisvault.app.ui.viewmodel.CreateVaultViewModel
 import com.aegisvault.app.ui.viewmodel.NoteEditorViewModel
+import com.aegisvault.app.ui.viewmodel.PassphraseUpdateError
+import com.aegisvault.app.ui.viewmodel.PassphraseUpdateViewModel
+import com.aegisvault.app.ui.viewmodel.RestoreStep
+import com.aegisvault.app.ui.viewmodel.RestoreVaultViewModel
 import com.aegisvault.app.ui.viewmodel.UnlockErrorType
+import com.aegisvault.app.ui.viewmodel.UnlockMode
 import com.aegisvault.app.ui.viewmodel.UnlockViewModel
 import com.aegisvault.app.vault.BackupError
 import com.aegisvault.app.vault.BackupHeader
@@ -147,8 +157,11 @@ class FortressAndPartAFixesTest {
       mainDispatcher.scheduler.runCurrent()
       assertTrue("Save must enter encryptStream", saveEntered.await(5, TimeUnit.SECONDS))
 
-      // Second rapid Back while the first save is still in flight must NOT enqueue another leave.
+      // Second rapid Back while the first save is still blocked in saveLock must return immediately.
+      val backStartNs = System.nanoTime()
       vm.requestBack(repo, session, onLeave)
+      val backElapsedMs = (System.nanoTime() - backStartNs) / 1_000_000L
+      assertTrue("Second Back must not wait on blocked saveLock (took ${backElapsedMs}ms)", backElapsedMs < 500L)
 
       allowSaveFinish.countDown()
       waitUntil { !vm.uiState.value.isSaving && leaveCount.get() >= 1 }
@@ -160,6 +173,53 @@ class FortressAndPartAFixesTest {
       // A third Back after leaving this editing session must still be ignored.
       vm.requestBack(repo, session, onLeave)
       assertEquals(1, leaveCount.get())
+    } finally {
+      allowSaveFinish.countDown()
+      session.lock()
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun fix6_beforeLockHookWaitsForRunningSaveWithoutCreatingDuplicateNote() {
+    val tempDir = Files.createTempDirectory("aegis-fix6-lockhook").toFile()
+    val saveEntered = CountDownLatch(1)
+    val allowSaveFinish = CountDownLatch(1)
+    val blockingEngine = BlockingStreamEncryptEngine(engine, saveEntered, allowSaveFinish)
+    val repo = VaultRepository(tempDir, engine = blockingEngine)
+    val pass = "cedar lantern harbor granite meadow".toCharArray()
+    val created = repo.createStandardVault(pass) as VaultOperationResult.Success
+    val session = created.value.session
+    MemoryWipe.zero(pass)
+    MemoryWipe.zero(created.value.recoveryCodeChars)
+
+    try {
+      val vm = NoteEditorViewModel(autosaveDebounceMs = 60_000L, autosaveMaxIntervalMs = 60_000L)
+      vm.setAutosaveEnabled(true)
+      vm.openNewNote("hook-wait-session")
+      vm.updateTitle("First Title")
+      vm.updateBody("First Body")
+      vm.saveNote(repo, session)
+      mainDispatcher.scheduler.runCurrent()
+      assertTrue("In-flight save must enter encryptStream", saveEntered.await(5, TimeUnit.SECONDS))
+
+      // Edit while the first save is blocked; then trigger the before-lock hook on a background thread.
+      vm.updateBody("Second Body While Saving")
+      val hookFinished = CountDownLatch(1)
+      val hookThread = Thread {
+        vm.saveDirtyNoteSynchronouslyBeforeLock(repo, session)
+        hookFinished.countDown()
+      }
+      hookThread.start()
+      assertFalse("Before-lock hook must wait for the running save", hookFinished.await(200, TimeUnit.MILLISECONDS))
+
+      allowSaveFinish.countDown()
+      assertTrue("Before-lock hook must finish after save releases", hookFinished.await(10, TimeUnit.SECONDS))
+
+      val items = (repo.listDashboardItems(session) as VaultOperationResult.Success).value
+      assertEquals("Must update the single note instead of creating a duplicate", 1, items.size)
+      val text = String((repo.readDecryptedItemBytes(session, items.single().metadata) as VaultOperationResult.Success).value)
+      assertEquals("Second Body While Saving", text)
     } finally {
       allowSaveFinish.countDown()
       session.lock()
@@ -444,10 +504,29 @@ class FortressAndPartAFixesTest {
       MemoryWipe.zero(recSecret)
       params.wipeSalt()
 
-      // UnlockViewModel maps HARDWARE_KEY_UNAVAILABLE cleanly.
-      val unlockVm = UnlockViewModel()
-      assertNotEquals(UnlockErrorType.GENERIC, UnlockErrorType.HARDWARE_KEY_MISSING)
-      assertNotNull(unlockVm.uiState.value)
+      // Real UnlockViewModel flow with a Fortress vault whose hardware key is missing.
+      val missingDir = Files.createTempDirectory("aegis-fortress-missing-vm").toFile()
+      val hw = FakeFortressKeyProvider(available = true, level = HardwareSecurityLevel.TEE)
+      val hwRepo = VaultRepository(missingDir, engine = engine, fortressKeyProvider = hw)
+      val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+      val sessionManager = VaultSessionManager(scope = scope)
+      try {
+        val prepared = (hwRepo.prepareVault(pass.toCharArray(), SecurityMode.HARDWARE_BOUND) as VaultOperationResult.Success).value
+        val session = (hwRepo.commitPreparedVault(prepared) as VaultOperationResult.Success).value
+        val vaultId = session.copyVaultId()
+        session.lock()
+        hw.deleteKey(vaultId)
+
+        val unlockVm = UnlockViewModel()
+        unlockVm.updateInput(pass)
+        unlockVm.unlock(hwRepo, sessionManager) { _, _ -> }
+        waitUntil { !unlockVm.uiState.value.isWorking && unlockVm.uiState.value.errorType != null }
+        assertEquals(UnlockErrorType.HARDWARE_KEY_MISSING, unlockVm.uiState.value.errorType)
+        assertEquals(0, unlockVm.uiState.value.cooldownSeconds)
+      } finally {
+        scope.cancel()
+        missingDir.deleteRecursively()
+      }
     } finally {
       tempDir.deleteRecursively()
     }
@@ -546,6 +625,362 @@ class FortressAndPartAFixesTest {
     }
   }
 
+  // ──────────────────────────────────────────────────────────────────────────
+  // Fortress Keystore Hardening Regression Tests (Fixes 1–5)
+  // ──────────────────────────────────────────────────────────────────────────
+
+  @Test
+  fun fix1_temporaryLevelCheckErrorKeepsKeyAndNextUnlockSucceeds() {
+    val tempDir = Files.createTempDirectory("aegis-fix1-temp").toFile()
+    val fakeHw = FakeFortressKeyProvider(available = true, level = HardwareSecurityLevel.STRONGBOX)
+    val repo = VaultRepository(tempDir, engine = engine, fortressKeyProvider = fakeHw)
+    val pass = "cedar lantern harbor granite meadow"
+
+    try {
+      val prepared = (repo.prepareVault(pass.toCharArray(), SecurityMode.HARDWARE_BOUND) as VaultOperationResult.Success).value
+      val session = (repo.commitPreparedVault(prepared) as VaultOperationResult.Success).value
+      val vaultId = session.copyVaultId()
+      session.lock()
+
+      // Level check fails once with CouldNotCheck; key must remain intact.
+      fakeHw.failNextCheckKeyLevel = HardwareLevelCheckResult.CouldNotCheck("Simulated keystore error")
+      val levelCheck = repo.checkHardwareSecurityLevel(vaultId)
+      assertTrue("Expected CouldNotCheck, got $levelCheck", levelCheck is HardwareLevelCheckResult.CouldNotCheck)
+      assertTrue("Temporary level check error must never delete the Fortress key", fakeHw.hasKey(vaultId))
+
+      // Temporary error inside decryptOuter (e.g., level check or getEntry throwing) fails unlock without deleting key.
+      fakeHw.failNextDecrypt = FortressCryptoResult.TemporaryFailure("Simulated getEntry failure")
+      val failedUnlock = repo.unlockWithPassphrase(pass.toCharArray())
+      assertEquals(VaultOperationResult.Failure(VaultError.HARDWARE_KEY_TEMPORARY_ERROR), failedUnlock)
+      assertTrue("Temporary decrypt error must never delete the Fortress key", fakeHw.hasKey(vaultId))
+      assertEquals(0, fakeHw.deleteCalls)
+
+      // Next unlock succeeds cleanly.
+      val nextUnlock = repo.unlockWithPassphrase(pass.toCharArray())
+      assertTrue("Next unlock after temporary failure must succeed: $nextUnlock", nextUnlock is VaultOperationResult.Success)
+      (nextUnlock as VaultOperationResult.Success).value.lock()
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun fix2_unlockErrorMappingAndHardwareFailuresNeverTriggerBackoff() {
+    val tempDir = Files.createTempDirectory("aegis-fix2-backoff").toFile()
+    val fakeHw = FakeFortressKeyProvider(available = true, level = HardwareSecurityLevel.TEE)
+    val repo = VaultRepository(tempDir, engine = engine, fortressKeyProvider = fakeHw)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val sessionManager = VaultSessionManager(scope = scope)
+    val pass = "cedar lantern harbor granite meadow"
+
+    try {
+      val prepared = (repo.prepareVault(pass.toCharArray(), SecurityMode.HARDWARE_BOUND) as VaultOperationResult.Success).value
+      val session = (repo.commitPreparedVault(prepared) as VaultOperationResult.Success).value
+      val vaultId = session.copyVaultId()
+      session.lock()
+
+      val vm = UnlockViewModel()
+      vm.updateInput(pass)
+
+      // 6 temporary errors: distinct error type, NO cooldown.
+      repeat(6) {
+        fakeHw.failNextDecrypt = FortressCryptoResult.TemporaryFailure("Keystore busy")
+        vm.unlock(repo, sessionManager) { _, _ -> }
+        waitUntil { !vm.uiState.value.isWorking }
+        assertEquals(UnlockErrorType.HARDWARE_KEY_TEMPORARY_ERROR, vm.uiState.value.errorType)
+        assertEquals(0, vm.uiState.value.cooldownSeconds)
+      }
+
+      // 6 outer auth mismatches: distinct error type (NOT wrong-passphrase GENERIC), NO cooldown.
+      repeat(6) {
+        fakeHw.failNextDecrypt = FortressCryptoResult.AuthenticationFailed
+        vm.unlock(repo, sessionManager) { _, _ -> }
+        waitUntil { !vm.uiState.value.isWorking }
+        assertEquals(UnlockErrorType.HARDWARE_KEY_MISMATCH, vm.uiState.value.errorType)
+        assertEquals(0, vm.uiState.value.cooldownSeconds)
+      }
+
+      // Missing key: HARDWARE_KEY_MISSING, NO cooldown.
+      val savedKey = fakeHw.keyInstance(vaultId)!!
+      fakeHw.deleteKey(vaultId)
+      vm.unlock(repo, sessionManager) { _, _ -> }
+      waitUntil { !vm.uiState.value.isWorking }
+      assertEquals(UnlockErrorType.HARDWARE_KEY_MISSING, vm.uiState.value.errorType)
+      assertEquals(0, vm.uiState.value.cooldownSeconds)
+      fakeHw.restoreKey(vaultId, savedKey)
+
+      // First wrong passphrase after 13 hardware failures must STILL have 0 cooldown (counter was not incremented).
+      vm.updateInput("wrong passphrase with enough words here")
+      vm.unlock(repo, sessionManager) { _, _ -> }
+      waitUntil { !vm.uiState.value.isWorking }
+      assertEquals(UnlockErrorType.GENERIC, vm.uiState.value.errorType)
+      assertEquals(0, vm.uiState.value.cooldownSeconds)
+
+      // 5 more wrong passphrases (total 6 inner-layer failures) must trigger backoff delay.
+      repeat(5) {
+        vm.unlock(repo, sessionManager) { _, _ -> }
+        waitUntil { !vm.uiState.value.isWorking }
+        assertEquals(UnlockErrorType.GENERIC, vm.uiState.value.errorType)
+      }
+      assertTrue("Inner-layer failures must trigger backoff delay", vm.uiState.value.cooldownSeconds > 0)
+    } finally {
+      scope.cancel()
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun fix3_recoveryDeadEndCanContinueWithoutNewPassphraseAndCreateBackup() {
+    val tempDir = Files.createTempDirectory("aegis-fix3-recovery").toFile()
+    val fakeHw = FakeFortressKeyProvider(available = true, level = HardwareSecurityLevel.TEE)
+    val repo = VaultRepository(tempDir, engine = engine, fortressKeyProvider = fakeHw)
+    val backupMgr = VaultBackupManager(engine = engine, fortressKeyProvider = fakeHw)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val sessionManager = VaultSessionManager(scope = scope)
+    val pass = "cedar lantern harbor granite meadow"
+
+    try {
+      val prepared = (repo.prepareVault(pass.toCharArray(), SecurityMode.HARDWARE_BOUND) as VaultOperationResult.Success).value
+      val recoveryCode = String(prepared.recoveryCodeChars)
+      val initialSession = (repo.commitPreparedVault(prepared) as VaultOperationResult.Success).value
+      val vaultId = initialSession.copyVaultId()
+      assertTrue(repo.saveNote(initialSession, null, "Keep Safe", "Backup me!".toByteArray()) is VaultOperationResult.Success)
+      initialSession.lock()
+
+      val headerBytesBefore = repo.headerFileForTest().readBytes()
+
+      // Key disappears and cannot be recreated.
+      fakeHw.deleteKey(vaultId)
+      fakeHw.available = false
+
+      val recUnlock = repo.unlockWithRecoveryCode(recoveryCode.toCharArray()) as VaultOperationResult.Success
+      assertTrue(sessionManager.startSession(recUnlock.value, requireNewPassphrase = true))
+      assertTrue(sessionManager.state.value.requireNewPassphrase)
+
+      val updateVm = PassphraseUpdateViewModel()
+      val newPass = "amber river falcon summit willow"
+      updateVm.updateNewPassphrase(newPass)
+      updateVm.updateConfirmPassphrase(newPass)
+      updateVm.saveAfterRecovery(repo, recUnlock.value) {}
+      waitUntil { !updateVm.uiState.value.isWorking && updateVm.uiState.value.error != null }
+
+      assertEquals(PassphraseUpdateError.HARDWARE_UNAVAILABLE, updateVm.uiState.value.error)
+      assertTrue("Blocked Fortress recovery must expose recovery choices", updateVm.uiState.value.isFortressRecoveryBlocked)
+
+      var continued = false
+      updateVm.continueWithoutNewPassphrase(sessionManager) { continued = true }
+      assertTrue(continued)
+      assertFalse(sessionManager.state.value.requireNewPassphrase)
+      assertTrue(sessionManager.state.value.recoveryWithoutPassphraseNotice)
+
+      // Header untouched and vault stays in Fortress mode.
+      assertArrayEquals(headerBytesBefore, repo.headerFileForTest().readBytes())
+      assertEquals(
+        SecurityMode.HARDWARE_BOUND,
+        (repo.readHeaderForInspection() as VaultOperationResult.Success).value.securityMode,
+      )
+
+      // Creating a verified backup works in this session.
+      val backupBytes = createBackupBytes(backupMgr, repo, sessionManager.currentSession()!!)
+      assertTrue(backupBytes.isNotEmpty())
+
+      // Locking clears the session-only notice.
+      sessionManager.lock()
+      assertFalse(sessionManager.state.value.recoveryWithoutPassphraseNotice)
+    } finally {
+      scope.cancel()
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun fix4_recoveryResetReusesVerifiedKeyAndLeavesOldStateOnTemporaryError() {
+    val tempDir = Files.createTempDirectory("aegis-fix4-reuse").toFile()
+    val fakeHw = FakeFortressKeyProvider(available = true, level = HardwareSecurityLevel.STRONGBOX)
+    val repo = VaultRepository(tempDir, engine = engine, fortressKeyProvider = fakeHw)
+    val pass = "cedar lantern harbor granite meadow"
+    val newPass = "amber river falcon summit willow"
+    val thirdPass = "copper canyon timber orchid breeze"
+
+    try {
+      val prepared = (repo.prepareVault(pass.toCharArray(), SecurityMode.HARDWARE_BOUND) as VaultOperationResult.Success).value
+      val recoveryCode = String(prepared.recoveryCodeChars)
+      val initialSession = (repo.commitPreparedVault(prepared) as VaultOperationResult.Success).value
+      val vaultId = initialSession.copyVaultId()
+      initialSession.lock()
+
+      val origHeader = (repo.readHeaderForInspection() as VaultOperationResult.Success).value
+      val origHeaderBytes = repo.headerFileForTest().readBytes()
+      val origKey = fakeHw.keyInstance(vaultId)!!
+      val origSalt = origHeader.argon2Parameters.salt.copyOf()
+      val origNonce = origHeader.passphraseEnvelope.ciphertext.copyOfRange(0, CryptoConstants.FORTRESS_GCM_IV_SIZE_BYTES)
+      val genCallsBefore = fakeHw.generateCalls
+
+      val recSession = (repo.unlockWithRecoveryCode(recoveryCode.toCharArray()) as VaultOperationResult.Success).value
+
+      // A. Temporary level-check error leaves old key, header, and old passphrase working.
+      fakeHw.failNextCheckKeyLevel = HardwareLevelCheckResult.CouldNotCheck("Temp level failure")
+      assertEquals(
+        VaultOperationResult.Failure(VaultError.HARDWARE_KEY_TEMPORARY_ERROR),
+        repo.setNewPassphraseForSession(recSession, newPass.toCharArray()),
+      )
+      assertTrue(origKey === fakeHw.keyInstance(vaultId))
+      assertArrayEquals(origHeaderBytes, repo.headerFileForTest().readBytes())
+      assertEquals(genCallsBefore, fakeHw.generateCalls)
+      (repo.unlockWithPassphrase(pass.toCharArray()) as VaultOperationResult.Success).value.lock()
+
+      // B. Verified working key is reused with fresh Argon2 salt and fresh GCM nonce.
+      assertTrue(repo.setNewPassphraseForSession(recSession, newPass.toCharArray()) is VaultOperationResult.Success)
+      assertEquals("Must reuse verified key without generating a new one", genCallsBefore, fakeHw.generateCalls)
+      assertTrue("Key instance must be reused", origKey === fakeHw.keyInstance(vaultId))
+      val updatedHeader = (repo.readHeaderForInspection() as VaultOperationResult.Success).value
+      val newNonce = updatedHeader.passphraseEnvelope.ciphertext.copyOfRange(0, CryptoConstants.FORTRESS_GCM_IV_SIZE_BYTES)
+      assertFalse("Argon2 salt must be fresh", updatedHeader.argon2Parameters.salt.contentEquals(origSalt))
+      assertFalse("Outer GCM nonce must be fresh", newNonce.contentEquals(origNonce))
+      (repo.unlockWithPassphrase(newPass.toCharArray()) as VaultOperationResult.Success).value.lock()
+      assertEquals(VaultOperationResult.Failure(VaultError.UNLOCK_FAILED), repo.unlockWithPassphrase(pass.toCharArray()))
+
+      // C. Confirmed unusable key triggers generating a new verified key.
+      fakeHw.failNextRoundTripDecrypt = FortressCryptoResult.AuthenticationFailed
+      assertTrue(repo.setNewPassphraseForSession(recSession, thirdPass.toCharArray()) is VaultOperationResult.Success)
+      assertEquals(genCallsBefore + 1, fakeHw.generateCalls)
+      assertTrue("New key must replace unusable key", origKey !== fakeHw.keyInstance(vaultId))
+      (repo.unlockWithPassphrase(thirdPass.toCharArray()) as VaultOperationResult.Success).value.lock()
+
+      recSession.lock()
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun fix5_strongBoxToTeeFallbackRoundTripAndRestoreRetryDowngrade() {
+    // A. StrongBox fails level check -> deleted, TEE tried once -> succeeds.
+    val deletedCalls = AtomicInteger(0)
+    val attemptedStrongBox = mutableListOf<Boolean>()
+    val levelFallback = FortressKeyGenerationFlow.generateVerifiedKeyWithFallback(
+      tryGenerate = { useStrongBox ->
+        attemptedStrongBox.add(useStrongBox)
+        KeyGenerationAttempt.Created(useStrongBox)
+      },
+      checkLevel = { isStrongBox ->
+        if (isStrongBox) HardwareLevelCheckResult.ConfirmedSoftware
+        else HardwareLevelCheckResult.VerifiedHardware(HardwareSecurityLevel.TEE)
+      },
+      verifyRoundTrip = { RoundTripCheckResult.Passed },
+      deleteNewlyCreatedKey = { deletedCalls.incrementAndGet() },
+    )
+    assertEquals(listOf(true, false), attemptedStrongBox)
+    assertEquals(1, deletedCalls.get())
+    assertEquals(FortressCryptoResult.Success(HardwareSecurityLevel.TEE), levelFallback)
+
+    // B. StrongBox fails round-trip -> deleted, TEE tried once -> succeeds.
+    deletedCalls.set(0)
+    attemptedStrongBox.clear()
+    val rtFallback = FortressKeyGenerationFlow.generateVerifiedKeyWithFallback(
+      tryGenerate = { useStrongBox ->
+        attemptedStrongBox.add(useStrongBox)
+        KeyGenerationAttempt.Created(useStrongBox)
+      },
+      checkLevel = { isStrongBox ->
+        HardwareLevelCheckResult.VerifiedHardware(
+          if (isStrongBox) HardwareSecurityLevel.STRONGBOX else HardwareSecurityLevel.TEE,
+        )
+      },
+      verifyRoundTrip = { isStrongBox ->
+        if (isStrongBox) RoundTripCheckResult.Failed(temporary = false, reason = "Bad tag")
+        else RoundTripCheckResult.Passed
+      },
+      deleteNewlyCreatedKey = { deletedCalls.incrementAndGet() },
+    )
+    assertEquals(listOf(true, false), attemptedStrongBox)
+    assertEquals(1, deletedCalls.get())
+    assertEquals(FortressCryptoResult.Success(HardwareSecurityLevel.TEE), rtFallback)
+
+    // C. prepareVault rejects a newly created key that fails round-trip verification.
+    val createDir = Files.createTempDirectory("aegis-fix5-create").toFile()
+    val badKeyHw = FakeFortressKeyProvider(available = true, level = HardwareSecurityLevel.STRONGBOX)
+    val createRepo = VaultRepository(createDir, engine = engine, fortressKeyProvider = badKeyHw)
+    val pass = "cedar lantern harbor granite meadow"
+    val newPass = "amber river falcon summit willow"
+    try {
+      badKeyHw.failNextEncrypt = FortressCryptoResult.AuthenticationFailed
+      val prep = createRepo.prepareVault(pass.toCharArray(), SecurityMode.HARDWARE_BOUND)
+      assertEquals(VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE), prep)
+      assertEquals(0, badKeyHw.keyCount())
+    } finally {
+      createDir.deleteRecursively()
+    }
+
+    // D. Restore dialog offers Try again on temporary error and never reopens after confirmed Standard downgrade.
+    val srcDir = Files.createTempDirectory("aegis-fix5-src").toFile()
+    val dstDir = Files.createTempDirectory("aegis-fix5-dst").toFile()
+    val backupFile = Files.createTempFile("aegis-fix5-bak", ".aegisbackup").toFile()
+    val srcHw = FakeFortressKeyProvider(available = true, level = HardwareSecurityLevel.TEE)
+    val srcRepo = VaultRepository(srcDir, engine = engine, fortressKeyProvider = srcHw)
+    val srcBackupMgr = VaultBackupManager(engine = engine, fortressKeyProvider = srcHw)
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    try {
+      val prepared = (srcRepo.prepareVault(pass.toCharArray(), SecurityMode.HARDWARE_BOUND) as VaultOperationResult.Success).value
+      val recoveryCode = String(prepared.recoveryCodeChars)
+      val srcSession = (srcRepo.commitPreparedVault(prepared) as VaultOperationResult.Success).value
+      assertTrue(srcRepo.saveNote(srcSession, null, "Note", "Payload".toByteArray()) is VaultOperationResult.Success)
+      backupFile.writeBytes(createBackupBytes(srcBackupMgr, srcRepo, srcSession))
+      srcSession.lock()
+
+      // D1. Temporary error opens dialog with fortressDialogIsTemporary = true; retry succeeds once cleared.
+      val retryHw = FakeFortressKeyProvider(available = true, level = HardwareSecurityLevel.TEE)
+      retryHw.failNextGenerate = FortressCryptoResult.TemporaryFailure("Busy")
+      val retryMgr = VaultBackupManager(engine = engine, fortressKeyProvider = retryHw)
+      val restoreVm = RestoreVaultViewModel(retryMgr)
+      val dstRepo = VaultRepository(dstDir, engine = engine, fortressKeyProvider = retryHw)
+      restoreVm.onBackupFileSelected(Uri.fromFile(backupFile))
+      restoreVm.updateRecoveryCodeInput(recoveryCode)
+      restoreVm.updateNewPassphrase(newPass)
+      restoreVm.updateConfirmPassphrase(newPass)
+      restoreVm.startRestore(app.contentResolver, dstRepo)
+      waitUntil { restoreVm.uiState.value.step != RestoreStep.RESTORING }
+      assertTrue(restoreVm.uiState.value.showFortressDowngradeDialog)
+      assertTrue(restoreVm.uiState.value.fortressDialogIsTemporary)
+
+      // Retry succeeds when Keystore recovers.
+      restoreVm.retryFortressRestore(app.contentResolver, dstRepo)
+      waitUntil { restoreVm.uiState.value.step == RestoreStep.SUCCESS }
+      assertEquals(
+        SecurityMode.HARDWARE_BOUND,
+        (dstRepo.readHeaderForInspection() as VaultOperationResult.Success).value.securityMode,
+      )
+
+      // D2. Confirmed Standard mode skips all hardware steps and never reopens the dialog.
+      val dstStdDir = Files.createTempDirectory("aegis-fix5-dst-std").toFile()
+      try {
+        val failingHw = FakeFortressKeyProvider(available = false, level = HardwareSecurityLevel.NONE)
+        failingHw.failNextGenerate = FortressCryptoResult.TemporaryFailure("Always failing")
+        val stdMgr = VaultBackupManager(engine = engine, fortressKeyProvider = failingHw)
+        val stdVm = RestoreVaultViewModel(stdMgr)
+        val stdRepo = VaultRepository(dstStdDir, engine = engine, fortressKeyProvider = failingHw)
+        stdVm.onBackupFileSelected(Uri.fromFile(backupFile))
+        stdVm.updateRecoveryCodeInput(recoveryCode)
+        stdVm.updateNewPassphrase(newPass)
+        stdVm.updateConfirmPassphrase(newPass)
+        stdVm.confirmDowngradeAndRestore(app.contentResolver, stdRepo)
+        waitUntil { stdVm.uiState.value.step == RestoreStep.SUCCESS }
+        assertFalse(stdVm.uiState.value.showFortressDowngradeDialog)
+        assertEquals(0, failingHw.generateCalls)
+        assertEquals(
+          SecurityMode.STANDARD,
+          (stdRepo.readHeaderForInspection() as VaultOperationResult.Success).value.securityMode,
+        )
+      } finally {
+        dstStdDir.deleteRecursively()
+      }
+    } finally {
+      srcDir.deleteRecursively()
+      dstDir.deleteRecursively()
+      backupFile.delete()
+    }
+  }
+
   /**
    * Test-only CryptoEngine wrapper that blocks the first encryptStream call on a latch so tests
    * can deterministically simulate rapid double-Back during one slow note save.
@@ -573,20 +1008,40 @@ class FortressAndPartAFixesTest {
 
   /**
    * Test-only in-memory AES-256-GCM FortressKeyProvider strictly for JVM unit tests.
-   * Never included in production code.
+   * Supports scripted failures on demand so every error path can be exercised.
    */
   private class FakeFortressKeyProvider(
-    private val available: Boolean,
-    private val level: HardwareSecurityLevel,
+    @Volatile var available: Boolean,
+    @Volatile var level: HardwareSecurityLevel,
   ) : FortressKeyProvider {
     private val keys = ConcurrentHashMap<String, SecretKey>()
     private val rng = SecureRandom()
+    private val _generateCalls = AtomicInteger(0)
+    private val _deleteCalls = AtomicInteger(0)
+
+    @Volatile var failNextGenerate: FortressCryptoResult<HardwareSecurityLevel>? = null
+    @Volatile var failNextCheckKeyLevel: HardwareLevelCheckResult? = null
+    @Volatile var failNextEncrypt: FortressCryptoResult<ByteArray>? = null
+    @Volatile var failNextDecrypt: FortressCryptoResult<ByteArray>? = null
+    @Volatile var failNextRoundTripDecrypt: FortressCryptoResult<ByteArray>? = null
+
+    val generateCalls: Int get() = _generateCalls.get()
+    val deleteCalls: Int get() = _deleteCalls.get()
 
     private fun keyId(vaultId: ByteArray): String = vaultId.joinToString("") { "%02x".format(it) }
 
     fun keyCount(): Int = keys.size
+    fun keyInstance(vaultId: ByteArray): SecretKey? = keys[keyId(vaultId)]
+    fun restoreKey(vaultId: ByteArray, key: SecretKey) {
+      keys[keyId(vaultId)] = key
+    }
 
     override fun generateVerifiedKey(vaultId: ByteArray): FortressCryptoResult<HardwareSecurityLevel> {
+      _generateCalls.incrementAndGet()
+      failNextGenerate?.let {
+        failNextGenerate = null
+        return it
+      }
       if (!available || level == HardwareSecurityLevel.NONE) {
         return FortressCryptoResult.HardwareUnavailable("No hardware keystore in fake test provider.")
       }
@@ -596,12 +1051,31 @@ class FortressAndPartAFixesTest {
     }
 
     override fun measureKeyLevel(vaultId: ByteArray): HardwareSecurityLevel {
-      return if (available && keys.containsKey(keyId(vaultId))) level else HardwareSecurityLevel.NONE
+      return when (val check = checkKeyLevel(vaultId)) {
+        is HardwareLevelCheckResult.VerifiedHardware -> check.level
+        else -> HardwareSecurityLevel.NONE
+      }
+    }
+
+    override fun checkKeyLevel(vaultId: ByteArray): HardwareLevelCheckResult {
+      failNextCheckKeyLevel?.let {
+        failNextCheckKeyLevel = null
+        return it
+      }
+      if (!keys.containsKey(keyId(vaultId))) return HardwareLevelCheckResult.KeyMissing
+      if (!available) return HardwareLevelCheckResult.CouldNotCheck("Fake keystore temporarily unavailable.")
+      return when (level) {
+        HardwareSecurityLevel.STRONGBOX,
+        HardwareSecurityLevel.TEE,
+        -> HardwareLevelCheckResult.VerifiedHardware(level)
+        HardwareSecurityLevel.NONE -> HardwareLevelCheckResult.ConfirmedSoftware
+      }
     }
 
     override fun hasKey(vaultId: ByteArray): Boolean = keys.containsKey(keyId(vaultId))
 
     override fun deleteKey(vaultId: ByteArray) {
+      _deleteCalls.incrementAndGet()
       keys.remove(keyId(vaultId))
     }
 
@@ -610,6 +1084,10 @@ class FortressAndPartAFixesTest {
       plaintext: ByteArray,
       associatedData: ByteArray,
     ): FortressCryptoResult<ByteArray> {
+      failNextEncrypt?.let {
+        failNextEncrypt = null
+        return it
+      }
       if (!available) return FortressCryptoResult.HardwareUnavailable("Unavailable")
       val key = keys[keyId(vaultId)] ?: return FortressCryptoResult.KeyMissing
       val iv = ByteArray(CryptoConstants.FORTRESS_GCM_IV_SIZE_BYTES).also { rng.nextBytes(it) }
@@ -625,6 +1103,14 @@ class FortressAndPartAFixesTest {
       outerCiphertext: ByteArray,
       associatedData: ByteArray,
     ): FortressCryptoResult<ByteArray> {
+      failNextRoundTripDecrypt?.let {
+        failNextRoundTripDecrypt = null
+        return it
+      }
+      failNextDecrypt?.let {
+        failNextDecrypt = null
+        return it
+      }
       if (!available) return FortressCryptoResult.HardwareUnavailable("Unavailable")
       val key = keys[keyId(vaultId)] ?: return FortressCryptoResult.KeyMissing
       val minSize = CryptoConstants.FORTRESS_GCM_IV_SIZE_BYTES + CryptoConstants.FORTRESS_GCM_TAG_BYTES + 1

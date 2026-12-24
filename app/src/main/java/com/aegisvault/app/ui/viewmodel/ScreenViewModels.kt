@@ -63,6 +63,7 @@ enum class CreateVaultError {
   INTERRUPTED_RESTART,
   CREATED_LOCKED_AFTER_BACKGROUND,
   FORTRESS_UNAVAILABLE,
+  FORTRESS_TEMPORARY_ERROR,
 }
 
 class CreateVaultViewModel : ViewModel() {
@@ -181,6 +182,7 @@ class CreateVaultViewModel : ViewModel() {
               VaultError.COMMON_PASSPHRASE -> CreateVaultError.COMMON_PASSWORD
               VaultError.VAULT_ALREADY_EXISTS -> CreateVaultError.VAULT_ALREADY_EXISTS
               VaultError.FORTRESS_HARDWARE_UNAVAILABLE -> CreateVaultError.FORTRESS_UNAVAILABLE
+              VaultError.HARDWARE_KEY_TEMPORARY_ERROR -> CreateVaultError.FORTRESS_TEMPORARY_ERROR
               else -> CreateVaultError.CREATE_FAILED
             }
             _uiState.update { it.copy(isWorking = false, errorType = err) }
@@ -402,6 +404,8 @@ enum class UnlockErrorType {
   CORRUPTED,
   VAULT_MISSING,
   HARDWARE_KEY_MISSING,
+  HARDWARE_KEY_TEMPORARY_ERROR,
+  HARDWARE_KEY_MISMATCH,
 }
 
 data class UnlockUiState(
@@ -763,18 +767,32 @@ class UnlockViewModel : ViewModel() {
               VaultError.VAULT_NOT_FOUND -> UnlockErrorType.VAULT_MISSING
               VaultError.CORRUPTED_OR_INVALID_VAULT -> UnlockErrorType.CORRUPTED
               VaultError.HARDWARE_KEY_UNAVAILABLE -> UnlockErrorType.HARDWARE_KEY_MISSING
+              VaultError.HARDWARE_KEY_TEMPORARY_ERROR -> UnlockErrorType.HARDWARE_KEY_TEMPORARY_ERROR
+              VaultError.HARDWARE_KEY_MISMATCH -> UnlockErrorType.HARDWARE_KEY_MISMATCH
               else -> UnlockErrorType.GENERIC
             }
-            val delayMs = backoffTracker.recordFailure()
-            _uiState.update {
-              it.copy(
-                isWorking = false,
-                errorType = errType,
-                cooldownSeconds = ((delayMs + 999L) / 1000L).toInt(),
-              )
-            }
-            if (delayMs > 0L) {
-              startCooldownTicker()
+            val isHardwareFailure = errType == UnlockErrorType.HARDWARE_KEY_MISSING ||
+              errType == UnlockErrorType.HARDWARE_KEY_TEMPORARY_ERROR ||
+              errType == UnlockErrorType.HARDWARE_KEY_MISMATCH
+            if (isHardwareFailure) {
+              _uiState.update {
+                it.copy(
+                  isWorking = false,
+                  errorType = errType,
+                )
+              }
+            } else {
+              val delayMs = backoffTracker.recordFailure()
+              _uiState.update {
+                it.copy(
+                  isWorking = false,
+                  errorType = errType,
+                  cooldownSeconds = ((delayMs + 999L) / 1000L).toInt(),
+                )
+              }
+              if (delayMs > 0L) {
+                startCooldownTicker()
+              }
             }
           }
         }
@@ -814,6 +832,8 @@ enum class PassphraseUpdateError {
   MISMATCH,
   FAILED,
   HARDWARE_UNAVAILABLE,
+  HARDWARE_TEMPORARY_ERROR,
+  HARDWARE_KEY_MISMATCH,
 }
 
 data class PassphraseUpdateUiState(
@@ -826,6 +846,7 @@ data class PassphraseUpdateUiState(
   val error: PassphraseUpdateError? = null,
   val succeeded: Boolean = false,
   val biometricTurnedOff: Boolean = false,
+  val isFortressRecoveryBlocked: Boolean = false,
 )
 
 class PassphraseUpdateViewModel : ViewModel() {
@@ -873,7 +894,7 @@ class PassphraseUpdateViewModel : ViewModel() {
     }
     val newChars = state.newPassphrase.toCharArray()
     val hadBiometric = repository.hasBiometricEnvelope()
-    _uiState.update { it.copy(isWorking = true, error = null) }
+    _uiState.update { it.copy(isWorking = true, error = null, isFortressRecoveryBlocked = false) }
     viewModelScope.launch {
       try {
         when (val res = repository.setNewPassphraseForSessionAsync(session, newChars)) {
@@ -885,20 +906,44 @@ class PassphraseUpdateViewModel : ViewModel() {
             }
           }
           is VaultOperationResult.Failure -> {
-            val err = if (res.error == VaultError.FORTRESS_HARDWARE_UNAVAILABLE ||
-              res.error == VaultError.HARDWARE_KEY_UNAVAILABLE
-            ) {
-              PassphraseUpdateError.HARDWARE_UNAVAILABLE
-            } else {
-              PassphraseUpdateError.FAILED
+            val err = when (res.error) {
+              VaultError.FORTRESS_HARDWARE_UNAVAILABLE,
+              VaultError.HARDWARE_KEY_UNAVAILABLE,
+              -> PassphraseUpdateError.HARDWARE_UNAVAILABLE
+              VaultError.HARDWARE_KEY_TEMPORARY_ERROR -> PassphraseUpdateError.HARDWARE_TEMPORARY_ERROR
+              VaultError.HARDWARE_KEY_MISMATCH -> PassphraseUpdateError.HARDWARE_KEY_MISMATCH
+              else -> PassphraseUpdateError.FAILED
             }
-            _uiState.update { it.copy(isWorking = false, error = err) }
+            val blockedFortressRecovery = session.securityMode == SecurityMode.HARDWARE_BOUND && (
+              err == PassphraseUpdateError.HARDWARE_UNAVAILABLE ||
+                err == PassphraseUpdateError.HARDWARE_TEMPORARY_ERROR
+              )
+            _uiState.update {
+              it.copy(
+                isWorking = false,
+                error = err,
+                isFortressRecoveryBlocked = blockedFortressRecovery,
+              )
+            }
           }
         }
       } finally {
         MemoryWipe.zero(newChars)
       }
     }
+  }
+
+  /**
+   * Lets a Fortress recovery session continue without saving a new passphrase envelope or
+   * converting the vault to Standard mode.
+   */
+  fun continueWithoutNewPassphrase(
+    sessionManager: com.aegisvault.app.vault.VaultSessionManager,
+    onDone: () -> Unit,
+  ) {
+    clear()
+    sessionManager.continueWithoutNewPassphraseForSession()
+    onDone()
   }
 
   fun changePassphrase(repository: VaultRepository) {
@@ -920,12 +965,13 @@ class PassphraseUpdateViewModel : ViewModel() {
             _uiState.value = PassphraseUpdateUiState(succeeded = true, biometricTurnedOff = hadBiometric)
           }
           is VaultOperationResult.Failure -> {
-            val err = if (res.error == VaultError.FORTRESS_HARDWARE_UNAVAILABLE ||
-              res.error == VaultError.HARDWARE_KEY_UNAVAILABLE
-            ) {
-              PassphraseUpdateError.HARDWARE_UNAVAILABLE
-            } else {
-              PassphraseUpdateError.FAILED
+            val err = when (res.error) {
+              VaultError.FORTRESS_HARDWARE_UNAVAILABLE,
+              VaultError.HARDWARE_KEY_UNAVAILABLE,
+              -> PassphraseUpdateError.HARDWARE_UNAVAILABLE
+              VaultError.HARDWARE_KEY_TEMPORARY_ERROR -> PassphraseUpdateError.HARDWARE_TEMPORARY_ERROR
+              VaultError.HARDWARE_KEY_MISMATCH -> PassphraseUpdateError.HARDWARE_KEY_MISMATCH
+              else -> PassphraseUpdateError.FAILED
             }
             _uiState.update { it.copy(isWorking = false, error = err) }
           }

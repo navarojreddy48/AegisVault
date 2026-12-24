@@ -30,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -62,6 +63,7 @@ fun PassphraseUpdateScreen(
   onConfirmPassphraseChange: (String) -> Unit,
   onToggleShowPassphrase: () -> Unit,
   onSubmit: () -> Unit,
+  onContinueWithoutNewPassphrase: () -> Unit = {},
 ) {
   BackHandler(enabled = isRecoveryReset, onBack = onLockVault)
   Scaffold(
@@ -258,13 +260,65 @@ fun PassphraseUpdateScreen(
             PassphraseUpdateError.COMMON_PASSWORD -> stringResource(R.string.create_vault_strength_common)
             PassphraseUpdateError.MISMATCH -> stringResource(R.string.create_vault_mismatch)
             PassphraseUpdateError.HARDWARE_UNAVAILABLE -> stringResource(R.string.change_passphrase_hardware_unavailable)
+            PassphraseUpdateError.HARDWARE_TEMPORARY_ERROR -> stringResource(R.string.unlock_error_hardware_key_temporary)
+            PassphraseUpdateError.HARDWARE_KEY_MISMATCH -> stringResource(R.string.unlock_error_hardware_key_mismatch)
             PassphraseUpdateError.FAILED -> stringResource(R.string.change_passphrase_error_generic)
           }
           Text(
             text = message,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("passphrase_update_error_text"),
           )
+        }
+
+        if (isRecoveryReset && uiState.isFortressRecoveryBlocked) {
+          Surface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("recovery_blocked_card"),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.errorContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+          ) {
+            Column(
+              modifier = Modifier.padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.recovery_blocked_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              Text(
+                text = stringResource(R.string.recovery_blocked_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              Button(
+                onClick = onSubmit,
+                enabled = !uiState.isWorking,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .testTag("recovery_blocked_try_again_button"),
+                shape = MaterialTheme.shapes.medium,
+              ) {
+                Text(text = stringResource(R.string.recovery_blocked_try_again))
+              }
+              OutlinedButton(
+                onClick = onContinueWithoutNewPassphrase,
+                enabled = !uiState.isWorking,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .testTag("recovery_blocked_continue_button"),
+                shape = MaterialTheme.shapes.medium,
+              ) {
+                Text(text = stringResource(R.string.recovery_blocked_continue_without_passphrase))
+              }
+            }
+          }
         }
 
         if (uiState.succeeded) {

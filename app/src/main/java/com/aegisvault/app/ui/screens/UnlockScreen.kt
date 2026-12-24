@@ -210,12 +210,15 @@ fun UnlockScreen(
             UnlockErrorType.CORRUPTED -> stringResource(R.string.unlock_error_corrupted)
             UnlockErrorType.VAULT_MISSING -> stringResource(R.string.unlock_error_missing)
             UnlockErrorType.HARDWARE_KEY_MISSING -> stringResource(R.string.unlock_error_hardware_key_missing)
+            UnlockErrorType.HARDWARE_KEY_TEMPORARY_ERROR -> stringResource(R.string.unlock_error_hardware_key_temporary)
+            UnlockErrorType.HARDWARE_KEY_MISMATCH -> stringResource(R.string.unlock_error_hardware_key_mismatch)
             UnlockErrorType.GENERIC -> stringResource(R.string.unlock_error_generic)
           }
           Text(
             text = msg,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("unlock_error_text"),
           )
         }
 

@@ -451,10 +451,12 @@ class BackupRecoveryViewModel(
           }
           is VaultOperationResult.Failure -> {
             if (!isStillValid(session, epoch)) return@launch
-            val errRes = if (res.error == VaultError.UNLOCK_FAILED) {
-              R.string.backup_rotate_reauth_error
-            } else {
-              R.string.backup_generic_error
+            val errRes = when (res.error) {
+              VaultError.UNLOCK_FAILED -> R.string.backup_rotate_reauth_error
+              VaultError.HARDWARE_KEY_TEMPORARY_ERROR -> R.string.unlock_error_hardware_key_temporary
+              VaultError.HARDWARE_KEY_MISMATCH -> R.string.unlock_error_hardware_key_mismatch
+              VaultError.HARDWARE_KEY_UNAVAILABLE -> R.string.unlock_error_hardware_key_missing
+              else -> R.string.backup_generic_error
             }
             _uiState.update {
               it.copy(

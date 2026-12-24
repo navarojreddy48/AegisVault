@@ -80,6 +80,7 @@ fun RestoreVaultScreen(
   onToggleShowPassphrase: () -> Unit,
   onStartRestore: () -> Unit,
   onConfirmFortressDowngrade: () -> Unit = {},
+  onRetryFortressRestore: () -> Unit = {},
   onDismissFortressDowngrade: () -> Unit = {},
   onGoToUnlock: () -> Unit,
 ) {
@@ -582,11 +583,28 @@ fun RestoreVaultScreen(
         )
       },
       text = {
-        Text(
-          text = stringResource(R.string.restore_fortress_downgrade_body),
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Text(
+            text = stringResource(
+              if (uiState.fortressDialogIsTemporary) {
+                R.string.restore_fortress_downgrade_temporary_body
+              } else {
+                R.string.restore_fortress_downgrade_body
+              },
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedButton(
+            onClick = onRetryFortressRestore,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("restore_fortress_downgrade_retry"),
+          ) {
+            Text(text = stringResource(R.string.restore_fortress_downgrade_retry))
+          }
+        }
       },
       confirmButton = {
         Button(

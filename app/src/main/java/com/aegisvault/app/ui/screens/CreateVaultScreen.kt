@@ -369,6 +369,7 @@ private fun EnterPassphraseStep(
       CreateVaultError.INTERRUPTED_RESTART -> stringResource(R.string.create_vault_interrupted_restart)
       CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND -> stringResource(R.string.create_vault_created_locked)
       CreateVaultError.FORTRESS_UNAVAILABLE -> stringResource(R.string.create_vault_fortress_unavailable)
+      CreateVaultError.FORTRESS_TEMPORARY_ERROR -> stringResource(R.string.create_vault_fortress_temporary_error)
       else -> stringResource(R.string.create_vault_error_generic)
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

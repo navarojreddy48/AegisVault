@@ -302,10 +302,11 @@ fun SecuritySettingsScreen(
             icon = Icons.Outlined.Lock,
             title = stringResource(R.string.settings_fact_hw_title),
             subtitle = stringResource(
-              when (uiState.measuredHardwareLevel) {
-                HardwareSecurityLevel.STRONGBOX -> R.string.settings_fact_hw_strongbox
-                HardwareSecurityLevel.TEE -> R.string.settings_fact_hw_tee
-                HardwareSecurityLevel.NONE -> R.string.settings_fact_hw_none
+              when {
+                uiState.measuredHardwareCheckFailed -> R.string.settings_fact_hw_could_not_check
+                uiState.measuredHardwareLevel == HardwareSecurityLevel.STRONGBOX -> R.string.settings_fact_hw_strongbox
+                uiState.measuredHardwareLevel == HardwareSecurityLevel.TEE -> R.string.settings_fact_hw_tee
+                else -> R.string.settings_fact_hw_none
               },
             ),
             showDivider = true,

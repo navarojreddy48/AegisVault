@@ -8,6 +8,7 @@ import com.aegisvault.app.R
 import com.aegisvault.app.crypto.BiometricCipherResult
 import com.aegisvault.app.crypto.BiometricKeyManager
 import com.aegisvault.app.crypto.CryptoResult
+import com.aegisvault.app.crypto.HardwareLevelCheckResult
 import com.aegisvault.app.crypto.HardwareSecurityLevel
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.SecurityMode
@@ -46,6 +47,7 @@ data class SecuritySettingsUiState(
   val biometricStatusIsError: Boolean = false,
   val vaultSecurityMode: SecurityMode = SecurityMode.STANDARD,
   val measuredHardwareLevel: HardwareSecurityLevel = HardwareSecurityLevel.NONE,
+  val measuredHardwareCheckFailed: Boolean = false,
   val argon2MemoryKiB: Int? = null,
   val argon2Iterations: Int? = null,
   val argon2Parallelism: Int? = null,
@@ -85,6 +87,7 @@ class SecuritySettingsViewModel : ViewModel() {
     val availability = BiometricHelper.checkAvailability(context)
     var mode = session?.securityMode ?: SecurityMode.STANDARD
     var hwLevel = HardwareSecurityLevel.NONE
+    var hwCheckFailed = false
     var memKiB: Int? = null
     var iters: Int? = null
     var parallel: Int? = null
@@ -97,7 +100,17 @@ class SecuritySettingsViewModel : ViewModel() {
           iters = h.argon2Parameters.iterations
           parallel = h.argon2Parameters.parallelism
           if (mode == SecurityMode.HARDWARE_BOUND) {
-            hwLevel = repository.measureHardwareSecurityLevel(h.vaultId)
+            when (val check = repository.checkHardwareSecurityLevel(h.vaultId)) {
+              is HardwareLevelCheckResult.VerifiedHardware -> hwLevel = check.level
+              is HardwareLevelCheckResult.CouldNotCheck -> {
+                hwLevel = HardwareSecurityLevel.NONE
+                hwCheckFailed = true
+              }
+              HardwareLevelCheckResult.KeyMissing,
+              HardwareLevelCheckResult.ConfirmedSoftware,
+              HardwareLevelCheckResult.KeyInvalidated,
+              -> hwLevel = HardwareSecurityLevel.NONE
+            }
           }
           h.argon2Parameters.wipeSalt()
         }
@@ -117,6 +130,7 @@ class SecuritySettingsViewModel : ViewModel() {
         biometricEnabled = enabled,
         vaultSecurityMode = mode,
         measuredHardwareLevel = hwLevel,
+        measuredHardwareCheckFailed = hwCheckFailed,
         argon2MemoryKiB = memKiB,
         argon2Iterations = iters,
         argon2Parallelism = parallel,

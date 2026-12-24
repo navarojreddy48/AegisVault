@@ -23,6 +23,7 @@ enum class SystemPickerKind {
 data class VaultSessionState(
   val isUnlocked: Boolean = false,
   val requireNewPassphrase: Boolean = false,
+  val recoveryWithoutPassphraseNotice: Boolean = false,
   val autoLockTimeout: AutoLockTimeout = AutoLockTimeout.DEFAULT,
   val isPickerExceptionActive: Boolean = false,
   val importLockedWhilePickerOpen: Boolean = false,
@@ -164,6 +165,7 @@ class VaultSessionManager(
           it.copy(
             isUnlocked = true,
             requireNewPassphrase = requireNewPassphrase,
+            recoveryWithoutPassphraseNotice = false,
             isPickerExceptionActive = false,
             lastLockWasManual = false,
           )
@@ -184,7 +186,31 @@ class VaultSessionManager(
   fun completeRecoveryPassphraseReset() {
     synchronized(lockObj) {
       if (activeSession?.isActive != true) return
-      _state.update { it.copy(requireNewPassphrase = false) }
+      _state.update {
+        it.copy(
+          requireNewPassphrase = false,
+          recoveryWithoutPassphraseNotice = false,
+        )
+      }
+      lastInteractionElapsedMs = clockMs()
+      scheduleInactivityCheckLocked()
+    }
+  }
+
+  /**
+   * Opens a recovery-unlocked Fortress session without writing a new passphrase envelope to disk.
+   * The vault stays in [SecurityMode.HARDWARE_BOUND]; the user will need the recovery code again
+   * on the next unlock and is shown a notice to create a backup during this session.
+   */
+  fun continueWithoutNewPassphraseForSession() {
+    synchronized(lockObj) {
+      if (activeSession?.isActive != true) return
+      _state.update {
+        it.copy(
+          requireNewPassphrase = false,
+          recoveryWithoutPassphraseNotice = true,
+        )
+      }
       lastInteractionElapsedMs = clockMs()
       scheduleInactivityCheckLocked()
     }
@@ -385,6 +411,7 @@ class VaultSessionManager(
         it.copy(
           isUnlocked = false,
           requireNewPassphrase = false,
+          recoveryWithoutPassphraseNotice = false,
           isPickerExceptionActive = false,
           importLockedWhilePickerOpen = it.importLockedWhilePickerOpen || wasImportPickerOpen,
           exportLockedWhilePickerOpen = it.exportLockedWhilePickerOpen || wasExportPickerOpen,

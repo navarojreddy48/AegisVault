@@ -65,6 +65,8 @@ data class NoteEditorUiState(
  * - Never writes plaintext drafts to disk, cache, SharedPreferences, or saved instance state.
  * - Every save uses [VaultRepository.saveNote] with a NEW DEK.
  * - All saves serialize through [saveLock] and never run concurrently.
+ * - Navigation/back-press and queue state use separate short locks ([navigationLock], [stateLock])
+ *   so the main thread never waits on [saveLock] during an encrypted disk write.
  * - Never overwrites editor text, disables input fields, or moves cursor during autosave.
  * - Keeps an in-memory snapshot of the version from when an existing note was opened; wiped on
  *   leaving or locking.
@@ -79,7 +81,10 @@ class NoteEditorViewModel(
   val uiState: StateFlow<NoteEditorUiState> = _uiState.asStateFlow()
 
   private val clearEpoch = AtomicInteger(0)
+  // Lock ordering: saveLock -> stateLock -> navigationLock. Never acquire saveLock on main thread.
   private val saveLock = Any()
+  private val stateLock = Any()
+  private val navigationLock = Any()
   private var activeEditingSessionId: String? = null
   private var exportAuthorizedItemId: String? = null
   private var exportPausedAutosave: Boolean = false
@@ -119,7 +124,7 @@ class NoteEditorViewModel(
     val autosave = _uiState.value.autosaveEnabled
     clearEpoch.incrementAndGet()
     cancelAutosaveTimers()
-    synchronized(saveLock) {
+    synchronized(stateLock) {
       activeEditingSessionId = editingSessionId
       exportAuthorizedItemId = null
       exportPausedAutosave = false
@@ -127,8 +132,10 @@ class NoteEditorViewModel(
       latestSavedTitle = ""
       latestSavedBody = ""
       hasSavedSnapshot = false
-      hasLeftEditingSession = false
-      backSaveInFlight = false
+      synchronized(navigationLock) {
+        hasLeftEditingSession = false
+        backSaveInFlight = false
+      }
       openedTitle = null
       openedBody = null
       pendingSaveAfterCurrent = false
@@ -150,13 +157,17 @@ class NoteEditorViewModel(
     val autosave = _uiState.value.autosaveEnabled
     val epoch = clearEpoch.incrementAndGet()
     cancelAutosaveTimers()
-    activeEditingSessionId = editingSessionId
-    hasLeftEditingSession = false
-    backSaveInFlight = false
-    exportAuthorizedItemId = null
-    exportPausedAutosave = false
-    activeSaveRepo = repository
-    activeSaveSession = session
+    synchronized(stateLock) {
+      activeEditingSessionId = editingSessionId
+      synchronized(navigationLock) {
+        hasLeftEditingSession = false
+        backSaveInFlight = false
+      }
+      exportAuthorizedItemId = null
+      exportPausedAutosave = false
+      activeSaveRepo = repository
+      activeSaveSession = session
+    }
     _uiState.value = NoteEditorUiState(
       isLoading = true,
       autosaveEnabled = autosave,
@@ -194,7 +205,7 @@ class NoteEditorViewModel(
           val plaintextBytes = decResult.value
           try {
             val text = String(plaintextBytes, Charsets.UTF_8)
-            synchronized(saveLock) {
+            synchronized(stateLock) {
               if (!isStillValid(session, epoch)) return@synchronized
               latestSavedObjectIdHex = item.objectFileName()
               latestSavedTitle = item.name
@@ -377,7 +388,7 @@ class NoteEditorViewModel(
     }
 
     val shouldLaunch: Boolean
-    synchronized(saveLock) {
+    synchronized(stateLock) {
       if (onSaved != null) pendingOnSavedCallbacks.add(onSaved)
       if (onFailed != null) pendingOnFailedCallback = onFailed
       if (allowEmpty) pendingAllowEmptySave = true
@@ -396,10 +407,14 @@ class NoteEditorViewModel(
         while (true) {
           val stateSnapshot = _uiState.value
           val useAllowEmpty: Boolean
-          synchronized(saveLock) {
+          val refTitle: String
+          val refBody: String
+          synchronized(stateLock) {
             useAllowEmpty = pendingAllowEmptySave
             pendingSaveAfterCurrent = false
             pendingAllowEmptySave = false
+            refTitle = if (hasSavedSnapshot) latestSavedTitle else stateSnapshot.savedTitle
+            refBody = if (hasSavedSnapshot) latestSavedBody else stateSnapshot.savedBody
           }
 
           if (!isStillValid(session, epoch)) {
@@ -407,11 +422,11 @@ class NoteEditorViewModel(
             return@launch
           }
 
-          val refTitle = if (hasSavedSnapshot) latestSavedTitle else stateSnapshot.savedTitle
-          val refBody = if (hasSavedSnapshot) latestSavedBody else stateSnapshot.savedBody
           val dirty = stateSnapshot.title != refTitle || stateSnapshot.body != refBody
           if (!dirty || (!useAllowEmpty && !stateSnapshot.hasContent)) {
-            dirtySinceElapsedMs = null
+            synchronized(stateLock) {
+              dirtySinceElapsedMs = null
+            }
             _uiState.update { it.copy(isSaving = false) }
             drainSavedCallbacks()
             return@launch
@@ -451,7 +466,9 @@ class NoteEditorViewModel(
                   failureError = VaultError.UNLOCK_FAILED
                   return@synchronized
                 }
-                val existingId = latestSavedObjectIdHex ?: _uiState.value.currentObjectIdHex
+                val existingId = synchronized(stateLock) {
+                  latestSavedObjectIdHex ?: _uiState.value.currentObjectIdHex
+                }
                 val result = repository.saveNote(
                   session = session,
                   existingObjectIdHex = existingId,
@@ -462,24 +479,34 @@ class NoteEditorViewModel(
                   is VaultOperationResult.Success -> {
                     val saved = result.value
                     val newObjectId = saved.objectFileName()
-                    latestSavedObjectIdHex = newObjectId
-                    // Always record the exact RAW title and body submitted for dirty checks.
-                    // saved.name is sanitized display metadata only.
-                    latestSavedTitle = snapshotTitle
-                    latestSavedBody = snapshotBody
-                    hasSavedSnapshot = true
-                    onObjectIdCommitted?.invoke(newObjectId)
-                    // Do NOT overwrite title or body so text typed during save is preserved.
                     val nowState = _uiState.value
                     val stillDirty = nowState.title != snapshotTitle || nowState.body != snapshotBody
-                    if (stillDirty) {
-                      pendingSaveAfterCurrent = true
-                    } else {
-                      dirtySinceElapsedMs = null
+                    val keepSaving = synchronized(stateLock) {
+                      if (!isStillValid(session, epoch)) {
+                        return@synchronized false
+                      }
+                      latestSavedObjectIdHex = newObjectId
+                      // Always record the exact RAW title and body submitted for dirty checks.
+                      // saved.name is sanitized display metadata only.
+                      latestSavedTitle = snapshotTitle
+                      latestSavedBody = snapshotBody
+                      hasSavedSnapshot = true
+                      if (stillDirty) {
+                        pendingSaveAfterCurrent = true
+                      } else {
+                        dirtySinceElapsedMs = null
+                      }
+                      stillDirty && pendingSaveAfterCurrent
                     }
+                    if (!isStillValid(session, epoch)) {
+                      failureError = VaultError.UNLOCK_FAILED
+                      return@synchronized
+                    }
+                    onObjectIdCommitted?.invoke(newObjectId)
+                    // Do NOT overwrite title or body so text typed during save is preserved.
                     _uiState.update {
                       it.copy(
-                        isSaving = stillDirty && pendingSaveAfterCurrent,
+                        isSaving = keepSaving,
                         currentObjectIdHex = newObjectId,
                         savedMetadata = saved,
                         savedTitle = snapshotTitle,
@@ -512,7 +539,7 @@ class NoteEditorViewModel(
               else -> R.string.note_editor_save_error
             }
             // Keep all text in the editor and NEVER show "Saved" on failure.
-            synchronized(saveLock) {
+            synchronized(stateLock) {
               pendingSaveAfterCurrent = false
             }
             _uiState.update {
@@ -527,7 +554,7 @@ class NoteEditorViewModel(
             return@launch
           }
 
-          val runAgain = synchronized(saveLock) {
+          val runAgain = synchronized(stateLock) {
             val cur = _uiState.value
             pendingSaveAfterCurrent && (cur.title != latestSavedTitle || cur.body != latestSavedBody) &&
               (cur.hasContent || pendingAllowEmptySave)
@@ -544,18 +571,18 @@ class NoteEditorViewModel(
           }
         }
       } finally {
-        synchronized(saveLock) {
+        synchronized(stateLock) {
           activeSaveJob = null
         }
       }
     }
-    synchronized(saveLock) {
+    synchronized(stateLock) {
       activeSaveJob = job
     }
   }
 
   private fun drainSavedCallbacks() {
-    val callbacks = synchronized(saveLock) {
+    val callbacks = synchronized(stateLock) {
       val list = pendingOnSavedCallbacks.toList()
       pendingOnSavedCallbacks.clear()
       pendingOnFailedCallback = null
@@ -565,7 +592,7 @@ class NoteEditorViewModel(
   }
 
   private fun drainFailedCallbacks() {
-    val cb = synchronized(saveLock) {
+    val cb = synchronized(stateLock) {
       val fail = pendingOnFailedCallback
       pendingOnSavedCallbacks.clear()
       pendingOnFailedCallback = null
@@ -587,8 +614,14 @@ class NoteEditorViewModel(
     cancelAutosaveTimers()
     synchronized(saveLock) {
       val state = _uiState.value
-      val refTitle = if (hasSavedSnapshot) latestSavedTitle else state.savedTitle
-      val refBody = if (hasSavedSnapshot) latestSavedBody else state.savedBody
+      val refTitle: String
+      val refBody: String
+      val existingId: String?
+      synchronized(stateLock) {
+        refTitle = if (hasSavedSnapshot) latestSavedTitle else state.savedTitle
+        refBody = if (hasSavedSnapshot) latestSavedBody else state.savedBody
+        existingId = latestSavedObjectIdHex ?: state.currentObjectIdHex
+      }
       val isActuallyDirty = state.title != refTitle || state.body != refBody
       if (!isActuallyDirty || !state.hasContent || state.loadError || !session.isActive) {
         clearAllLocked()
@@ -597,7 +630,6 @@ class NoteEditorViewModel(
       val bodyBytes = state.body.toByteArray(Charsets.UTF_8)
       try {
         if (bodyBytes.size <= VaultConstants.MAX_NOTE_BODY_BYTES) {
-          val existingId = latestSavedObjectIdHex ?: state.currentObjectIdHex
           val result = repository.saveNote(
             session = session,
             existingObjectIdHex = existingId,
@@ -605,10 +637,12 @@ class NoteEditorViewModel(
             bodyBytes = bodyBytes,
           )
           if (result is VaultOperationResult.Success) {
-            latestSavedObjectIdHex = result.value.objectFileName()
-            latestSavedTitle = state.title
-            latestSavedBody = state.body
-            hasSavedSnapshot = true
+            synchronized(stateLock) {
+              latestSavedObjectIdHex = result.value.objectFileName()
+              latestSavedTitle = state.title
+              latestSavedBody = state.body
+              hasSavedSnapshot = true
+            }
           }
         }
       } finally {
@@ -655,7 +689,7 @@ class NoteEditorViewModel(
       val repo = repository ?: activeSaveRepo
       val sess = session ?: activeSaveSession
       if (repo != null && sess != null && sess.isActive) {
-        val alreadyLeaving = synchronized(saveLock) {
+        val alreadyLeaving = synchronized(navigationLock) {
           if (hasLeftEditingSession || backSaveInFlight) {
             true
           } else {
@@ -672,7 +706,7 @@ class NoteEditorViewModel(
             leaveOnce(onConfirmLeave)
           },
           onFailed = {
-            synchronized(saveLock) { backSaveInFlight = false }
+            synchronized(navigationLock) { backSaveInFlight = false }
             _uiState.update { it.copy(showLeaveFailedDialog = true) }
           },
         )
@@ -685,7 +719,7 @@ class NoteEditorViewModel(
   }
 
   private fun leaveOnce(onConfirmLeave: () -> Unit) {
-    val shouldLeave = synchronized(saveLock) {
+    val shouldLeave = synchronized(navigationLock) {
       if (hasLeftEditingSession) {
         false
       } else {
@@ -1039,31 +1073,33 @@ class NoteEditorViewModel(
   fun clearAll() {
     clearEpoch.incrementAndGet()
     cancelAutosaveTimers()
-    synchronized(saveLock) {
-      clearAllLocked()
-    }
+    clearAllLocked()
   }
 
   private fun clearAllLocked() {
     val autosave = _uiState.value.autosaveEnabled
-    activeEditingSessionId = null
-    exportAuthorizedItemId = null
-    exportPausedAutosave = false
-    latestSavedObjectIdHex = null
-    latestSavedTitle = ""
-    latestSavedBody = ""
-    hasSavedSnapshot = false
-    backSaveInFlight = false
-    openedTitle = null
-    openedBody = null
-    pendingSaveAfterCurrent = false
-    pendingAllowEmptySave = false
-    dirtySinceElapsedMs = null
-    activeSaveRepo = null
-    activeSaveSession = null
-    pendingOnSavedCallbacks.clear()
-    pendingOnFailedCallback = null
-    _uiState.value = NoteEditorUiState(autosaveEnabled = autosave)
+    synchronized(stateLock) {
+      activeEditingSessionId = null
+      exportAuthorizedItemId = null
+      exportPausedAutosave = false
+      latestSavedObjectIdHex = null
+      latestSavedTitle = ""
+      latestSavedBody = ""
+      hasSavedSnapshot = false
+      synchronized(navigationLock) {
+        backSaveInFlight = false
+      }
+      openedTitle = null
+      openedBody = null
+      pendingSaveAfterCurrent = false
+      pendingAllowEmptySave = false
+      dirtySinceElapsedMs = null
+      activeSaveRepo = null
+      activeSaveSession = null
+      pendingOnSavedCallbacks.clear()
+      pendingOnFailedCallback = null
+      _uiState.value = NoteEditorUiState(autosaveEnabled = autosave)
+    }
   }
 
   private fun cancelAutosaveTimers() {

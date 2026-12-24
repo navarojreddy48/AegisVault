@@ -436,19 +436,30 @@
     <string name="create_vault_mode_fortress_sub">Requires both your passphrase and a hardware-backed device key (StrongBox or TEE). Fingerprint unlock is disabled.</string>
     <string name="create_vault_fortress_recovery_note">Your recovery code is an alternative path that opens this vault without this device, so store it safely away from the phone.</string>
     <string name="create_vault_fortress_unavailable">Fortress mode is not available on this device because a verified hardware-backed key (StrongBox or TEE) could not be created. Nothing was saved.</string>
+    <string name="create_vault_fortress_temporary_error">The phone\'s key storage had a temporary error. Try again, or restart the phone. Nothing was saved.</string>
     <string name="create_vault_use_standard_mode">Use Standard mode</string>
     <string name="create_vault_committing_wait">Finishing vault setup. Please keep the app open…</string>
 
     <string name="unlock_mode_fortress_badge">Fortress vault (passphrase + device hardware key)</string>
     <string name="unlock_error_hardware_key_missing">The hardware key for this Fortress vault is missing or no longer valid. Use your recovery code to regain access and create a new device key.</string>
+    <string name="unlock_error_hardware_key_temporary">The phone\'s key storage had a temporary error. Your key was kept. Try again, or restart the phone.</string>
+    <string name="unlock_error_hardware_key_mismatch">This device\'s key does not match the vault. A different passphrase will not fix this. Use your recovery code to regain access.</string>
     <string name="unlock_export_locked_notice">The vault locked while the export file picker was open, so the export failed. Unlock the vault and try exporting again.</string>
 
     <string name="change_passphrase_hardware_unavailable">Could not update the passphrase because the hardware-backed key is unavailable. Use your recovery code if the key was removed.</string>
+    <string name="recovery_blocked_title">Hardware key unavailable</string>
+    <string name="recovery_blocked_body">Nothing was written to the vault header and the vault stays in Fortress mode. You can try again, or continue without a new passphrase for this session only. You will need your recovery code next time — create a backup now while the vault is open.</string>
+    <string name="recovery_blocked_try_again">Try again</string>
+    <string name="recovery_blocked_continue_without_passphrase">Continue without a new passphrase</string>
+    <string name="dashboard_recovery_backup_notice">Opened without saving a new passphrase. The vault is still in Fortress mode and will need your recovery code next time. Create a backup now.</string>
+    <string name="dashboard_recovery_backup_action">Create backup</string>
 
     <string name="restore_fortress_badge">Fortress backup</string>
     <string name="restore_fortress_recovery_note">Your recovery code opens this backup without the original device. Restoring on a device without StrongBox or TEE requires converting to Standard mode.</string>
     <string name="restore_fortress_downgrade_title">Hardware-backed protection unavailable</string>
     <string name="restore_fortress_downgrade_body">This backup uses Fortress mode, but this device cannot create a verified hardware-backed key (StrongBox or TEE). If you convert to Standard mode, all items will be re-encrypted in memory without the device hardware key layer, leaving protection bound to your passphrase and recovery code. Do you want to convert this backup to Standard mode?</string>
+    <string name="restore_fortress_downgrade_temporary_body">This backup uses Fortress mode, but the phone\'s key storage had a temporary error. Try again, or restart the phone. You can also convert this backup to Standard mode, which re-encrypts all items in memory without the device hardware key layer.</string>
+    <string name="restore_fortress_downgrade_retry">Try again</string>
     <string name="restore_fortress_downgrade_confirm">Convert to Standard mode</string>
 
     <string name="settings_biometric_unavailable_fortress">Unavailable in Fortress mode because fingerprint unlock would open the vault without requiring your passphrase.</string>
@@ -460,6 +471,7 @@
     <string name="settings_fact_hw_strongbox">StrongBox</string>
     <string name="settings_fact_hw_tee">TEE (Trusted Execution Environment)</string>
     <string name="settings_fact_hw_none">None</string>
+    <string name="settings_fact_hw_could_not_check">Could not check (try again)</string>
     <string name="settings_fact_argon2_title">Argon2id parameters</string>
     <string name="settings_fact_argon2_value">%1$d KiB, %2$d iterations, %3$d lanes</string>
     <string name="settings_fact_argon2_unavailable">Unavailable while locked</string>

@@ -22,9 +22,18 @@ enum class HardwareSecurityLevel {
   NONE,
 }
 
+sealed class HardwareLevelCheckResult {
+  data class VerifiedHardware(val level: HardwareSecurityLevel) : HardwareLevelCheckResult()
+  data object KeyMissing : HardwareLevelCheckResult()
+  data object ConfirmedSoftware : HardwareLevelCheckResult()
+  data object KeyInvalidated : HardwareLevelCheckResult()
+  data class CouldNotCheck(val reason: String) : HardwareLevelCheckResult()
+}
+
 sealed class FortressCryptoResult<out T> {
   data class Success<T>(val value: T) : FortressCryptoResult<T>()
   data class HardwareUnavailable(val reason: String) : FortressCryptoResult<Nothing>()
+  data class TemporaryFailure(val reason: String) : FortressCryptoResult<Nothing>()
   data object KeyMissing : FortressCryptoResult<Nothing>()
   data object KeyInvalidated : FortressCryptoResult<Nothing>()
   data object AuthenticationFailed : FortressCryptoResult<Nothing>()
@@ -41,12 +50,25 @@ sealed class FortressSelfTestProbeResult {
  *
  * Production code ALWAYS uses [AndroidFortressKeyProvider] with NO debug override.
  * Unit tests may supply a test double strictly inside test sources to verify nested wrapping,
- * missing/invalid keys, recovery re-keying, and relabeling attacks on the JVM.
+ * missing/invalid keys, temporary keystore errors, recovery re-keying, and relabeling attacks
+ * on the JVM.
  */
 interface FortressKeyProvider {
   fun generateVerifiedKey(vaultId: ByteArray): FortressCryptoResult<HardwareSecurityLevel>
 
   fun measureKeyLevel(vaultId: ByteArray): HardwareSecurityLevel
+
+  fun checkKeyLevel(vaultId: ByteArray): HardwareLevelCheckResult =
+    when (val level = measureKeyLevel(vaultId)) {
+      HardwareSecurityLevel.STRONGBOX,
+      HardwareSecurityLevel.TEE,
+      -> HardwareLevelCheckResult.VerifiedHardware(level)
+      HardwareSecurityLevel.NONE -> if (hasKey(vaultId)) {
+        HardwareLevelCheckResult.CouldNotCheck("Hardware security level could not be checked.")
+      } else {
+        HardwareLevelCheckResult.KeyMissing
+      }
+    }
 
   fun hasKey(vaultId: ByteArray): Boolean
 
@@ -74,16 +96,210 @@ interface FortressKeyProvider {
   ): FortressCryptoResult<ByteArray>
 }
 
+internal sealed class KeyGenerationAttempt<out K> {
+  data class Created<K>(val key: K) : KeyGenerationAttempt<K>()
+  data class Unavailable(val reason: String, val existedBefore: Boolean) : KeyGenerationAttempt<Nothing>()
+  data class TemporaryError(val reason: String, val existedBefore: Boolean) : KeyGenerationAttempt<Nothing>()
+}
+
+internal sealed class RoundTripCheckResult {
+  data object Passed : RoundTripCheckResult()
+  data class Failed(val temporary: Boolean, val reason: String) : RoundTripCheckResult()
+}
+
+/**
+ * Shared StrongBox-then-TEE key generation and verification flow.
+ *
+ * Only deletes a key that was just created by this flow when its hardware level check or
+ * random round-trip encrypt/decrypt check fails. Never deletes a pre-existing key on error.
+ */
+internal object FortressKeyGenerationFlow {
+  fun <K> generateVerifiedKeyWithFallback(
+    tryGenerate: (useStrongBox: Boolean) -> KeyGenerationAttempt<K>,
+    checkLevel: (K) -> HardwareLevelCheckResult,
+    verifyRoundTrip: (K) -> RoundTripCheckResult,
+    deleteNewlyCreatedKey: () -> Unit,
+  ): FortressCryptoResult<HardwareSecurityLevel> {
+    var lastTemporaryReason: String? = null
+    for (useStrongBox in listOf(true, false)) {
+      val key = when (val attempt = tryGenerate(useStrongBox)) {
+        is KeyGenerationAttempt.Created -> attempt.key
+        is KeyGenerationAttempt.Unavailable -> continue
+        is KeyGenerationAttempt.TemporaryError -> {
+          lastTemporaryReason = attempt.reason
+          continue
+        }
+      }
+
+      val levelResult = checkLevel(key)
+      val verifiedLevel = when (levelResult) {
+        is HardwareLevelCheckResult.VerifiedHardware -> {
+          if (levelResult.level == HardwareSecurityLevel.NONE) {
+            deleteNewlyCreatedKey()
+            continue
+          }
+          levelResult.level
+        }
+        HardwareLevelCheckResult.ConfirmedSoftware,
+        HardwareLevelCheckResult.KeyMissing,
+        HardwareLevelCheckResult.KeyInvalidated,
+        -> {
+          deleteNewlyCreatedKey()
+          continue
+        }
+        is HardwareLevelCheckResult.CouldNotCheck -> {
+          deleteNewlyCreatedKey()
+          lastTemporaryReason = levelResult.reason
+          continue
+        }
+      }
+
+      when (val rt = verifyRoundTrip(key)) {
+        RoundTripCheckResult.Passed -> return FortressCryptoResult.Success(verifiedLevel)
+        is RoundTripCheckResult.Failed -> {
+          deleteNewlyCreatedKey()
+          if (rt.temporary) {
+            lastTemporaryReason = rt.reason
+          }
+          continue
+        }
+      }
+    }
+
+    val tempReason = lastTemporaryReason
+    return if (tempReason != null) {
+      FortressCryptoResult.TemporaryFailure(tempReason)
+    } else {
+      FortressCryptoResult.HardwareUnavailable(
+        "This device could not create a verified hardware-backed Fortress key in StrongBox or TEE.",
+      )
+    }
+  }
+}
+
+/**
+ * Shared provider-level verification helper used during vault creation, recovery, and restore so
+ * every new Fortress key must pass both a verified hardware level check and a random round-trip
+ * encrypt/decrypt check before being accepted.
+ */
+internal object FortressKeyVerification {
+  private const val TEST_PLAINTEXT_BYTES = 32
+  private const val TEST_AD_BYTES = 16
+
+  fun verifyRoundTrip(
+    provider: FortressKeyProvider,
+    vaultId: ByteArray,
+    engine: CryptoEngine,
+  ): FortressCryptoResult<Unit> {
+    val plaintext = engine.generateRandomBytes(TEST_PLAINTEXT_BYTES)
+    val ad = engine.generateRandomBytes(TEST_AD_BYTES)
+    var ciphertext: ByteArray? = null
+    var decrypted: ByteArray? = null
+    return try {
+      ciphertext = when (val enc = provider.encryptOuter(vaultId, plaintext, ad)) {
+        is FortressCryptoResult.Success -> enc.value
+        is FortressCryptoResult.TemporaryFailure -> return enc
+        is FortressCryptoResult.HardwareUnavailable -> return enc
+        FortressCryptoResult.KeyMissing -> return FortressCryptoResult.KeyMissing
+        FortressCryptoResult.KeyInvalidated -> return FortressCryptoResult.KeyInvalidated
+        FortressCryptoResult.AuthenticationFailed -> return FortressCryptoResult.AuthenticationFailed
+      }
+      decrypted = when (val dec = provider.decryptOuter(vaultId, ciphertext, ad)) {
+        is FortressCryptoResult.Success -> dec.value
+        is FortressCryptoResult.TemporaryFailure -> return dec
+        is FortressCryptoResult.HardwareUnavailable -> return dec
+        FortressCryptoResult.KeyMissing -> return FortressCryptoResult.KeyMissing
+        FortressCryptoResult.KeyInvalidated -> return FortressCryptoResult.KeyInvalidated
+        FortressCryptoResult.AuthenticationFailed -> return FortressCryptoResult.AuthenticationFailed
+      }
+      if (!decrypted.contentEquals(plaintext)) {
+        FortressCryptoResult.AuthenticationFailed
+      } else {
+        FortressCryptoResult.Success(Unit)
+      }
+    } finally {
+      MemoryWipe.zero(plaintext)
+      MemoryWipe.zero(ad)
+      MemoryWipe.zero(ciphertext)
+      MemoryWipe.zero(decrypted)
+    }
+  }
+
+  /**
+   * Generates a new Fortress key and verifies its hardware level and round-trip encrypt/decrypt
+   * capability before accepting it. Only deletes the newly created key if verification fails after
+   * [FortressKeyProvider.generateVerifiedKey] reported success.
+   */
+  fun generateAndVerify(
+    provider: FortressKeyProvider,
+    vaultId: ByteArray,
+    engine: CryptoEngine,
+  ): FortressCryptoResult<HardwareSecurityLevel> {
+    val level = when (val genRes = provider.generateVerifiedKey(vaultId)) {
+      is FortressCryptoResult.Success -> genRes.value
+      is FortressCryptoResult.TemporaryFailure -> return genRes
+      is FortressCryptoResult.HardwareUnavailable -> return genRes
+      FortressCryptoResult.KeyMissing -> return FortressCryptoResult.KeyMissing
+      FortressCryptoResult.KeyInvalidated -> return FortressCryptoResult.KeyInvalidated
+      FortressCryptoResult.AuthenticationFailed -> return FortressCryptoResult.AuthenticationFailed
+    }
+    if (level == HardwareSecurityLevel.NONE) {
+      provider.deleteKey(vaultId)
+      return FortressCryptoResult.HardwareUnavailable("Hardware key backing could not be verified.")
+    }
+    when (val levelCheck = provider.checkKeyLevel(vaultId)) {
+      is HardwareLevelCheckResult.VerifiedHardware -> {
+        if (levelCheck.level == HardwareSecurityLevel.NONE) {
+          provider.deleteKey(vaultId)
+          return FortressCryptoResult.HardwareUnavailable("Hardware key backing could not be verified.")
+        }
+      }
+      is HardwareLevelCheckResult.CouldNotCheck -> {
+        provider.deleteKey(vaultId)
+        return FortressCryptoResult.TemporaryFailure(levelCheck.reason)
+      }
+      HardwareLevelCheckResult.ConfirmedSoftware,
+      HardwareLevelCheckResult.KeyMissing,
+      HardwareLevelCheckResult.KeyInvalidated,
+      -> {
+        provider.deleteKey(vaultId)
+        return FortressCryptoResult.HardwareUnavailable("Hardware key backing could not be verified.")
+      }
+    }
+    return when (val rt = verifyRoundTrip(provider, vaultId, engine)) {
+      is FortressCryptoResult.Success -> FortressCryptoResult.Success(level)
+      is FortressCryptoResult.TemporaryFailure -> {
+        provider.deleteKey(vaultId)
+        rt
+      }
+      is FortressCryptoResult.HardwareUnavailable -> {
+        provider.deleteKey(vaultId)
+        rt
+      }
+      FortressCryptoResult.KeyMissing,
+      FortressCryptoResult.KeyInvalidated,
+      FortressCryptoResult.AuthenticationFailed,
+      -> {
+        provider.deleteKey(vaultId)
+        FortressCryptoResult.HardwareUnavailable("New hardware key failed round-trip verification.")
+      }
+    }
+  }
+}
+
 /**
  * Production Android Keystore implementation for Fortress (`SecurityMode.HARDWARE_BOUND`).
  *
  * Security invariants:
  * - Dedicated non-exportable AES-256-GCM key per vault (`alias = "aegisvault.fortress.v1." + hex(vaultId)`).
- * - Tries StrongBox first, then falls back to TEE.
+ * - Tries StrongBox first, then falls back to TEE once if StrongBox fails generation, level check,
+ *   or round-trip encrypt/decrypt check.
  * - Reads [KeyInfo] after key creation:
  *   - API 31+: accepts ONLY `SECURITY_LEVEL_TRUSTED_ENVIRONMENT` or `SECURITY_LEVEL_STRONGBOX`.
  *   - API 30: requires `isInsideSecureHardware == true`.
- *   - Software or unknown: deletes the key immediately and refuses Fortress mode.
+ *   - Distinguishes verified hardware, confirmed software, and could-not-check errors.
+ * - Never deletes an existing vault key during unlock, passphrase change, passphrase verification,
+ *   or level measurement. Only deletes a newly created key not yet referenced by any saved header.
  * - NO `setUserAuthenticationRequired` (Fortress unlocks with passphrase + hardware key, never biometric).
  * - NO debug override.
  * - Keystore generates every GCM nonce (`setRandomizedEncryptionRequired(true)`).
@@ -107,33 +323,40 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
   }
 
   private fun generateVerifiedKeyForAlias(alias: String): FortressCryptoResult<HardwareSecurityLevel> {
-    deleteAliasQuietly(alias)
-    val key = tryGenerateKey(alias, useStrongBox = true)
-      ?: tryGenerateKey(alias, useStrongBox = false)
-      ?: return FortressCryptoResult.HardwareUnavailable(
-        "This device could not create a hardware-backed Fortress key in StrongBox or TEE.",
-      )
-
-    val level = verifyHardwareLevel(key)
-    if (level == HardwareSecurityLevel.NONE) {
-      deleteAliasQuietly(alias)
-      return FortressCryptoResult.HardwareUnavailable(
-        "The created key is software-backed or its hardware level could not be verified.",
-      )
-    }
-    return FortressCryptoResult.Success(level)
+    return FortressKeyGenerationFlow.generateVerifiedKeyWithFallback(
+      tryGenerate = { useStrongBox -> tryGenerateKey(alias, useStrongBox) },
+      checkLevel = { key -> verifyHardwareLevel(key) },
+      verifyRoundTrip = { key -> verifySecretKeyRoundTrip(key) },
+      deleteNewlyCreatedKey = { deleteAliasQuietly(alias) },
+    )
   }
 
   override fun measureKeyLevel(vaultId: ByteArray): HardwareSecurityLevel {
-    if (vaultId.size != CryptoConstants.VAULT_ID_SIZE_BYTES) return HardwareSecurityLevel.NONE
-    return try {
-      val ks = loadKeyStore()
-      val entry = ks.getEntry(keyAliasForVault(vaultId), null) as? KeyStore.SecretKeyEntry
-        ?: return HardwareSecurityLevel.NONE
-      verifyHardwareLevel(entry.secretKey)
-    } catch (_: Exception) {
-      HardwareSecurityLevel.NONE
+    return when (val check = checkKeyLevel(vaultId)) {
+      is HardwareLevelCheckResult.VerifiedHardware -> check.level
+      else -> HardwareSecurityLevel.NONE
     }
+  }
+
+  override fun checkKeyLevel(vaultId: ByteArray): HardwareLevelCheckResult {
+    if (vaultId.size != CryptoConstants.VAULT_ID_SIZE_BYTES) {
+      return HardwareLevelCheckResult.KeyMissing
+    }
+    val alias = keyAliasForVault(vaultId)
+    val ks = try {
+      loadKeyStore()
+    } catch (_: Exception) {
+      return HardwareLevelCheckResult.CouldNotCheck("Android Keystore is temporarily unavailable.")
+    }
+    val entry = try {
+      ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry
+    } catch (_: KeyPermanentlyInvalidatedException) {
+      return HardwareLevelCheckResult.KeyInvalidated
+    } catch (_: Exception) {
+      return HardwareLevelCheckResult.CouldNotCheck("Android Keystore entry could not be read.")
+    } ?: return HardwareLevelCheckResult.KeyMissing
+
+    return verifyHardwareLevel(entry.secretKey)
   }
 
   override fun hasKey(vaultId: ByteArray): Boolean {
@@ -170,18 +393,25 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
     val ks = try {
       loadKeyStore()
     } catch (_: Exception) {
-      return FortressCryptoResult.HardwareUnavailable("Android Keystore is unavailable.")
+      return FortressCryptoResult.TemporaryFailure("Android Keystore is temporarily unavailable.")
     }
     val entry = try {
       ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry
-    } catch (_: Exception) {
+    } catch (_: KeyPermanentlyInvalidatedException) {
       return FortressCryptoResult.KeyInvalidated
+    } catch (_: Exception) {
+      return FortressCryptoResult.TemporaryFailure("Android Keystore entry could not be read.")
     } ?: return FortressCryptoResult.KeyMissing
 
-    val level = verifyHardwareLevel(entry.secretKey)
-    if (level == HardwareSecurityLevel.NONE) {
-      deleteAliasQuietly(alias)
-      return FortressCryptoResult.HardwareUnavailable("Hardware key backing could not be verified.")
+    when (val level = verifyHardwareLevel(entry.secretKey)) {
+      is HardwareLevelCheckResult.VerifiedHardware -> Unit
+      HardwareLevelCheckResult.ConfirmedSoftware,
+      HardwareLevelCheckResult.KeyMissing,
+      -> return FortressCryptoResult.HardwareUnavailable("Hardware key backing is software-only.")
+      HardwareLevelCheckResult.KeyInvalidated -> return FortressCryptoResult.KeyInvalidated
+      is HardwareLevelCheckResult.CouldNotCheck -> {
+        return FortressCryptoResult.TemporaryFailure(level.reason)
+      }
     }
 
     return try {
@@ -191,7 +421,7 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
       cipher.updateAAD(associatedData)
       val iv = cipher.iv
       if (iv == null || iv.size != CryptoConstants.FORTRESS_GCM_IV_SIZE_BYTES) {
-        return FortressCryptoResult.AuthenticationFailed
+        return FortressCryptoResult.TemporaryFailure("Hardware cipher did not provide a valid nonce.")
       }
       val body = cipher.doFinal(plaintext)
       val combined = ByteArray(iv.size + body.size)
@@ -201,8 +431,10 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
       FortressCryptoResult.Success(combined)
     } catch (_: KeyPermanentlyInvalidatedException) {
       FortressCryptoResult.KeyInvalidated
+    } catch (_: ProviderException) {
+      FortressCryptoResult.TemporaryFailure("Android Keystore cipher operation failed temporarily.")
     } catch (_: Exception) {
-      FortressCryptoResult.AuthenticationFailed
+      FortressCryptoResult.TemporaryFailure("Android Keystore cipher operation failed temporarily.")
     }
   }
 
@@ -229,18 +461,25 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
     val ks = try {
       loadKeyStore()
     } catch (_: Exception) {
-      return FortressCryptoResult.HardwareUnavailable("Android Keystore is unavailable.")
+      return FortressCryptoResult.TemporaryFailure("Android Keystore is temporarily unavailable.")
     }
     val entry = try {
       ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry
-    } catch (_: Exception) {
+    } catch (_: KeyPermanentlyInvalidatedException) {
       return FortressCryptoResult.KeyInvalidated
+    } catch (_: Exception) {
+      return FortressCryptoResult.TemporaryFailure("Android Keystore entry could not be read.")
     } ?: return FortressCryptoResult.KeyMissing
 
-    val level = verifyHardwareLevel(entry.secretKey)
-    if (level == HardwareSecurityLevel.NONE) {
-      deleteAliasQuietly(alias)
-      return FortressCryptoResult.HardwareUnavailable("Hardware key backing could not be verified.")
+    when (val level = verifyHardwareLevel(entry.secretKey)) {
+      is HardwareLevelCheckResult.VerifiedHardware -> Unit
+      HardwareLevelCheckResult.ConfirmedSoftware,
+      HardwareLevelCheckResult.KeyMissing,
+      -> return FortressCryptoResult.HardwareUnavailable("Hardware key backing is software-only.")
+      HardwareLevelCheckResult.KeyInvalidated -> return FortressCryptoResult.KeyInvalidated
+      is HardwareLevelCheckResult.CouldNotCheck -> {
+        return FortressCryptoResult.TemporaryFailure(level.reason)
+      }
     }
 
     return try {
@@ -263,8 +502,10 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
       FortressCryptoResult.KeyInvalidated
     } catch (_: AEADBadTagException) {
       FortressCryptoResult.AuthenticationFailed
+    } catch (_: ProviderException) {
+      FortressCryptoResult.TemporaryFailure("Android Keystore cipher operation failed temporarily.")
     } catch (_: Exception) {
-      FortressCryptoResult.AuthenticationFailed
+      FortressCryptoResult.TemporaryFailure("Android Keystore cipher operation failed temporarily.")
     }
   }
 
@@ -302,6 +543,9 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
       val level = when (genRes) {
         is FortressCryptoResult.Success -> genRes.value
         is FortressCryptoResult.HardwareUnavailable -> {
+          return FortressSelfTestProbeResult.Skipped(genRes.reason)
+        }
+        is FortressCryptoResult.TemporaryFailure -> {
           return FortressSelfTestProbeResult.Skipped(genRes.reason)
         }
         else -> return FortressSelfTestProbeResult.Skipped("Hardware Fortress key unavailable.")
@@ -388,7 +632,13 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
     }
   }
 
-  private fun tryGenerateKey(alias: String, useStrongBox: Boolean): SecretKey? {
+  private fun tryGenerateKey(alias: String, useStrongBox: Boolean): KeyGenerationAttempt<SecretKey> {
+    val existedBefore = try {
+      loadKeyStore().containsAlias(alias)
+    } catch (_: Exception) {
+      // Fail safe: if we cannot confirm absence, do not delete on failure.
+      true
+    }
     return try {
       val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
       val specBuilder = KeyGenParameterSpec.Builder(
@@ -405,34 +655,119 @@ object AndroidFortressKeyProvider : FortressKeyProvider {
       }
 
       keyGenerator.init(specBuilder.build())
-      keyGenerator.generateKey()
+      KeyGenerationAttempt.Created(keyGenerator.generateKey())
     } catch (_: StrongBoxUnavailableException) {
-      null
+      KeyGenerationAttempt.Unavailable("StrongBox is unavailable on this device.", existedBefore)
     } catch (_: ProviderException) {
-      deleteAliasQuietly(alias)
-      null
+      if (!existedBefore) {
+        deleteAliasQuietly(alias)
+      }
+      KeyGenerationAttempt.TemporaryError("Android Keystore key generation failed temporarily.", existedBefore)
     } catch (_: Exception) {
-      deleteAliasQuietly(alias)
-      null
+      if (!existedBefore) {
+        deleteAliasQuietly(alias)
+      }
+      KeyGenerationAttempt.TemporaryError("Android Keystore key generation failed temporarily.", existedBefore)
     }
   }
 
-  private fun verifyHardwareLevel(key: SecretKey): HardwareSecurityLevel {
+  private fun verifySecretKeyRoundTrip(key: SecretKey): RoundTripCheckResult {
+    val rng = SecureRandom()
+    val plaintext = ByteArray(32).also { rng.nextBytes(it) }
+    val ad = ByteArray(16).also { rng.nextBytes(it) }
+    var iv: ByteArray? = null
+    var body: ByteArray? = null
+    var decrypted: ByteArray? = null
+    return try {
+      val encCipher = Cipher.getInstance(TRANSFORMATION)
+      encCipher.init(Cipher.ENCRYPT_MODE, key)
+      encCipher.updateAAD(ad)
+      val generatedIv = encCipher.iv
+      if (generatedIv == null || generatedIv.size != CryptoConstants.FORTRESS_GCM_IV_SIZE_BYTES) {
+        return RoundTripCheckResult.Failed(
+          temporary = true,
+          reason = "Hardware cipher did not provide a valid nonce.",
+        )
+      }
+      iv = generatedIv
+      body = encCipher.doFinal(plaintext)
+
+      val decCipher = Cipher.getInstance(TRANSFORMATION)
+      decCipher.init(
+        Cipher.DECRYPT_MODE,
+        key,
+        GCMParameterSpec(CryptoConstants.FORTRESS_GCM_TAG_BITS, generatedIv),
+      )
+      decCipher.updateAAD(ad)
+      decrypted = decCipher.doFinal(body)
+      if (!java.security.MessageDigest.isEqual(decrypted, plaintext)) {
+        RoundTripCheckResult.Failed(
+          temporary = false,
+          reason = "Hardware key round-trip verification produced mismatched data.",
+        )
+      } else {
+        RoundTripCheckResult.Passed
+      }
+    } catch (_: KeyPermanentlyInvalidatedException) {
+      RoundTripCheckResult.Failed(
+        temporary = false,
+        reason = "Hardware key was invalidated during verification.",
+      )
+    } catch (_: AEADBadTagException) {
+      RoundTripCheckResult.Failed(
+        temporary = false,
+        reason = "Hardware key failed round-trip authentication.",
+      )
+    } catch (_: ProviderException) {
+      RoundTripCheckResult.Failed(
+        temporary = true,
+        reason = "Android Keystore cipher operation failed temporarily.",
+      )
+    } catch (_: Exception) {
+      RoundTripCheckResult.Failed(
+        temporary = true,
+        reason = "Android Keystore cipher operation failed temporarily.",
+      )
+    } finally {
+      MemoryWipe.zero(plaintext)
+      MemoryWipe.zero(ad)
+      MemoryWipe.zero(iv)
+      MemoryWipe.zero(body)
+      MemoryWipe.zero(decrypted)
+    }
+  }
+
+  private fun verifyHardwareLevel(key: SecretKey): HardwareLevelCheckResult {
     return try {
       val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
       val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         when (keyInfo.securityLevel) {
-          KeyProperties.SECURITY_LEVEL_STRONGBOX -> HardwareSecurityLevel.STRONGBOX
-          KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> HardwareSecurityLevel.TEE
-          else -> HardwareSecurityLevel.NONE
+          KeyProperties.SECURITY_LEVEL_STRONGBOX -> {
+            HardwareLevelCheckResult.VerifiedHardware(HardwareSecurityLevel.STRONGBOX)
+          }
+          KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> {
+            HardwareLevelCheckResult.VerifiedHardware(HardwareSecurityLevel.TEE)
+          }
+          KeyProperties.SECURITY_LEVEL_SOFTWARE -> {
+            HardwareLevelCheckResult.ConfirmedSoftware
+          }
+          else -> {
+            HardwareLevelCheckResult.CouldNotCheck("Hardware security level could not be verified.")
+          }
         }
       } else {
         @Suppress("DEPRECATION")
-        if (keyInfo.isInsideSecureHardware) HardwareSecurityLevel.TEE else HardwareSecurityLevel.NONE
+        if (keyInfo.isInsideSecureHardware) {
+          HardwareLevelCheckResult.VerifiedHardware(HardwareSecurityLevel.TEE)
+        } else {
+          HardwareLevelCheckResult.ConfirmedSoftware
+        }
       }
+    } catch (_: KeyPermanentlyInvalidatedException) {
+      HardwareLevelCheckResult.KeyInvalidated
     } catch (_: Exception) {
-      HardwareSecurityLevel.NONE
+      HardwareLevelCheckResult.CouldNotCheck("Hardware security level could not be checked.")
     }
   }
 

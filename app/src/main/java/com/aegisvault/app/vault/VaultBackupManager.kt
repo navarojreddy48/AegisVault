@@ -12,6 +12,7 @@ import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
 import com.aegisvault.app.crypto.FortressCryptoResult
 import com.aegisvault.app.crypto.FortressKeyProvider
+import com.aegisvault.app.crypto.FortressKeyVerification
 import com.aegisvault.app.crypto.HardwareSecurityLevel
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.PassphraseEnvelope
@@ -49,6 +50,7 @@ enum class BackupError {
   IO_ERROR,
   VERIFICATION_FAILED,
   FORTRESS_HARDWARE_UNAVAILABLE,
+  FORTRESS_HARDWARE_TEMPORARY_ERROR,
 }
 
 sealed class BackupResult<out T> {
@@ -552,18 +554,31 @@ class VaultBackupManager(
       val targetMode: SecurityMode
       val isDowngrading: Boolean
       if (opened.header.securityMode == SecurityMode.HARDWARE_BOUND) {
-        val keyRes = fortressKeyProvider.generateVerifiedKey(opened.header.vaultId)
-        if (keyRes is FortressCryptoResult.Success && keyRes.value != HardwareSecurityLevel.NONE) {
-          createdFortressKey = true
-          targetMode = SecurityMode.HARDWARE_BOUND
-          isDowngrading = false
-        } else {
-          fortressKeyProvider.deleteKey(opened.header.vaultId)
-          if (!allowFortressDowngradeToStandard) {
-            return BackupResult.Failure(BackupError.FORTRESS_HARDWARE_UNAVAILABLE)
-          }
+        if (allowFortressDowngradeToStandard) {
           targetMode = SecurityMode.STANDARD
           isDowngrading = true
+        } else {
+          when (val keyRes = FortressKeyVerification.generateAndVerify(fortressKeyProvider, opened.header.vaultId, engine)) {
+            is FortressCryptoResult.Success -> {
+              if (keyRes.value == HardwareSecurityLevel.NONE) {
+                fortressKeyProvider.deleteKey(opened.header.vaultId)
+                return BackupResult.Failure(BackupError.FORTRESS_HARDWARE_UNAVAILABLE)
+              }
+              createdFortressKey = true
+              targetMode = SecurityMode.HARDWARE_BOUND
+              isDowngrading = false
+            }
+            is FortressCryptoResult.TemporaryFailure -> {
+              return BackupResult.Failure(BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR)
+            }
+            is FortressCryptoResult.HardwareUnavailable,
+            FortressCryptoResult.KeyMissing,
+            FortressCryptoResult.KeyInvalidated,
+            FortressCryptoResult.AuthenticationFailed,
+            -> {
+              return BackupResult.Failure(BackupError.FORTRESS_HARDWARE_UNAVAILABLE)
+            }
+          }
         }
       } else {
         targetMode = SecurityMode.STANDARD
@@ -646,6 +661,9 @@ class VaultBackupManager(
             val encRes = fortressKeyProvider.encryptOuter(opened.header.vaultId, innerEncoded, outerAd)
           ) {
             is FortressCryptoResult.Success -> encRes.value
+            is FortressCryptoResult.TemporaryFailure -> {
+              return BackupResult.Failure(BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR)
+            }
             else -> return BackupResult.Failure(BackupError.FORTRESS_HARDWARE_UNAVAILABLE)
           }
           PassphraseEnvelope(

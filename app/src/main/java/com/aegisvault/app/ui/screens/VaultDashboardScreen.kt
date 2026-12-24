@@ -100,6 +100,7 @@ fun VaultDashboardScreen(
   uiState: VaultDashboardUiState,
   importLockedNotice: Boolean = false,
   onDismissImportLockedNotice: () -> Unit = {},
+  recoveryWithoutPassphraseNotice: Boolean = false,
   onSearchQueryChange: (String) -> Unit,
   onClearSearch: () -> Unit,
   onSelectCategory: (VaultCategory) -> Unit,
@@ -235,6 +236,54 @@ fun VaultDashboardScreen(
               unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
             ),
           )
+        }
+
+        if (recoveryWithoutPassphraseNotice) {
+          item(key = "recovery_without_passphrase_notice") {
+            Surface(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dashboard_recovery_backup_notice"),
+              shape = MaterialTheme.shapes.medium,
+              color = MaterialTheme.colorScheme.errorContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.Top,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(top = 2.dp),
+                  )
+                  Text(
+                    text = stringResource(R.string.dashboard_recovery_backup_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                androidx.compose.material3.Button(
+                  onClick = onOpenBackupRecovery,
+                  modifier = Modifier
+                    .align(Alignment.End)
+                    .heightIn(min = 48.dp)
+                    .testTag("dashboard_recovery_backup_button"),
+                  shape = MaterialTheme.shapes.medium,
+                ) {
+                  Text(text = stringResource(R.string.dashboard_recovery_backup_action))
+                }
+              }
+            }
+          }
         }
 
         if (importLockedNotice) {

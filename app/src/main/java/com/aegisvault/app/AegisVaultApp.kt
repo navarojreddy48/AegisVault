@@ -359,6 +359,13 @@ fun AegisVaultApp(
             onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
           )
         },
+        onRetryFortressRestore = {
+          restoreVm.retryFortressRestore(
+            contentResolver = context.contentResolver,
+            repository = vaultRepository,
+            onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
+          )
+        },
         onDismissFortressDowngrade = restoreVm::dismissFortressDowngradeDialog,
         onGoToUnlock = {
           restoreVm.clearAll()
@@ -540,6 +547,11 @@ fun AegisVaultApp(
             }
           }
         },
+        onContinueWithoutNewPassphrase = {
+          vm.continueWithoutNewPassphrase(sessionManager) {
+            navigateToDashboard()
+          }
+        },
       )
     }
 
@@ -623,6 +635,7 @@ fun AegisVaultApp(
         uiState = uiState,
         importLockedNotice = sessionState.importLockedWhilePickerOpen,
         onDismissImportLockedNotice = sessionManager::consumeImportLockedNotice,
+        recoveryWithoutPassphraseNotice = sessionState.recoveryWithoutPassphraseNotice,
         onSearchQueryChange = { value ->
           sessionManager.recordUserInteraction()
           dashboardViewModel.updateSearchQuery(value)

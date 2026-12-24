@@ -47,6 +47,7 @@ data class RestoreVaultUiState(
   val errorRes: Int? = null,
   val hasUnfinishedSetup: Boolean = false,
   val showFortressDowngradeDialog: Boolean = false,
+  val fortressDialogIsTemporary: Boolean = false,
 )
 
 class RestoreVaultViewModel(
@@ -168,7 +169,12 @@ class RestoreVaultViewModel(
     repository: VaultRepository,
     onRestoreRunningChanged: (Boolean) -> Unit = {},
   ) {
-    _uiState.update { it.copy(showFortressDowngradeDialog = false) }
+    _uiState.update {
+      it.copy(
+        showFortressDowngradeDialog = false,
+        fortressDialogIsTemporary = false,
+      )
+    }
     startRestore(
       contentResolver = contentResolver,
       repository = repository,
@@ -177,8 +183,32 @@ class RestoreVaultViewModel(
     )
   }
 
+  fun retryFortressRestore(
+    contentResolver: ContentResolver,
+    repository: VaultRepository,
+    onRestoreRunningChanged: (Boolean) -> Unit = {},
+  ) {
+    _uiState.update {
+      it.copy(
+        showFortressDowngradeDialog = false,
+        fortressDialogIsTemporary = false,
+      )
+    }
+    startRestore(
+      contentResolver = contentResolver,
+      repository = repository,
+      allowFortressDowngradeToStandard = false,
+      onRestoreRunningChanged = onRestoreRunningChanged,
+    )
+  }
+
   fun dismissFortressDowngradeDialog() {
-    _uiState.update { it.copy(showFortressDowngradeDialog = false) }
+    _uiState.update {
+      it.copy(
+        showFortressDowngradeDialog = false,
+        fortressDialogIsTemporary = false,
+      )
+    }
   }
 
   fun startRestore(
@@ -253,16 +283,20 @@ class RestoreVaultViewModel(
                 restoreProgress = null,
                 errorRes = null,
                 showFortressDowngradeDialog = false,
+                fortressDialogIsTemporary = false,
               )
             }
           }
           is BackupResult.Failure -> {
-            if (result.error == BackupError.FORTRESS_HARDWARE_UNAVAILABLE) {
+            val isFortressError = result.error == BackupError.FORTRESS_HARDWARE_UNAVAILABLE ||
+              result.error == BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR
+            if (isFortressError && !allowFortressDowngradeToStandard) {
               _uiState.update { current ->
                 current.copy(
                   step = RestoreStep.SET_PASSPHRASE,
                   restoreProgress = null,
                   showFortressDowngradeDialog = true,
+                  fortressDialogIsTemporary = result.error == BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR,
                   errorRes = null,
                 )
               }

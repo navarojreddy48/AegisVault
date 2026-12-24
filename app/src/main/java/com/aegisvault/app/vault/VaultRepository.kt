@@ -14,6 +14,8 @@ import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
 import com.aegisvault.app.crypto.FortressCryptoResult
 import com.aegisvault.app.crypto.FortressKeyProvider
+import com.aegisvault.app.crypto.FortressKeyVerification
+import com.aegisvault.app.crypto.HardwareLevelCheckResult
 import com.aegisvault.app.crypto.HardwareSecurityLevel
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.PassphraseEnvelope
@@ -50,6 +52,8 @@ enum class VaultError {
   VAULT_ALREADY_EXISTS,
   VAULT_FULL,
   HARDWARE_KEY_UNAVAILABLE,
+  HARDWARE_KEY_TEMPORARY_ERROR,
+  HARDWARE_KEY_MISMATCH,
   FORTRESS_HARDWARE_UNAVAILABLE,
 }
 
@@ -225,7 +229,7 @@ class VaultRepository(
 
     return try {
       if (securityMode == SecurityMode.HARDWARE_BOUND) {
-        when (val keyRes = fortressKeyProvider.generateVerifiedKey(vaultId)) {
+        when (val keyRes = FortressKeyVerification.generateAndVerify(fortressKeyProvider, vaultId, engine)) {
           is FortressCryptoResult.Success -> {
             if (keyRes.value == HardwareSecurityLevel.NONE) {
               fortressKeyProvider.deleteKey(vaultId)
@@ -234,12 +238,15 @@ class VaultRepository(
             }
             createdFortressKey = true
           }
+          is FortressCryptoResult.TemporaryFailure -> {
+            MemoryWipe.zero(recoveryCode)
+            return VaultOperationResult.Failure(VaultError.HARDWARE_KEY_TEMPORARY_ERROR)
+          }
           is FortressCryptoResult.HardwareUnavailable,
           FortressCryptoResult.KeyMissing,
           FortressCryptoResult.KeyInvalidated,
           FortressCryptoResult.AuthenticationFailed,
           -> {
-            fortressKeyProvider.deleteKey(vaultId)
             MemoryWipe.zero(recoveryCode)
             return VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
           }
@@ -402,7 +409,7 @@ class VaultRepository(
             if (wroteIndex && indexFile.exists()) indexFile.delete()
             if (createdObjectsDir && objectsDir.exists()) objectsDir.delete()
             if (createdVaultDir && vaultDir.exists()) vaultDir.delete()
-            if (prepared.header.securityMode == SecurityMode.HARDWARE_BOUND) {
+            if (!wroteHeader && prepared.header.securityMode == SecurityMode.HARDWARE_BOUND) {
               fortressKeyProvider.deleteKey(prepared.header.vaultId)
             }
           }
@@ -802,20 +809,52 @@ class VaultRepository(
       var headerCommitted = false
       try {
         if (existingHeader.securityMode == SecurityMode.HARDWARE_BOUND) {
-          when (val keyRes = fortressKeyProvider.generateVerifiedKey(vaultId)) {
-            is FortressCryptoResult.Success -> {
-              if (keyRes.value == HardwareSecurityLevel.NONE) {
-                fortressKeyProvider.deleteKey(vaultId)
+          val needsNewKey = when (val levelCheck = fortressKeyProvider.checkKeyLevel(vaultId)) {
+            is HardwareLevelCheckResult.VerifiedHardware -> {
+              if (levelCheck.level == HardwareSecurityLevel.NONE) {
+                true
+              } else {
+                when (FortressKeyVerification.verifyRoundTrip(fortressKeyProvider, vaultId, engine)) {
+                  is FortressCryptoResult.Success -> false
+                  is FortressCryptoResult.TemporaryFailure -> {
+                    return@synchronized VaultOperationResult.Failure(VaultError.HARDWARE_KEY_TEMPORARY_ERROR)
+                  }
+                  is FortressCryptoResult.HardwareUnavailable,
+                  FortressCryptoResult.KeyMissing,
+                  FortressCryptoResult.KeyInvalidated,
+                  FortressCryptoResult.AuthenticationFailed,
+                  -> true
+                }
+              }
+            }
+            is HardwareLevelCheckResult.CouldNotCheck -> {
+              return@synchronized VaultOperationResult.Failure(VaultError.HARDWARE_KEY_TEMPORARY_ERROR)
+            }
+            HardwareLevelCheckResult.KeyMissing,
+            HardwareLevelCheckResult.ConfirmedSoftware,
+            HardwareLevelCheckResult.KeyInvalidated,
+            -> true
+          }
+
+          if (needsNewKey) {
+            when (val keyRes = FortressKeyVerification.generateAndVerify(fortressKeyProvider, vaultId, engine)) {
+              is FortressCryptoResult.Success -> {
+                if (keyRes.value == HardwareSecurityLevel.NONE) {
+                  fortressKeyProvider.deleteKey(vaultId)
+                  return@synchronized VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
+                }
+                regeneratedFortressKey = true
+              }
+              is FortressCryptoResult.TemporaryFailure -> {
+                return@synchronized VaultOperationResult.Failure(VaultError.HARDWARE_KEY_TEMPORARY_ERROR)
+              }
+              is FortressCryptoResult.HardwareUnavailable,
+              FortressCryptoResult.KeyMissing,
+              FortressCryptoResult.KeyInvalidated,
+              FortressCryptoResult.AuthenticationFailed,
+              -> {
                 return@synchronized VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
               }
-              regeneratedFortressKey = true
-            }
-            is FortressCryptoResult.HardwareUnavailable,
-            FortressCryptoResult.KeyMissing,
-            FortressCryptoResult.KeyInvalidated,
-            FortressCryptoResult.AuthenticationFailed,
-            -> {
-              return@synchronized VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
             }
           }
         }
@@ -1914,6 +1953,9 @@ class VaultRepository(
   fun measureHardwareSecurityLevel(vaultId: ByteArray): HardwareSecurityLevel =
     fortressKeyProvider.measureKeyLevel(vaultId)
 
+  fun checkHardwareSecurityLevel(vaultId: ByteArray): HardwareLevelCheckResult =
+    fortressKeyProvider.checkKeyLevel(vaultId)
+
   internal fun hasFortressKey(vaultId: ByteArray): Boolean = fortressKeyProvider.hasKey(vaultId)
 
   internal fun deleteFortressKey(vaultId: ByteArray) = fortressKeyProvider.deleteKey(vaultId)
@@ -1956,11 +1998,14 @@ class VaultRepository(
       )
       val outerBytes = when (val encRes = fortressKeyProvider.encryptOuter(vaultId, innerEncoded, outerAd)) {
         is FortressCryptoResult.Success -> encRes.value
+        is FortressCryptoResult.TemporaryFailure -> {
+          return VaultOperationResult.Failure(VaultError.HARDWARE_KEY_TEMPORARY_ERROR)
+        }
         is FortressCryptoResult.HardwareUnavailable,
         FortressCryptoResult.KeyMissing,
         FortressCryptoResult.KeyInvalidated,
         -> return VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
-        FortressCryptoResult.AuthenticationFailed -> return VaultOperationResult.Failure(VaultError.IO_ERROR)
+        FortressCryptoResult.AuthenticationFailed -> return VaultOperationResult.Failure(VaultError.HARDWARE_KEY_MISMATCH)
       }
       VaultOperationResult.Success(
         PassphraseEnvelope(
@@ -2003,11 +2048,16 @@ class VaultRepository(
       )
     ) {
       is FortressCryptoResult.Success -> decRes.value
+      is FortressCryptoResult.TemporaryFailure -> {
+        return VaultOperationResult.Failure(VaultError.HARDWARE_KEY_TEMPORARY_ERROR)
+      }
       is FortressCryptoResult.HardwareUnavailable,
       FortressCryptoResult.KeyMissing,
       FortressCryptoResult.KeyInvalidated,
       -> return VaultOperationResult.Failure(VaultError.HARDWARE_KEY_UNAVAILABLE)
-      FortressCryptoResult.AuthenticationFailed -> return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+      FortressCryptoResult.AuthenticationFailed -> {
+        return VaultOperationResult.Failure(VaultError.HARDWARE_KEY_MISMATCH)
+      }
     }
     return try {
       val innerEnvelope = when (val parsed = PassphraseEnvelope.decode(innerEncoded)) {
