@@ -1,0 +1,12 @@
+# AegisVault Security Rules
+
+Re-read this file before every code, dependency, resource, or configuration change.
+
+1. No `INTERNET` permission, Firebase, Gemini, analytics, ads, or crash-reporting SDK.
+2. Never invent cryptography. Use only Google Tink, Bouncy Castle, and Android Keystore, and only inside the package `com.aegisvault.app.crypto`.
+3. Never write plaintext content, file names, passphrases, or keys to disk, logs, `SharedPreferences`, saved instance state, cache, or temp files.
+4. Never log exceptions that might contain user data. Show generic error messages.
+5. Fail closed. If authentication, parsing, or a required factor fails, stop. Never fall back to a weaker mode.
+6. No mock data, stubs, TODOs, or simulated security. If something cannot be done, say so and stop.
+7. Never claim in the UI that the device is safe or that the app is unhackable.
+8. Never weaken or delete a check to make a build or test pass.

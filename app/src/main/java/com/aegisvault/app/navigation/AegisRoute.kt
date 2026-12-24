@@ -1,0 +1,23 @@
+package com.aegisvault.app.navigation
+
+sealed class AegisRoute(val route: String) {
+  data object Welcome : AegisRoute(ROUTE_WELCOME)
+  data object CreateVault : AegisRoute(ROUTE_CREATE_VAULT)
+  data object Unlock : AegisRoute(ROUTE_UNLOCK)
+  data object Dashboard : AegisRoute(ROUTE_DASHBOARD)
+  data object ItemViewer : AegisRoute(ROUTE_ITEM_VIEWER)
+  data object NoteEditor : AegisRoute(ROUTE_NOTE_EDITOR)
+  data object BackupRecovery : AegisRoute(ROUTE_BACKUP_RECOVERY)
+  data object SecuritySettings : AegisRoute(ROUTE_SECURITY_SETTINGS)
+
+  companion object {
+    const val ROUTE_WELCOME = "welcome"
+    const val ROUTE_CREATE_VAULT = "create_vault"
+    const val ROUTE_UNLOCK = "unlock"
+    const val ROUTE_DASHBOARD = "dashboard"
+    const val ROUTE_ITEM_VIEWER = "item_viewer"
+    const val ROUTE_NOTE_EDITOR = "note_editor"
+    const val ROUTE_BACKUP_RECOVERY = "backup_recovery"
+    const val ROUTE_SECURITY_SETTINGS = "security_settings"
+  }
+}

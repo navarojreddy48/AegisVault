@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AegisVault</string>
+
+    <!-- Common navigation and actions -->
+    <string name="action_back">Navigate back</string>
+    <string name="action_lock">Lock</string>
+    <string name="action_lock_vault">Lock vault</string>
+    <string name="action_lock_content_desc">Lock vault and return to unlock screen</string>
+    <string name="action_settings">Security settings</string>
+    <string name="action_settings_content_desc">Open security settings</string>
+    <string name="action_add">Add</string>
+    <string name="action_add_content_desc">Add item or open vault actions</string>
+    <string name="action_close_sheet">Close menu</string>
+    <string name="action_clear_search">Clear search query</string>
+    <string name="action_open_dashboard_placeholder">Open vault workspace</string>
+
+    <!-- Status labels (factual only) -->
+    <string name="label_offline_only">Offline only</string>
+    <string name="label_phase_notice_title">Interface scaffold</string>
+    <string name="label_phase_notice_body">Cryptography and encrypted storage are not implemented in this step. No data is written to disk.</string>
+
+    <!-- Brand mark accessibility -->
+    <string name="cd_brand_mark">AegisVault geometric emblem</string>
+    <string name="cd_navigate_forward">Open screen</string>
+
+    <!-- Welcome screen -->
+    <string name="welcome_eyebrow">OFFLINE WORKSPACE</string>
+    <string name="welcome_title">AegisVault</string>
+    <string name="welcome_subtitle">A calm, local-only vault for documents, images, and notes. Designed without network access, cloud sync, or telemetry.</string>
+    <string name="welcome_create_vault">Create vault</string>
+    <string name="welcome_unlock_vault">Unlock vault</string>
+    <string name="welcome_architecture_note">No INTERNET permission is declared in this application. Encryption and storage setup follow in a later step.</string>
+
+    <!-- Create vault screen -->
+    <string name="create_vault_title">Create vault</string>
+    <string name="create_vault_eyebrow">SETUP</string>
+    <string name="create_vault_headline">Initialize a local vault</string>
+    <string name="create_vault_description">This screen will guide passphrase configuration and key derivation using vetted cryptographic libraries in a later step. No passphrase is accepted or stored here yet.</string>
+    <string name="create_vault_step_1_title">Passphrase entry</string>
+    <string name="create_vault_step_1_body">Not yet implemented. Passphrases will never be logged or written to disk.</string>
+    <string name="create_vault_step_2_title">Vault header initialization</string>
+    <string name="create_vault_step_2_body">Not yet implemented. Key generation will live exclusively inside the crypto package.</string>
+    <string name="create_vault_step_3_title">Recovery factor setup</string>
+    <string name="create_vault_step_3_body">Not yet implemented. Required factors will fail closed if unavailable.</string>
+    <string name="create_vault_go_unlock">Go to unlock</string>
+
+    <!-- Unlock screen -->
+    <string name="unlock_title">Unlock</string>
+    <string name="unlock_eyebrow">ACCESS</string>
+    <string name="unlock_headline">Unlock local vault</string>
+    <string name="unlock_description">Authentication is not yet implemented. When built, unlock will require valid key verification and will stop immediately on failure without fallback modes.</string>
+    <string name="unlock_status_label">Vault state</string>
+    <string name="unlock_status_value">Locked (placeholder screen)</string>
+    <string name="unlock_go_create">Create a vault</string>
+
+    <!-- Dashboard screen -->
+    <string name="dashboard_title">Vault</string>
+    <string name="dashboard_search_placeholder">Search vault items</string>
+    <string name="dashboard_search_content_desc">Search vault items</string>
+    <string name="category_all">All</string>
+    <string name="category_documents">Documents</string>
+    <string name="category_images">Images</string>
+    <string name="category_notes">Notes</string>
+    <string name="dashboard_empty_title">No items in vault</string>
+    <string name="dashboard_empty_body">Encrypted storage is not yet active. Showing category: %1$s.</string>
+    <string name="dashboard_empty_search_body">No items match your current filter in %1$s. Search is kept in memory only.</string>
+    <string name="dashboard_nav_section">Screens</string>
+    <string name="dashboard_nav_note_editor">Note editor</string>
+    <string name="dashboard_nav_note_editor_sub">Placeholder screen for authoring notes</string>
+    <string name="dashboard_nav_item_viewer">Item viewer</string>
+    <string name="dashboard_nav_item_viewer_sub">Placeholder screen for viewing documents and images</string>
+    <string name="dashboard_nav_backup">Backup and recovery</string>
+    <string name="dashboard_nav_backup_sub">Placeholder screen for offline backup workflows</string>
+    <string name="dashboard_nav_settings">Security settings</string>
+    <string name="dashboard_nav_settings_sub">Runtime platform status and preferences</string>
+
+    <!-- Add bottom sheet -->
+    <string name="add_sheet_title">Workspace actions</string>
+    <string name="add_sheet_subtitle">Navigate to a placeholder screen</string>
+
+    <!-- Item viewer screen -->
+    <string name="item_viewer_title">Item viewer</string>
+    <string name="item_viewer_eyebrow">MEDIA &amp; DOCUMENTS</string>
+    <string name="item_viewer_headline">No item selected</string>
+    <string name="item_viewer_description">Decrypted document and image rendering is not yet implemented. Media will be decoded in memory without writing plaintext files to cache or temporary storage.</string>
+    <string name="item_viewer_detail_format">Supported categories: Documents and Images</string>
+    <string name="item_viewer_detail_storage">Disk cache: Disabled</string>
+    <string name="item_viewer_return">Return to vault</string>
+
+    <!-- Note editor screen -->
+    <string name="note_editor_title">Note editor</string>
+    <string name="note_editor_eyebrow">NOTES</string>
+    <string name="note_editor_headline">Encrypted note editor pending</string>
+    <string name="note_editor_description">Text entry and saving are disabled in this step so no plaintext note content can be written to memory persistence, saved instance state, or disk.</string>
+    <string name="note_editor_rule_1">No autosave to disk or SharedPreferences</string>
+    <string name="note_editor_rule_2">No saved instance state retention for note text</string>
+    <string name="note_editor_return">Return to vault</string>
+
+    <!-- Backup and recovery screen -->
+    <string name="backup_title">Backup and recovery</string>
+    <string name="backup_eyebrow">PORTABILITY</string>
+    <string name="backup_headline">Offline backup workflows</string>
+    <string name="backup_description">Android cloud backup and device-to-device transfer are disabled at the manifest level. Manual encrypted export and restore workflows will be implemented in a later step.</string>
+    <string name="backup_item_export_title">Export archive</string>
+    <string name="backup_item_export_body">Not yet implemented. Will produce an offline encrypted package chosen by the user.</string>
+    <string name="backup_item_restore_title">Restore from archive</string>
+    <string name="backup_item_restore_body">Not yet implemented. Verification failures will abort without partial state.</string>
+    <string name="backup_item_autobackup_title">System backup exclusion</string>
+    <string name="backup_item_autobackup_body">Active: allowBackup is false and extraction rules exclude all app domains.</string>
+
+    <!-- Security settings screen -->
+    <string name="settings_title">Security settings</string>
+    <string name="settings_eyebrow">PLATFORM CONFIGURATION</string>
+    <string name="settings_section_runtime">Active platform settings</string>
+    <string name="settings_section_planned">Planned controls</string>
+    <string name="settings_section_actions">Session and navigation</string>
+    <string name="settings_flag_secure_title">Screen capture protection</string>
+    <string name="settings_flag_secure_active">FLAG_SECURE is enabled on this window.</string>
+    <string name="settings_flag_secure_debug_emulator">Skipped in this debug emulator preview build only. Enabled on physical devices and all release builds.</string>
+    <string name="settings_network_title">Network permission</string>
+    <string name="settings_network_value">No INTERNET permission declared.</string>
+    <string name="settings_backup_manifest_title">System backup</string>
+    <string name="settings_backup_manifest_value">Disabled in manifest and extraction rules.</string>
+    <string name="settings_planned_autolock_title">Auto-lock timeout</string>
+    <string name="settings_planned_autolock_body">Not yet implemented.</string>
+    <string name="settings_planned_biometric_title">Biometric unlock factor</string>
+    <string name="settings_planned_biometric_body">Not yet implemented.</string>
+    <string name="settings_planned_passphrase_title">Passphrase rotation</string>
+    <string name="settings_planned_passphrase_body">Not yet implemented.</string>
+    <string name="settings_disclosure">These settings describe current build configuration only and do not guarantee device security.</string>
+
+    <!-- Error generic -->
+    <string name="error_generic">An unexpected error occurred. Operation stopped.</string>
+</resources>
