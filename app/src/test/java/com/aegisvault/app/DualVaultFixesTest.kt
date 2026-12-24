@@ -135,6 +135,10 @@ class DualVaultFixesTest {
       composeTestRule.onNodeWithTag("unlock_submit_button").performClick()
     }
     composeTestRule.waitUntil(timeoutMillis = 15_000) {
+      composeTestRule.onAllNodesWithTag("top_bar_settings_button").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeTestRule.onNodeWithTag("top_bar_settings_button").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 5_000) {
       composeTestRule.onAllNodesWithTag("dashboard_switch_vault").fetchSemanticsNodes().isNotEmpty()
     }
     composeTestRule.onNodeWithTag("dashboard_switch_vault").performScrollTo().performClick()
@@ -173,6 +177,10 @@ class DualVaultFixesTest {
     composeTestRule.onNodeWithTag("unlock_input").performTextInput(stdPass)
     composeTestRule.onNodeWithTag("unlock_submit_button").performClick()
     composeTestRule.waitUntil(timeoutMillis = 15_000) {
+      composeTestRule.onAllNodesWithTag("top_bar_settings_button").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeTestRule.onNodeWithTag("top_bar_settings_button").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 5_000) {
       composeTestRule.onAllNodesWithTag("dashboard_add_another_vault").fetchSemanticsNodes().isNotEmpty()
     }
 
@@ -193,6 +201,10 @@ class DualVaultFixesTest {
     composeTestRule.onNodeWithTag("unlock_input").performTextInput(stdPass)
     composeTestRule.onNodeWithTag("unlock_submit_button").performClick()
     composeTestRule.waitUntil(timeoutMillis = 15_000) {
+      composeTestRule.onAllNodesWithTag("top_bar_settings_button").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeTestRule.onNodeWithTag("top_bar_settings_button").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 5_000) {
       composeTestRule.onAllNodesWithTag("dashboard_add_another_vault").fetchSemanticsNodes().isNotEmpty()
     }
     composeTestRule.runOnIdle {

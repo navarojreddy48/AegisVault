@@ -1,70 +1,48 @@
 package com.aegisvault.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.TextSnippet
-import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -77,58 +55,35 @@ import com.aegisvault.app.ui.components.AegisBackground
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DamagedItemDialog
 import com.aegisvault.app.ui.components.DeleteItemDialog
-import com.aegisvault.app.ui.components.DetailRow
-import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.components.GlassButton
 import com.aegisvault.app.ui.components.GlassCard
-import com.aegisvault.app.ui.components.GlassChip
-import com.aegisvault.app.ui.components.GlassDialogSurfaceModifier
 import com.aegisvault.app.ui.components.GlassIconTile
 import com.aegisvault.app.ui.components.GlassTextField
-import com.aegisvault.app.ui.components.ImportBatchDialog
-import com.aegisvault.app.ui.components.OfflineBadge
 import com.aegisvault.app.ui.components.RenameItemDialog
-import com.aegisvault.app.ui.components.SectionCard
+import com.aegisvault.app.ui.components.VaultItemRowCard
 import com.aegisvault.app.ui.components.aegisGlassBorderStroke
 import com.aegisvault.app.ui.model.VaultCategory
 import com.aegisvault.app.ui.theme.AegisButtonShape
 import com.aegisvault.app.ui.theme.AegisCardShape
-import com.aegisvault.app.ui.theme.AegisDialogSurface
 import com.aegisvault.app.ui.theme.AegisGlassFillMid
 import com.aegisvault.app.ui.theme.AegisTypeDocument
 import com.aegisvault.app.ui.theme.AegisTypeImage
 import com.aegisvault.app.ui.theme.AegisTypeNote
-import com.aegisvault.app.ui.theme.AegisTypeOther
-import com.aegisvault.app.ui.theme.AegisTypePdf
-import com.aegisvault.app.ui.theme.AegisTypeText
 import com.aegisvault.app.ui.viewmodel.DashboardContentState
 import com.aegisvault.app.ui.viewmodel.VaultDashboardUiState
-import com.aegisvault.app.ui.viewmodel.VaultSortOrder
 import com.aegisvault.app.vault.ByteSizeFormatter
 import com.aegisvault.app.vault.DashboardVaultItem
-import com.aegisvault.app.vault.VaultItemType
-import java.text.DateFormat
-import java.util.Date
-import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VaultDashboardScreen(
   uiState: VaultDashboardUiState,
   vaultLabel: String? = null,
-  showSwitchVault: Boolean = false,
-  showAddAnotherVault: Boolean = false,
   importLockedNotice: Boolean = false,
   onDismissImportLockedNotice: () -> Unit = {},
   recoveryWithoutPassphraseNotice: Boolean = false,
   onSearchQueryChange: (String) -> Unit,
   onClearSearch: () -> Unit,
-  onSelectCategory: (VaultCategory) -> Unit,
-  onSelectSortOrder: (VaultSortOrder) -> Unit,
-  onSetAddSheetOpen: (Boolean) -> Unit,
-  onImportFilesClick: () -> Unit,
-  onCancelImport: () -> Unit,
-  onDismissImportSummary: () -> Unit,
+  onOpenCategory: (VaultCategory) -> Unit,
   onRetryLoad: () -> Unit,
   onDismissBannerError: () -> Unit,
   onRequestRename: (DashboardVaultItem) -> Unit,
@@ -140,21 +95,19 @@ fun VaultDashboardScreen(
   onDismissDelete: () -> Unit,
   onDamagedItemClick: (DashboardVaultItem) -> Unit,
   onDismissDamagedDialog: () -> Unit,
-  onNewNoteClick: () -> Unit,
   onOpenItem: (DashboardVaultItem) -> Unit,
   onOpenBackupRecovery: () -> Unit,
-  onOpenSecuritySettings: () -> Unit,
-  onSwitchVaultClick: () -> Unit = {},
-  onAddAnotherVaultClick: () -> Unit = {},
+  onOpenSettings: () -> Unit,
   onLockVault: () -> Unit,
 ) {
-  val filteredItems = remember(
-    uiState.contentState,
-    uiState.searchQuery,
-    uiState.selectedCategory,
-    uiState.sortOrder,
-  ) {
-    uiState.filteredItems()
+  val isSearching = uiState.searchQuery.isNotBlank()
+  val searchResults = remember(uiState.contentState, uiState.searchQuery, uiState.usageTimes) {
+    if (isSearching) uiState.searchResults() else emptyList()
+  }
+
+  // Pressing Back while searching clears the search and returns to the category tiles.
+  BackHandler(enabled = isSearching) {
+    onClearSearch()
   }
 
   val privateVaultName = stringResource(R.string.vault_label_private)
@@ -172,6 +125,7 @@ fun VaultDashboardScreen(
   val totalBytes = remember(totalItems) {
     totalItems?.sumOf { it.metadata.plaintextSizeBytes.coerceAtLeast(0L) } ?: 0L
   }
+  val fontScale = LocalDensity.current.fontScale
 
   AegisBackground {
     Scaffold(
@@ -180,32 +134,9 @@ fun VaultDashboardScreen(
       topBar = {
         AegisTopAppBar(
           title = resolvedTitle,
-          onSettingsClick = onOpenSecuritySettings,
+          onSettingsClick = onOpenSettings,
+          settingsContentDescription = stringResource(R.string.settings_open_content_desc),
           onLockClick = onLockVault,
-        )
-      },
-      floatingActionButton = {
-        val addContentDesc = stringResource(R.string.action_add_content_desc)
-        ExtendedFloatingActionButton(
-          onClick = { onSetAddSheetOpen(true) },
-          modifier = Modifier
-            .testTag("dashboard_add_fab")
-            .semantics { contentDescription = addContentDesc },
-          shape = AegisButtonShape,
-          containerColor = MaterialTheme.colorScheme.primary,
-          contentColor = MaterialTheme.colorScheme.onPrimary,
-          icon = {
-            Icon(
-              imageVector = Icons.Outlined.Add,
-              contentDescription = null,
-            )
-          },
-          text = {
-            Text(
-              text = stringResource(R.string.action_add),
-              style = MaterialTheme.typography.labelLarge,
-            )
-          },
         )
       },
     ) { innerPadding ->
@@ -216,6 +147,7 @@ fun VaultDashboardScreen(
         contentAlignment = Alignment.TopCenter,
       ) {
         val isWide = maxWidth >= 680.dp
+        val useSingleColumn = maxWidth < 340.dp || fontScale >= 1.5f
         val horizontalPadding = if (isWide) 32.dp else 20.dp
 
         LazyColumn(
@@ -227,11 +159,11 @@ fun VaultDashboardScreen(
             start = horizontalPadding,
             end = horizontalPadding,
             top = 18.dp,
-            bottom = 104.dp,
+            bottom = 32.dp,
           ),
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-          // 1. Vault card with shield + real vault name + real protection type
+          // 1. Vault card and real item count / size line
           item(key = "vault_identity_card") {
             GlassCard(
               modifier = Modifier.testTag("dashboard_vault_card"),
@@ -266,7 +198,6 @@ fun VaultDashboardScreen(
             }
           }
 
-          // 2. Small line with real item count & total size
           if (totalItems != null) {
             item(key = "vault_summary_line") {
               val countText = if (totalItems.size == 1) {
@@ -286,6 +217,7 @@ fun VaultDashboardScreen(
             }
           }
 
+          // 2. Existing notices
           if (recoveryWithoutPassphraseNotice) {
             item(key = "recovery_without_passphrase_notice") {
               Surface(
@@ -417,7 +349,7 @@ fun VaultDashboardScreen(
             }
           }
 
-          // 3. Search field, category chips & sort
+          // 3. Search field
           item(key = "search_bar") {
             val searchDesc = stringResource(R.string.dashboard_search_content_desc)
             GlassTextField(
@@ -456,45 +388,7 @@ fun VaultDashboardScreen(
             )
           }
 
-          item(key = "filters_and_sort") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                VaultCategory.entries.forEach { category ->
-                  GlassChip(
-                    selected = uiState.selectedCategory == category,
-                    label = stringResource(category.labelRes),
-                    onClick = { onSelectCategory(category) },
-                    modifier = Modifier.testTag("category_chip_${category.name.lowercase()}"),
-                  )
-                }
-              }
-
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                VaultSortOrder.entries.forEach { order ->
-                  GlassChip(
-                    selected = uiState.sortOrder == order,
-                    label = stringResource(order.labelRes),
-                    onClick = { onSelectSortOrder(order) },
-                    modifier = Modifier.testTag("sort_chip_${order.name.lowercase()}"),
-                  )
-                }
-              }
-            }
-          }
-
-          // 4. File list as glass rows with coloured type icons
+          // 4. Category tiles OR search results
           when (uiState.contentState) {
             DashboardContentState.Loading -> {
               item(key = "state_loading") {
@@ -545,191 +439,85 @@ fun VaultDashboardScreen(
             }
 
             is DashboardContentState.Ready -> {
-              if (filteredItems.isEmpty()) {
-                item(key = "state_empty") {
-                  val categoryLabel = stringResource(uiState.selectedCategory.labelRes)
-                  val emptyBody = when {
-                    uiState.searchQuery.isNotBlank() ->
-                      stringResource(R.string.dashboard_empty_search_body, categoryLabel)
-                    uiState.selectedCategory != VaultCategory.ALL ->
-                      stringResource(R.string.dashboard_empty_category_body, categoryLabel)
-                    else -> stringResource(R.string.dashboard_empty_body)
+              if (isSearching) {
+                if (searchResults.isEmpty()) {
+                  item(key = "search_empty") {
+                    DashboardStatusCard {
+                      GlassIconTile(
+                        icon = Icons.Outlined.Search,
+                        tint = MaterialTheme.colorScheme.primary,
+                        size = 52.dp,
+                        iconSize = 24.dp,
+                      )
+                      Text(
+                        text = stringResource(R.string.dashboard_search_empty_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                      )
+                      Text(
+                        text = stringResource(R.string.dashboard_search_empty_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                      )
+                    }
                   }
-                  DashboardStatusCard {
-                    GlassIconTile(
-                      icon = Icons.Outlined.FolderOpen,
-                      tint = MaterialTheme.colorScheme.primary,
-                      size = 56.dp,
-                      iconSize = 26.dp,
-                    )
-                    OfflineBadge()
-                    Text(
-                      text = stringResource(R.string.dashboard_empty_title),
-                      style = MaterialTheme.typography.titleMedium,
-                      color = MaterialTheme.colorScheme.onSurface,
-                      textAlign = TextAlign.Center,
-                    )
-                    Text(
-                      text = emptyBody,
-                      style = MaterialTheme.typography.bodyMedium,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      textAlign = TextAlign.Center,
+                } else {
+                  itemsIndexed(
+                    items = searchResults,
+                    key = { _, item -> item.id },
+                  ) { _, item ->
+                    VaultItemRowCard(
+                      item = item,
+                      onClick = {
+                        if (item.isDamaged) {
+                          onDamagedItemClick(item)
+                        } else {
+                          onOpenItem(item)
+                        }
+                      },
+                      onRenameClick = { onRequestRename(item) },
+                      onDeleteClick = { onRequestDelete(item) },
                     )
                   }
                 }
               } else {
-                itemsIndexed(
-                  items = filteredItems,
-                  key = { _, item -> item.id },
-                ) { _, item ->
-                  VaultItemRowCard(
-                    item = item,
-                    onClick = {
-                      if (item.isDamaged) {
-                        onDamagedItemClick(item)
-                      } else {
-                        onOpenItem(item)
+                item(key = "category_tiles_grid") {
+                  val categories = VaultCategory.entries
+                  if (useSingleColumn) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      categories.forEach { category ->
+                        CategoryTileCard(
+                          category = category,
+                          itemCount = uiState.countFor(category),
+                          onClick = { onOpenCategory(category) },
+                          modifier = Modifier.fillMaxWidth(),
+                        )
                       }
-                    },
-                    onRenameClick = { onRequestRename(item) },
-                    onDeleteClick = { onRequestDelete(item) },
-                  )
-                }
-              }
-            }
-          }
-
-          // 5. Primary "Import & encrypt" button
-          item(key = "primary_import_encrypt") {
-            GlassButton(
-              text = stringResource(R.string.dashboard_action_import_encrypt),
-              onClick = onImportFilesClick,
-              isPrimary = true,
-              leadingIcon = Icons.Outlined.UploadFile,
-              minHeight = 56.dp,
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-              testTag = "dashboard_empty_import_button",
-            )
-          }
-
-          item(key = "tools_header") {
-            Spacer(modifier = Modifier.height(6.dp))
-            EyebrowLabel(text = stringResource(R.string.dashboard_nav_section))
-          }
-
-          item(key = "tools_cards") {
-            if (isWide) {
-              Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                  SectionCard(modifier = Modifier.weight(1f)) {
-                    DetailRow(
-                      icon = Icons.Outlined.EditNote,
-                      iconTint = AegisTypeNote,
-                      title = stringResource(R.string.dashboard_nav_note_editor),
-                      subtitle = stringResource(R.string.dashboard_nav_note_editor_sub),
-                      onClick = onNewNoteClick,
-                      testTag = "dashboard_nav_note_editor",
-                    )
-                  }
-                  SectionCard(modifier = Modifier.weight(1f)) {
-                    DetailRow(
-                      icon = Icons.Outlined.Backup,
-                      iconTint = AegisTypeImage,
-                      title = stringResource(R.string.dashboard_nav_backup),
-                      subtitle = stringResource(R.string.dashboard_nav_backup_sub),
-                      onClick = onOpenBackupRecovery,
-                      testTag = "dashboard_nav_backup",
-                    )
-                  }
-                  SectionCard(modifier = Modifier.weight(1f)) {
-                    DetailRow(
-                      icon = Icons.Outlined.Security,
-                      iconTint = AegisTypeText,
-                      title = stringResource(R.string.dashboard_nav_settings),
-                      subtitle = stringResource(R.string.dashboard_nav_settings_sub),
-                      onClick = onOpenSecuritySettings,
-                      testTag = "dashboard_nav_settings",
-                    )
-                  }
-                }
-                if (showSwitchVault || showAddAnotherVault) {
-                  SectionCard {
-                    if (showSwitchVault) {
-                      DetailRow(
-                        icon = Icons.Outlined.FolderOpen,
-                        title = stringResource(R.string.action_switch_vault),
-                        subtitle = stringResource(R.string.vault_stay_separate_note),
-                        showDivider = showAddAnotherVault,
-                        onClick = onSwitchVaultClick,
-                        testTag = "dashboard_switch_vault",
-                      )
                     }
-                    if (showAddAnotherVault) {
-                      DetailRow(
-                        icon = Icons.Outlined.Add,
-                        title = stringResource(R.string.action_add_another_vault),
-                        subtitle = stringResource(R.string.create_vault_add_missing_hint),
-                        showDivider = false,
-                        onClick = onAddAnotherVaultClick,
-                        testTag = "dashboard_add_another_vault",
-                      )
+                  } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      categories.chunked(2).forEach { rowCategories ->
+                        Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                          rowCategories.forEach { category ->
+                            CategoryTileCard(
+                              category = category,
+                              itemCount = uiState.countFor(category),
+                              onClick = { onOpenCategory(category) },
+                              modifier = Modifier.weight(1f),
+                            )
+                          }
+                          if (rowCategories.size == 1) {
+                            BoxWithConstraints(modifier = Modifier.weight(1f)) {}
+                          }
+                        }
+                      }
                     }
                   }
-                }
-              }
-            } else {
-              SectionCard {
-                DetailRow(
-                  icon = Icons.Outlined.EditNote,
-                  iconTint = AegisTypeNote,
-                  title = stringResource(R.string.dashboard_nav_note_editor),
-                  subtitle = stringResource(R.string.dashboard_nav_note_editor_sub),
-                  showDivider = true,
-                  onClick = onNewNoteClick,
-                  testTag = "dashboard_nav_note_editor",
-                )
-                DetailRow(
-                  icon = Icons.Outlined.Backup,
-                  iconTint = AegisTypeImage,
-                  title = stringResource(R.string.dashboard_nav_backup),
-                  subtitle = stringResource(R.string.dashboard_nav_backup_sub),
-                  showDivider = true,
-                  onClick = onOpenBackupRecovery,
-                  testTag = "dashboard_nav_backup",
-                )
-                DetailRow(
-                  icon = Icons.Outlined.Security,
-                  iconTint = AegisTypeText,
-                  title = stringResource(R.string.dashboard_nav_settings),
-                  subtitle = stringResource(R.string.dashboard_nav_settings_sub),
-                  showDivider = showSwitchVault || showAddAnotherVault,
-                  onClick = onOpenSecuritySettings,
-                  testTag = "dashboard_nav_settings",
-                )
-                if (showSwitchVault) {
-                  DetailRow(
-                    icon = Icons.Outlined.FolderOpen,
-                    title = stringResource(R.string.action_switch_vault),
-                    subtitle = stringResource(R.string.vault_stay_separate_note),
-                    showDivider = showAddAnotherVault,
-                    onClick = onSwitchVaultClick,
-                    testTag = "dashboard_switch_vault",
-                  )
-                }
-                if (showAddAnotherVault) {
-                  DetailRow(
-                    icon = Icons.Outlined.Add,
-                    title = stringResource(R.string.action_add_another_vault),
-                    subtitle = stringResource(R.string.create_vault_add_missing_hint),
-                    showDivider = false,
-                    onClick = onAddAnotherVaultClick,
-                    testTag = "dashboard_add_another_vault",
-                  )
                 }
               }
             }
@@ -737,101 +525,6 @@ fun VaultDashboardScreen(
         }
       }
     }
-  }
-
-  if (uiState.isAddSheetOpen) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-      onDismissRequest = { onSetAddSheetOpen(false) },
-      sheetState = sheetState,
-      containerColor = AegisDialogSurface,
-      contentColor = MaterialTheme.colorScheme.onSurface,
-      shape = AegisCardShape,
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 20.dp)
-          .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = stringResource(R.string.add_sheet_title),
-              style = MaterialTheme.typography.titleLarge,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = vaultLabel?.let { stringResource(R.string.import_sheet_vault_note, it) }
-                ?: stringResource(R.string.add_sheet_subtitle),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Spacer(modifier = Modifier.width(8.dp))
-          IconButton(
-            onClick = { onSetAddSheetOpen(false) },
-            modifier = Modifier.testTag("add_sheet_close_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Outlined.Close,
-              contentDescription = stringResource(R.string.action_close_sheet),
-            )
-          }
-        }
-
-        SectionCard {
-          DetailRow(
-            icon = Icons.Outlined.UploadFile,
-            title = stringResource(R.string.dashboard_action_import),
-            subtitle = stringResource(R.string.add_sheet_import_sub),
-            showDivider = true,
-            onClick = {
-              onSetAddSheetOpen(false)
-              onImportFilesClick()
-            },
-            testTag = "sheet_import_files",
-          )
-          DetailRow(
-            icon = Icons.Outlined.EditNote,
-            iconTint = AegisTypeNote,
-            title = stringResource(R.string.dashboard_nav_note_editor),
-            subtitle = stringResource(R.string.dashboard_nav_note_editor_sub),
-            showDivider = true,
-            onClick = {
-              onSetAddSheetOpen(false)
-              onNewNoteClick()
-            },
-            testTag = "sheet_open_note_editor",
-          )
-          DetailRow(
-            icon = Icons.Outlined.Backup,
-            iconTint = AegisTypeImage,
-            title = stringResource(R.string.dashboard_nav_backup),
-            subtitle = stringResource(R.string.dashboard_nav_backup_sub),
-            showDivider = false,
-            onClick = {
-              onSetAddSheetOpen(false)
-              onOpenBackupRecovery()
-            },
-            testTag = "sheet_open_backup",
-          )
-        }
-      }
-    }
-  }
-
-  uiState.importBatch?.let { batch ->
-    ImportBatchDialog(
-      batch = batch,
-      onCancel = onCancelImport,
-      onDismiss = onDismissImportSummary,
-    )
   }
 
   if (uiState.renameTarget != null) {
@@ -867,6 +560,77 @@ fun VaultDashboardScreen(
 }
 
 @Composable
+private fun CategoryTileCard(
+  category: VaultCategory,
+  itemCount: Int,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val icon: ImageVector
+  val tint: Color
+  when (category) {
+    VaultCategory.NOTES -> {
+      icon = Icons.Outlined.EditNote
+      tint = AegisTypeNote
+    }
+    VaultCategory.IMAGES -> {
+      icon = Icons.Outlined.Image
+      tint = AegisTypeImage
+    }
+    VaultCategory.DOCUMENTS -> {
+      icon = Icons.Outlined.Description
+      tint = AegisTypeDocument
+    }
+  }
+  val countLabel = if (itemCount == 1) {
+    stringResource(R.string.dashboard_item_count_one, 1)
+  } else {
+    stringResource(R.string.dashboard_item_count_many, itemCount)
+  }
+
+  Surface(
+    modifier = modifier
+      .heightIn(min = 128.dp)
+      .testTag("home_category_tile_${category.name.lowercase()}")
+      .clickable(onClick = onClick),
+    shape = AegisCardShape,
+    color = AegisGlassFillMid,
+    border = aegisGlassBorderStroke(),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+      horizontalAlignment = Alignment.Start,
+    ) {
+      GlassIconTile(
+        icon = icon,
+        tint = tint,
+        size = 48.dp,
+        iconSize = 24.dp,
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = stringResource(category.labelRes),
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = countLabel,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+@Composable
 private fun DashboardStatusCard(content: @Composable () -> Unit) {
   GlassCard(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp)) {
     Column(
@@ -876,173 +640,5 @@ private fun DashboardStatusCard(content: @Composable () -> Unit) {
     ) {
       content()
     }
-  }
-}
-
-@Composable
-private fun VaultItemRowCard(
-  item: DashboardVaultItem,
-  onClick: () -> Unit,
-  onRenameClick: () -> Unit,
-  onDeleteClick: () -> Unit,
-) {
-  var menuExpanded by remember { mutableStateOf(false) }
-  val typeLabel = stringResource(typeLabelRes(item.metadata.mimeType, item.metadata.type))
-  val formattedDate = remember(item.metadata.createdAtEpochMs) {
-    DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault())
-      .format(Date(item.metadata.createdAtEpochMs))
-  }
-  val sizeText = remember(item.metadata.plaintextSizeBytes) {
-    ByteSizeFormatter.format(item.metadata.plaintextSizeBytes)
-  }
-
-  // Generic type icons only — never decode or render thumbnails on the dashboard.
-  val icon = when {
-    item.isDamaged -> Icons.Outlined.WarningAmber
-    item.metadata.mimeType == "application/pdf" -> Icons.Outlined.PictureAsPdf
-    item.metadata.mimeType == "text/plain" -> Icons.Outlined.TextSnippet
-    item.metadata.type == VaultItemType.IMAGE -> Icons.Outlined.Image
-    item.metadata.type == VaultItemType.NOTE -> Icons.Outlined.EditNote
-    else -> Icons.Outlined.Description
-  }
-  val iconTint = when {
-    item.isDamaged -> MaterialTheme.colorScheme.error
-    item.metadata.mimeType == "application/pdf" -> AegisTypePdf
-    item.metadata.mimeType == "text/plain" -> AegisTypeText
-    item.metadata.type == VaultItemType.IMAGE -> AegisTypeImage
-    item.metadata.type == VaultItemType.NOTE -> AegisTypeNote
-    item.metadata.type == VaultItemType.DOCUMENT -> AegisTypeDocument
-    else -> AegisTypeOther
-  }
-
-  Surface(
-    modifier = Modifier
-      .fillMaxWidth()
-      .testTag("vault_item_card_${item.id}")
-      .clickable(onClick = onClick),
-    shape = AegisCardShape,
-    color = AegisGlassFillMid,
-    border = if (item.isDamaged) {
-      BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
-    } else {
-      aegisGlassBorderStroke()
-    },
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 68.dp)
-        .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      GlassIconTile(
-        icon = icon,
-        tint = iconTint,
-        size = 44.dp,
-        iconSize = 22.dp,
-      )
-
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = item.metadata.name,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-          if (item.isDamaged) {
-            Surface(
-              shape = MaterialTheme.shapes.extraSmall,
-              color = MaterialTheme.colorScheme.errorContainer,
-            ) {
-              Text(
-                text = stringResource(R.string.dashboard_item_damaged_badge),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-              )
-            }
-          }
-        }
-        Text(
-          text = "$typeLabel · $sizeText · $formattedDate",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      Box {
-        IconButton(
-          onClick = { menuExpanded = true },
-          modifier = Modifier.testTag("vault_item_menu_${item.id}"),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.MoreVert,
-            contentDescription = stringResource(R.string.dashboard_item_menu_cd, item.metadata.name),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        DropdownMenu(
-          expanded = menuExpanded,
-          onDismissRequest = { menuExpanded = false },
-          containerColor = AegisDialogSurface,
-          modifier = GlassDialogSurfaceModifier(MaterialTheme.shapes.medium),
-        ) {
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.dashboard_item_action_rename)) },
-            leadingIcon = {
-              Icon(imageVector = Icons.Outlined.DriveFileRenameOutline, contentDescription = null)
-            },
-            onClick = {
-              menuExpanded = false
-              onRenameClick()
-            },
-          )
-          DropdownMenuItem(
-            text = {
-              Text(
-                text = stringResource(R.string.dashboard_item_action_delete),
-                color = MaterialTheme.colorScheme.error,
-              )
-            },
-            leadingIcon = {
-              Icon(
-                imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-              )
-            },
-            onClick = {
-              menuExpanded = false
-              onDeleteClick()
-            },
-          )
-        }
-      }
-    }
-  }
-}
-
-private fun typeLabelRes(mimeType: String, itemType: VaultItemType): Int = when (mimeType) {
-  "application/pdf" -> R.string.dashboard_item_type_pdf
-  "image/jpeg" -> R.string.dashboard_item_type_jpeg
-  "image/png" -> R.string.dashboard_item_type_png
-  "image/webp" -> R.string.dashboard_item_type_webp
-  "text/plain" -> R.string.dashboard_item_type_text
-  else -> when (itemType) {
-    VaultItemType.DOCUMENT -> R.string.dashboard_item_type_document
-    VaultItemType.IMAGE -> R.string.dashboard_item_type_image
-    VaultItemType.NOTE -> R.string.dashboard_item_type_note
   }
 }

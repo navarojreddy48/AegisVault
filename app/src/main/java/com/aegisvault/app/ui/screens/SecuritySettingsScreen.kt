@@ -19,10 +19,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
@@ -86,6 +88,8 @@ import java.util.Locale
 fun SecuritySettingsScreen(
   uiState: SecuritySettingsUiState,
   vaultLabel: String? = null,
+  showSwitchVault: Boolean = false,
+  showAddAnotherVault: Boolean = false,
   onNavigateBack: () -> Unit,
   onSelectAutoLockTimeout: (AutoLockTimeout) -> Unit,
   onToggleBiometric: (Boolean) -> Unit,
@@ -96,11 +100,12 @@ fun SecuritySettingsScreen(
   onToggleNoteAutosave: (Boolean) -> Unit,
   onOpenChangePassphrase: () -> Unit,
   onOpenBackupRecovery: () -> Unit,
+  onSwitchVaultClick: () -> Unit = {},
+  onAddAnotherVaultClick: () -> Unit = {},
   onOpenDebugSelfTest: () -> Unit = {},
   onLockVault: () -> Unit,
 ) {
-  val topTitle = vaultLabel?.let { stringResource(R.string.settings_title_vault, it) }
-    ?: stringResource(R.string.settings_title)
+  val topTitle = stringResource(R.string.action_settings_screen)
   AegisBackground {
     Scaffold(
       containerColor = Color.Transparent,
@@ -127,7 +132,49 @@ fun SecuritySettingsScreen(
             .padding(horizontal = 24.dp, vertical = 24.dp),
           verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-          EyebrowLabel(text = stringResource(R.string.settings_eyebrow))
+          // Vault group
+          if (showSwitchVault || showAddAnotherVault) {
+            EyebrowLabel(text = stringResource(R.string.settings_section_vault).uppercase(Locale.ROOT))
+            SectionCard {
+              if (showSwitchVault) {
+                DetailRow(
+                  icon = Icons.Outlined.FolderOpen,
+                  title = stringResource(R.string.action_switch_vault),
+                  subtitle = stringResource(R.string.vault_stay_separate_note),
+                  showDivider = showAddAnotherVault,
+                  onClick = onSwitchVaultClick,
+                  testTag = "dashboard_switch_vault",
+                )
+              }
+              if (showAddAnotherVault) {
+                DetailRow(
+                  icon = Icons.Outlined.Add,
+                  title = stringResource(R.string.action_add_another_vault),
+                  subtitle = stringResource(R.string.create_vault_add_missing_hint),
+                  showDivider = false,
+                  onClick = onAddAnotherVaultClick,
+                  testTag = "dashboard_add_another_vault",
+                )
+              }
+            }
+          }
+
+          // Backup group
+          EyebrowLabel(text = stringResource(R.string.settings_section_backup).uppercase(Locale.ROOT))
+          SectionCard {
+            DetailRow(
+              icon = Icons.Outlined.Backup,
+              iconTint = AegisTypeImage,
+              title = stringResource(R.string.dashboard_nav_backup),
+              subtitle = stringResource(R.string.dashboard_nav_backup_sub),
+              showDivider = false,
+              onClick = onOpenBackupRecovery,
+              testTag = "settings_open_backup_row",
+            )
+          }
+
+          // Security group
+          EyebrowLabel(text = stringResource(R.string.settings_section_security).uppercase(Locale.ROOT))
 
           Text(
             text = stringResource(R.string.settings_section_autolock),
@@ -374,33 +421,24 @@ fun SecuritySettingsScreen(
             )
           }
 
-          Text(
-            text = stringResource(R.string.settings_section_actions),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-          )
+          if (uiState.isUnlocked) {
+            Text(
+              text = stringResource(R.string.settings_section_actions),
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onBackground,
+            )
 
-          SectionCard {
-            if (uiState.isUnlocked) {
+            SectionCard {
               DetailRow(
                 icon = Icons.Outlined.Key,
                 iconTint = AegisTypeNote,
                 title = stringResource(R.string.settings_change_passphrase_title),
                 subtitle = stringResource(R.string.settings_change_passphrase_sub),
-                showDivider = true,
+                showDivider = false,
                 onClick = onOpenChangePassphrase,
                 testTag = "settings_change_passphrase_row",
               )
             }
-            DetailRow(
-              icon = Icons.Outlined.Backup,
-              iconTint = AegisTypeImage,
-              title = stringResource(R.string.dashboard_nav_backup),
-              subtitle = stringResource(R.string.dashboard_nav_backup_sub),
-              showDivider = false,
-              onClick = onOpenBackupRecovery,
-              testTag = "settings_open_backup_row",
-            )
           }
 
           DebugSettingsSection(onNavigateToSelfTest = onOpenDebugSelfTest)

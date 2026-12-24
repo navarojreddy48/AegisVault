@@ -80,6 +80,7 @@ class ItemViewerViewModel : ViewModel() {
   private var currentImageBitmap: Bitmap? = null
   private var loadedObjectIdHex: String? = null
   private var exportAuthorizedItemId: String? = null
+  var onItemOpened: ((objectIdHex: String, timestampMs: Long) -> Unit)? = null
 
   fun loadItem(
     repository: VaultRepository,
@@ -185,6 +186,9 @@ class ItemViewerViewModel : ViewModel() {
                   openRes.session.close()
                   return@launch
                 }
+                val openedAt = System.currentTimeMillis()
+                repository.recordItemUsedAsync(session, metadata.objectFileName(), nowEpochMs = openedAt)
+                onItemOpened?.invoke(metadata.objectFileName(), openedAt)
               }
               is PdfSessionResult.Failure -> {
                 if (!isStillValid(session, epoch)) return@launch
@@ -230,6 +234,10 @@ class ItemViewerViewModel : ViewModel() {
               }
               if (!attached && !bitmap.isRecycled) {
                 bitmap.recycle()
+              } else if (attached) {
+                val openedAt = System.currentTimeMillis()
+                repository.recordItemUsedAsync(session, metadata.objectFileName(), nowEpochMs = openedAt)
+                onItemOpened?.invoke(metadata.objectFileName(), openedAt)
               }
             }
           }
@@ -251,6 +259,9 @@ class ItemViewerViewModel : ViewModel() {
                 item = metadata,
                 content = ViewerContent.TextContent(preview),
               )
+              val openedAt = System.currentTimeMillis()
+              repository.recordItemUsedAsync(session, metadata.objectFileName(), nowEpochMs = openedAt)
+              onItemOpened?.invoke(metadata.objectFileName(), openedAt)
             }
           }
         }

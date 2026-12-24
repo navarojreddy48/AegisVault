@@ -106,6 +106,7 @@ When field 7 is `0x01` (mandatory for `vmk-envelope`), five additional length-pr
 - `"small-data"`
 - `"biometric-envelope"`
 - `"fortress-envelope"`
+- `"usage"`
 
 ## 6. Passphrase Envelope Format
 
@@ -292,3 +293,30 @@ Associated data uses the canonical length-prefixed encoding (Section 5) with `pu
 | `48` bytes | `ciphertext` | AES-256-GCM ciphertext and 128-bit authentication tag |
 
 Written atomically (temp file -> `fsync` -> rename). Strict parsing enforces `MAX_BIOMETRIC_ENVELOPE_FILE_BYTES = 2048`, exact lengths, and rejects any trailing bytes. Both the Keystore key and `vault/biometric` are deleted on disable, key invalidation, passphrase change, recovery passphrase reset, and vault restore.
+
+## 15. Optional Encrypted Usage Timestamps (`<vaultDir>/usage`)
+
+Convenience-only encrypted file storing the last-used UTC epoch millisecond timestamp per item so category screens can sort by **Recently used** without storing metadata in `SharedPreferences`.
+
+- **Encryption**: `XChaCha20Poly1305` under `indexKey` using canonical length-prefixed AD (Section 5) with `purpose = "usage"`, `formatVersion = 1`, `vaultId`, `securityMode`, empty `objectId`, and `hasArgon2 = 0x00`.
+- **Backup & lifecycle**: Excluded from `.aegisbackup` archives. Written atomically (`temp -> fsync -> rename`) on a single background daemon thread through `usageLock`. Deleted when a vault or unfinished setup folder is removed. Entries for deleted or superseded object IDs are pruned (note edits move the last-used timestamp to the new object ID, keeping `maxOf(previous, now)`).
+- **Fail-soft convenience**: If missing, damaged, truncated, exceeding `MAX_USAGE_FILE_BYTES = 4194304` (4 MiB), or from another vault/purpose, reading returns an empty map without blocking unlock or marking the vault damaged.
+
+### Binary Layout (`AVUS`)
+
+| Offset / Size | Field | Description |
+| --- | --- | --- |
+| `4` bytes | Magic | ASCII `"AVUS"` (`0x41 0x56 0x55 0x53`) |
+| `4` bytes | Format version | `uint32_be` (`1`) |
+| `4` bytes | `entryCount` | `uint32_be` (`0..100000`) |
+
+Followed by `entryCount` consecutive records (no names or plaintext titles):
+
+| Size | Field | Description |
+| --- | --- | --- |
+| `4` bytes | `objectIdLen` | `uint32_be` (must equal `16`) |
+| `16` bytes | `objectId` | Raw 16-byte object identifier (duplicates rejected) |
+| `8` bytes | `lastUsedEpochMs` | `int64_be` UTC epoch milliseconds (`>= 0`) |
+
+Strict parsing rejects unknown magic, unsupported format version, malformed or duplicate object IDs, negative timestamps, and any trailing unread bytes.
+

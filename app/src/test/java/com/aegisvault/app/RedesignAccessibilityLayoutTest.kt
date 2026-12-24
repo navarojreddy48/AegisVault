@@ -11,8 +11,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import com.aegisvault.app.crypto.SecurityMode
+import com.aegisvault.app.ui.model.VaultCategory
 import com.aegisvault.app.ui.screens.AddVaultChoiceScreen
 import com.aegisvault.app.ui.screens.BackupRecoveryScreen
+import com.aegisvault.app.ui.screens.CategoryScreen
 import com.aegisvault.app.ui.screens.CreateVaultScreen
 import com.aegisvault.app.ui.screens.ItemViewerScreen
 import com.aegisvault.app.ui.screens.NoteEditorScreen
@@ -219,7 +221,7 @@ class RedesignAccessibilityLayoutTest {
   }
 
   @Test
-  fun dashboardScreenShowsVaultCardSummaryAndImportButtonAt320dpFont2x() {
+  fun dashboardScreenShowsVaultCardSummaryAndTilesAt320dpFont2x() {
     val sampleItems = listOf(
       DashboardVaultItem(
         metadata = VaultItemMetadata(
@@ -257,14 +259,120 @@ class RedesignAccessibilityLayoutTest {
           contentState = DashboardContentState.Ready(sampleItems),
         ),
         vaultLabel = "Fortress",
-        showSwitchVault = true,
-        showAddAnotherVault = true,
         onSearchQueryChange = {},
         onClearSearch = {},
-        onSelectCategory = {},
+        onOpenCategory = {},
+        onRetryLoad = {},
+        onDismissBannerError = {},
+        onRequestRename = {},
+        onRenameInputChange = {},
+        onConfirmRename = {},
+        onDismissRename = {},
+        onRequestDelete = {},
+        onConfirmDelete = {},
+        onDismissDelete = {},
+        onDamagedItemClick = {},
+        onDismissDamagedDialog = {},
+        onOpenItem = {},
+        onOpenBackupRecovery = {},
+        onOpenSettings = {},
+        onLockVault = {},
+      )
+    }
+
+    composeTestRule.onNodeWithTag("dashboard_vault_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dashboard_summary_line").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dashboard_search_input").assertIsDisplayed()
+
+    val list = composeTestRule.onNodeWithTag("dashboard_items_list")
+    list.performScrollToNode(hasTestTag("home_category_tile_notes"))
+    composeTestRule.onNodeWithTag("home_category_tile_notes").assertIsDisplayed()
+    list.performScrollToNode(hasTestTag("home_category_tile_images"))
+    composeTestRule.onNodeWithTag("home_category_tile_images").assertIsDisplayed()
+    list.performScrollToNode(hasTestTag("home_category_tile_documents"))
+    composeTestRule.onNodeWithTag("home_category_tile_documents").assertIsDisplayed()
+  }
+
+  @Test
+  fun dashboardSearchResultsAccessibleAt320dpFont2x() {
+    val sampleItems = listOf(
+      DashboardVaultItem(
+        metadata = VaultItemMetadata(
+          objectId = ByteArray(16) { 0x11 },
+          wrappedDek = ByteArray(32),
+          name = "Passport.pdf",
+          type = VaultItemType.DOCUMENT,
+          mimeType = "application/pdf",
+          plaintextSizeBytes = 2048L,
+          createdAtEpochMs = 1_700_000_000_000L,
+          updatedAtEpochMs = 1_700_000_000_000L,
+          ciphertextLengthBytes = 2100L,
+        ),
+        integrity = VaultItemIntegrity.OK,
+      ),
+    )
+
+    setLargeFontContent {
+      VaultDashboardScreen(
+        uiState = VaultDashboardUiState(
+          searchQuery = "pass",
+          contentState = DashboardContentState.Ready(sampleItems),
+        ),
+        vaultLabel = "Everyday vault",
+        onSearchQueryChange = {},
+        onClearSearch = {},
+        onOpenCategory = {},
+        onRetryLoad = {},
+        onDismissBannerError = {},
+        onRequestRename = {},
+        onRenameInputChange = {},
+        onConfirmRename = {},
+        onDismissRename = {},
+        onRequestDelete = {},
+        onConfirmDelete = {},
+        onDismissDelete = {},
+        onDamagedItemClick = {},
+        onDismissDamagedDialog = {},
+        onOpenItem = {},
+        onOpenBackupRecovery = {},
+        onOpenSettings = {},
+        onLockVault = {},
+      )
+    }
+
+    composeTestRule.onNodeWithTag("dashboard_search_clear_button").assertIsDisplayed()
+    val list = composeTestRule.onNodeWithTag("dashboard_items_list")
+    val targetTag = "vault_item_card_${sampleItems.first().id}"
+    list.performScrollToNode(hasTestTag(targetTag))
+    composeTestRule.onNodeWithTag(targetTag).assertIsDisplayed()
+  }
+
+  @Test
+  fun categoryScreenControlsAccessibleAt320dpFont2x() {
+    val sampleDoc = DashboardVaultItem(
+      metadata = VaultItemMetadata(
+        objectId = ByteArray(16) { 0x33 },
+        wrappedDek = ByteArray(32),
+        name = "Contract.pdf",
+        type = VaultItemType.DOCUMENT,
+        mimeType = "application/pdf",
+        plaintextSizeBytes = 4096L,
+        createdAtEpochMs = 1_700_000_000_000L,
+        updatedAtEpochMs = 1_700_000_000_000L,
+        ciphertextLengthBytes = 4200L,
+      ),
+      integrity = VaultItemIntegrity.OK,
+    )
+
+    setLargeFontContent {
+      CategoryScreen(
+        category = VaultCategory.DOCUMENTS,
+        uiState = VaultDashboardUiState(
+          contentState = DashboardContentState.Ready(listOf(sampleDoc)),
+        ),
+        onNavigateBack = {},
         onSelectSortOrder = {},
-        onSetAddSheetOpen = {},
-        onImportFilesClick = {},
+        onAddClick = {},
         onCancelImport = {},
         onDismissImportSummary = {},
         onRetryLoad = {},
@@ -278,24 +386,19 @@ class RedesignAccessibilityLayoutTest {
         onDismissDelete = {},
         onDamagedItemClick = {},
         onDismissDamagedDialog = {},
-        onNewNoteClick = {},
         onOpenItem = {},
-        onOpenBackupRecovery = {},
-        onOpenSecuritySettings = {},
         onLockVault = {},
       )
     }
 
-    composeTestRule.onNodeWithTag("dashboard_vault_card").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("dashboard_summary_line").assertIsDisplayed()
-
-    val list = composeTestRule.onNodeWithTag("dashboard_items_list")
-    list.performScrollToNode(hasTestTag("dashboard_empty_import_button"))
-    composeTestRule.waitForIdle()
-    val importButton = composeTestRule.onNodeWithTag("dashboard_empty_import_button")
-    importButton.assertIsDisplayed()
-    val heightDp = importButton.fetchSemanticsNode().size.height / observedDensity
-    assertTrue("Expected import button height >= 48dp, got ${heightDp}dp", heightDp >= 48f)
+    composeTestRule.onNodeWithTag("top_bar_back_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("category_sort_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("top_bar_lock_button").assertIsDisplayed()
+    val fab = composeTestRule.onNodeWithTag("category_add_fab")
+    fab.assertIsDisplayed()
+    val fabHeightDp = fab.fetchSemanticsNode().size.height / observedDensity
+    assertTrue("Expected category FAB height >= 56dp, got ${fabHeightDp}dp", fabHeightDp >= 56f)
+    composeTestRule.onNodeWithTag("vault_item_card_${sampleDoc.id}").assertIsDisplayed()
   }
 
   @Test
@@ -320,10 +423,27 @@ class RedesignAccessibilityLayoutTest {
   }
 
   @Test
-  fun noteEditorScreenBodyAndSaveButtonAccessibleAt320dpFont2x() {
+  fun noteEditorScreenBodyAndAllTopBarButtonsAccessibleAt320dpFont2x() {
+    val savedMeta = VaultItemMetadata(
+      objectId = ByteArray(16) { 0x44 },
+      wrappedDek = ByteArray(32),
+      name = "My Note",
+      type = VaultItemType.NOTE,
+      mimeType = "text/plain",
+      plaintextSizeBytes = 12L,
+      createdAtEpochMs = 1_700_000_000_000L,
+      updatedAtEpochMs = 1_700_000_000_000L,
+      ciphertextLengthBytes = 80L,
+    )
     setLargeFontContent {
       NoteEditorScreen(
-        uiState = NoteEditorUiState(autosaveEnabled = false),
+        uiState = NoteEditorUiState(
+          autosaveEnabled = true,
+          savedMetadata = savedMeta,
+          canRestoreOpenedVersion = true,
+          title = "My Note",
+          body = "Hello",
+        ),
         onTitleChange = {},
         onBodyChange = {},
         onSaveClick = {},
@@ -351,10 +471,26 @@ class RedesignAccessibilityLayoutTest {
       )
     }
     assertScrollableMainButton("note_editor_body_input", minHeightDp = 160f)
-    val saveButton = composeTestRule.onNodeWithTag("note_editor_save_button")
-    saveButton.assertIsDisplayed()
-    val saveHeightDp = saveButton.fetchSemanticsNode().size.height / observedDensity
-    assertTrue("Expected save button height >= 48dp, got ${saveHeightDp}dp", saveHeightDp >= 48f)
+
+    val backBtn = composeTestRule.onNodeWithTag("top_bar_back_button")
+    val menuBtn = composeTestRule.onNodeWithTag("note_editor_more_menu")
+    val lockBtn = composeTestRule.onNodeWithTag("top_bar_lock_button")
+    val saveBtn = composeTestRule.onNodeWithTag("note_editor_save_button")
+
+    val maxRootWidthPx = 320f * observedDensity
+    listOf(backBtn, menuBtn, lockBtn, saveBtn).forEach { btn ->
+      btn.assertIsDisplayed()
+      val node = btn.fetchSemanticsNode()
+      val touch = node.touchBoundsInRoot
+      val hDp = touch.height / observedDensity
+      val wDp = touch.width / observedDensity
+      assertTrue("Expected button touch target >= 48x48dp, got ${wDp}x${hDp}dp", wDp >= 48f && hDp >= 48f)
+      assertTrue("Expected button right edge inside 320dp viewport, got ${node.boundsInRoot.right / observedDensity}dp", node.boundsInRoot.right <= maxRootWidthPx + 1f)
+    }
+    // Tick must be the last button in the bar (rightmost).
+    val lockLeft = lockBtn.fetchSemanticsNode().boundsInRoot.left
+    val saveLeft = saveBtn.fetchSemanticsNode().boundsInRoot.left
+    assertTrue("Expected save tick to be after lock button (rightmost)", saveLeft > lockLeft)
   }
 
   @Test
@@ -390,6 +526,8 @@ class RedesignAccessibilityLayoutTest {
     setLargeFontContent {
       SecuritySettingsScreen(
         uiState = SecuritySettingsUiState(isUnlocked = true),
+        showSwitchVault = true,
+        showAddAnotherVault = true,
         onNavigateBack = {},
         onSelectAutoLockTimeout = {},
         onToggleBiometric = {},
@@ -403,6 +541,9 @@ class RedesignAccessibilityLayoutTest {
         onLockVault = {},
       )
     }
+    assertScrollableMainButton("dashboard_switch_vault")
+    assertScrollableMainButton("dashboard_add_another_vault")
+    assertScrollableMainButton("settings_open_backup_row")
     assertScrollableMainButton("settings_lock_vault_button")
   }
 

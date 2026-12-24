@@ -97,8 +97,14 @@ class VaultRepository(
   private val indexLock = Any()
   private val headerLock = Any()
   private val biometricLock = Any()
+  private val usageLock = Any()
+  private val usageExecutor: java.util.concurrent.ExecutorService =
+    java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "aegis-usage-$slotId").apply { isDaemon = true }
+    }
   private val headerFile: File get() = File(vaultDir, VaultConstants.HEADER_FILE_NAME)
   private val indexFile: File get() = File(vaultDir, VaultConstants.INDEX_FILE_NAME)
+  private val usageFile: File get() = File(vaultDir, VaultConstants.USAGE_FILE_NAME)
   private val objectsDir: File get() = File(vaultDir, VaultConstants.OBJECTS_DIR_NAME)
   private val biometricFile: File get() = File(vaultDir, VaultConstants.BIOMETRIC_FILE_NAME)
   // Memory aid only (tracks when passphrase was last typed to remind every 7 days); NOT a security control.
@@ -1271,6 +1277,8 @@ class VaultRepository(
       when (commitResult) {
         is VaultOperationResult.Success -> {
           indexCommitted = true
+          val validIds = commitResult.value.items.map { it.objectFileName() }.toHashSet()
+          recordItemUsedAsync(session, newItem.objectFileName(), validIds, nowEpochMs)
           VaultOperationResult.Success(newItem)
         }
         is VaultOperationResult.Failure -> commitResult
@@ -1375,17 +1383,21 @@ class VaultRepository(
         ?: return@synchronized VaultOperationResult.Failure(VaultError.ITEM_NOT_FOUND)
       val nextItems = currentIndex.items.filterNot { it.objectFileName() == objectIdHex }
       when (val saveRes = writeEncryptedIndex(session, currentIndex.copy(items = nextItems), currentIndex.revision + 1L)) {
-        is VaultOperationResult.Success -> VaultOperationResult.Success(target)
+        is VaultOperationResult.Success -> VaultOperationResult.Success(
+          target to saveRes.value.items.map { it.objectFileName() }.toHashSet(),
+        )
         is VaultOperationResult.Failure -> VaultOperationResult.Failure(saveRes.error)
       }
     }
 
     return when (removedItem) {
       is VaultOperationResult.Success -> {
-        val file = File(objectsDir, removedItem.value.objectFileName())
+        val (target, remainingIds) = removedItem.value
+        val file = File(objectsDir, target.objectFileName())
         if (file.exists()) {
           file.delete()
         }
+        pruneUsageAsync(session, remainingIds)
         VaultOperationResult.Success(Unit)
       }
       is VaultOperationResult.Failure -> removedItem
@@ -1641,13 +1653,16 @@ class VaultRepository(
         }
 
         when (val writeRes = writeEncryptedIndex(session, currentIndex.copy(items = nextItems), currentIndex.revision + 1L)) {
-          is VaultOperationResult.Success -> VaultOperationResult.Success(newItem)
+          is VaultOperationResult.Success -> VaultOperationResult.Success(
+            newItem to writeRes.value.items.map { it.objectFileName() }.toHashSet(),
+          )
           is VaultOperationResult.Failure -> writeRes
         }
       }
 
       when (commitRes) {
         is VaultOperationResult.Success -> {
+          val (savedNewItem, validIds) = commitRes.value
           indexCommitted = true
           // Only delete the old object AFTER the index pointing to the new object is saved.
           oldObjectIdToDelete?.let { oldId ->
@@ -1658,7 +1673,14 @@ class VaultRepository(
               }
             }
           }
-          commitRes
+          moveItemUsageAsync(
+            session = session,
+            oldObjectIdHex = oldObjectIdToDelete,
+            newObjectIdHex = newObjectHex,
+            validItemIds = validIds,
+            nowEpochMs = nowEpochMs,
+          )
+          VaultOperationResult.Success(savedNewItem)
         }
         is VaultOperationResult.Failure -> commitRes
       }
@@ -2035,6 +2057,169 @@ class VaultRepository(
     } finally {
       MemoryWipe.zero(encoded)
     }
+  }
+
+  suspend fun loadUsageAsync(session: VaultSession): Map<String, Long> =
+    withContext(Dispatchers.IO) {
+      loadUsage(session)
+    }
+
+  /**
+   * Best-effort read of `<vaultDir>/usage`. Returns an empty map if missing, corrupted,
+   * oversized, encrypted for another vault/purpose, or if the session is invalid.
+   * Never throws and never treats the vault as damaged.
+   */
+  fun loadUsage(session: VaultSession): Map<String, Long> = synchronized(usageLock) {
+    loadUsageLocked(session)
+  }
+
+  private fun loadUsageLocked(session: VaultSession): Map<String, Long> {
+    if (!session.isActive || verifySessionMatchesRepository(session) != null) return emptyMap()
+    val file = usageFile
+    if (!file.exists() || !file.isFile) return emptyMap()
+    val fileLen = file.length()
+    if (fileLen <= 0L || fileLen > VaultConstants.MAX_USAGE_FILE_BYTES.toLong()) return emptyMap()
+    val encrypted = try {
+      file.readBytes()
+    } catch (_: IOException) {
+      return emptyMap()
+    }
+    var plaintext: ByteArray? = null
+    return try {
+      val usageAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = VaultConstants.FORMAT_VERSION,
+          purpose = AdPurpose.USAGE,
+          vaultId = session.copyVaultId(),
+          securityMode = session.securityMode,
+        ),
+      )
+      val decRes = session.useIndexKey { key ->
+        engine.decryptSmall(key, encrypted, usageAd)
+      }
+      plaintext = when (decRes) {
+        is CryptoResult.Success -> decRes.value
+        is CryptoResult.Failure -> return emptyMap()
+      }
+      when (val decoded = VaultUsage.decode(plaintext)) {
+        is CryptoResult.Success -> decoded.value.entries
+        is CryptoResult.Failure -> emptyMap()
+      }
+    } catch (_: IllegalStateException) {
+      emptyMap()
+    } catch (_: IllegalArgumentException) {
+      emptyMap()
+    } finally {
+      MemoryWipe.zero(plaintext)
+    }
+  }
+
+  fun recordItemUsedAsync(
+    session: VaultSession,
+    objectIdHex: String,
+    validItemIds: Set<String>? = null,
+    nowEpochMs: Long = System.currentTimeMillis(),
+  ) {
+    if (!session.isActive || verifySessionMatchesRepository(session) != null) return
+    val sanitizedTime = nowEpochMs.coerceAtLeast(0L)
+    usageExecutor.execute {
+      synchronized(usageLock) {
+        if (!session.isActive || verifySessionMatchesRepository(session) != null) return@synchronized
+        val current = LinkedHashMap(loadUsageLocked(session))
+        if (validItemIds != null) {
+          current.keys.retainAll(validItemIds)
+        }
+        if (validItemIds == null || objectIdHex in validItemIds) {
+          current[objectIdHex] = sanitizedTime
+        }
+        writeEncryptedUsageLocked(session, current)
+      }
+    }
+  }
+
+  fun moveItemUsageAsync(
+    session: VaultSession,
+    oldObjectIdHex: String?,
+    newObjectIdHex: String,
+    validItemIds: Set<String>? = null,
+    nowEpochMs: Long = System.currentTimeMillis(),
+  ) {
+    if (!session.isActive || verifySessionMatchesRepository(session) != null) return
+    val sanitizedTime = nowEpochMs.coerceAtLeast(0L)
+    usageExecutor.execute {
+      synchronized(usageLock) {
+        if (!session.isActive || verifySessionMatchesRepository(session) != null) return@synchronized
+        val current = LinkedHashMap(loadUsageLocked(session))
+        val previousTime = if (oldObjectIdHex != null && oldObjectIdHex != newObjectIdHex) {
+          current.remove(oldObjectIdHex)
+        } else {
+          current[newObjectIdHex]
+        }
+        if (validItemIds != null) {
+          current.keys.retainAll(validItemIds)
+        }
+        if (validItemIds == null || newObjectIdHex in validItemIds) {
+          current[newObjectIdHex] = maxOf(previousTime ?: 0L, sanitizedTime)
+        }
+        writeEncryptedUsageLocked(session, current)
+      }
+    }
+  }
+
+  fun pruneUsageAsync(session: VaultSession, validItemIds: Set<String>) {
+    if (!session.isActive || verifySessionMatchesRepository(session) != null) return
+    usageExecutor.execute {
+      synchronized(usageLock) {
+        if (!session.isActive || verifySessionMatchesRepository(session) != null) return@synchronized
+        val current = LinkedHashMap(loadUsageLocked(session))
+        val removed = current.keys.retainAll(validItemIds)
+        if (removed) {
+          writeEncryptedUsageLocked(session, current)
+        }
+      }
+    }
+  }
+
+  internal fun writeEncryptedUsageLocked(
+    session: VaultSession,
+    entries: Map<String, Long>,
+  ): Boolean {
+    if (!session.isActive || verifySessionMatchesRepository(session) != null) return false
+    var encoded: ByteArray? = null
+    return try {
+      val payload = VaultUsage(entries = entries)
+      encoded = payload.encode()
+      val usageAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = VaultConstants.FORMAT_VERSION,
+          purpose = AdPurpose.USAGE,
+          vaultId = session.copyVaultId(),
+          securityMode = session.securityMode,
+        ),
+      )
+      val encrypted = session.useIndexKey { key ->
+        engine.encryptSmall(key, encoded, usageAd)
+      }
+      if (encrypted.size > VaultConstants.MAX_USAGE_FILE_BYTES) {
+        return false
+      }
+      AtomicFileWriter.writeAtomically(usageFile, encrypted)
+      true
+    } catch (_: IOException) {
+      false
+    } catch (_: IllegalArgumentException) {
+      false
+    } catch (_: IllegalStateException) {
+      false
+    } finally {
+      MemoryWipe.zero(encoded)
+    }
+  }
+
+  internal fun usageFileForTest(): File = usageFile
+
+  internal fun flushPendingUsageWritesForTest() {
+    usageExecutor.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS)
   }
 
   fun measureHardwareSecurityLevel(vaultId: ByteArray): HardwareSecurityLevel =

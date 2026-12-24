@@ -32,17 +32,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.debug.ROUTE_DEBUG_SELF_TEST
 import com.aegisvault.app.debug.registerDebugDestinations
 import com.aegisvault.app.navigation.AegisRoute
 import com.aegisvault.app.platform.WindowSecurityState
+import com.aegisvault.app.ui.model.VaultCategory
 import com.aegisvault.app.ui.screens.AddVaultChoiceScreen
 import com.aegisvault.app.ui.screens.BackupRecoveryScreen
+import com.aegisvault.app.ui.screens.CategoryScreen
 import com.aegisvault.app.ui.screens.CreateVaultScreen
 import com.aegisvault.app.ui.screens.ItemViewerScreen
 import com.aegisvault.app.ui.screens.NoteEditorScreen
@@ -267,6 +271,19 @@ fun AegisVaultApp(
     }
     onDispose {
       sessionManager.setBeforeLockHookWithRepository(null)
+    }
+  }
+
+  DisposableEffect(itemViewerViewModel, noteEditorViewModel, dashboardViewModel) {
+    itemViewerViewModel.onItemOpened = { objectIdHex, timestampMs ->
+      dashboardViewModel.recordUsageInMemory(objectIdHex, timestampMs)
+    }
+    noteEditorViewModel.onNoteUsageUpdated = { oldId, newId, timestampMs ->
+      dashboardViewModel.moveUsageInMemory(oldId, newId, timestampMs)
+    }
+    onDispose {
+      itemViewerViewModel.onItemOpened = null
+      noteEditorViewModel.onNoteUsageUpdated = null
     }
   }
 
@@ -893,7 +910,90 @@ fun AegisVaultApp(
         dashboardViewModel.loadItems(binding.repository, binding.session)
       }
 
-      val documentPickerLauncher = rememberLauncherForActivityResult(
+      VaultDashboardScreen(
+        uiState = uiState,
+        vaultLabel = activeLabel,
+        importLockedNotice = sessionState.importLockedWhilePickerOpen,
+        onDismissImportLockedNotice = sessionManager::consumeImportLockedNotice,
+        recoveryWithoutPassphraseNotice = sessionState.recoveryWithoutPassphraseNotice,
+        onSearchQueryChange = { value ->
+          sessionManager.recordUserInteraction()
+          dashboardViewModel.updateSearchQuery(value)
+        },
+        onClearSearch = dashboardViewModel::clearSearchQuery,
+        onOpenCategory = { category ->
+          sessionManager.recordUserInteraction()
+          navController.navigate(AegisRoute.categoryRoute(category)) { launchSingleTop = true }
+        },
+        onRetryLoad = {
+          sessionManager.currentBinding()?.let { current ->
+            dashboardViewModel.loadItems(current.repository, current.session)
+          }
+        },
+        onDismissBannerError = dashboardViewModel::dismissBannerError,
+        onRequestRename = dashboardViewModel::openRenameDialog,
+        onRenameInputChange = { value ->
+          sessionManager.recordUserInteraction()
+          dashboardViewModel.updateRenameInput(value)
+        },
+        onConfirmRename = {
+          sessionManager.currentBinding()?.let { current ->
+            dashboardViewModel.confirmRename(current.repository, current.session)
+          }
+        },
+        onDismissRename = dashboardViewModel::dismissRenameDialog,
+        onRequestDelete = dashboardViewModel::openDeleteDialog,
+        onConfirmDelete = {
+          sessionManager.currentBinding()?.let { current ->
+            dashboardViewModel.confirmDelete(current.repository, current.session)
+          }
+        },
+        onDismissDelete = dashboardViewModel::dismissDeleteDialog,
+        onDamagedItemClick = dashboardViewModel::openDamagedDialog,
+        onDismissDamagedDialog = dashboardViewModel::dismissDamagedDialog,
+        onOpenItem = { item ->
+          val current = sessionManager.currentBinding() ?: return@VaultDashboardScreen
+          if (item.metadata.type == VaultItemType.NOTE) {
+            beginNoteSession(item.id, current.repository, current.session)
+            navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
+          } else {
+            setViewerItemId(item.id)
+            navController.navigate(AegisRoute.ROUTE_ITEM_VIEWER) { launchSingleTop = true }
+          }
+        },
+        onOpenBackupRecovery = {
+          navController.navigate(AegisRoute.ROUTE_BACKUP_RECOVERY) { launchSingleTop = true }
+        },
+        onOpenSettings = {
+          navController.navigate(AegisRoute.ROUTE_SECURITY_SETTINGS) { launchSingleTop = true }
+        },
+        onLockVault = { lockVault() },
+      )
+    }
+
+    composable(
+      route = AegisRoute.ROUTE_CATEGORY,
+      arguments = listOf(navArgument(AegisRoute.ARG_CATEGORY) { type = NavType.StringType }),
+    ) { backStackEntry ->
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val category = VaultCategory.fromRouteArg(backStackEntry.arguments?.getString(AegisRoute.ARG_CATEGORY))
+      if (category == null) {
+        LaunchedEffect(Unit) {
+          navController.popBackStack()
+        }
+        return@composable
+      }
+      val uiState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
+      val (initialScrollIndex, initialScrollOffset) = remember(category) {
+        dashboardViewModel.getScrollPosition(category.name)
+      }
+
+      LaunchedEffect(binding.session, binding.repository) {
+        dashboardViewModel.loadItems(binding.repository, binding.session)
+      }
+
+      val categoryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
       ) { uris ->
         // Always cancel the narrow picker exception and verify the originating session/repo.
@@ -912,20 +1012,26 @@ fun AegisVaultApp(
             contentResolver = context.contentResolver,
             vaultRepository = originRepo,
             session = originSession,
+            expectedCategory = category,
           )
         }
       }
 
-      fun launchImportPicker() {
+      fun launchCategoryImportPicker() {
         val current = sessionManager.currentBinding() ?: return
         if (!current.session.isActive) return
+        val mimeTypes = when (category) {
+          VaultCategory.IMAGES -> VaultConstants.IMAGE_IMPORT_MIME_TYPES
+          VaultCategory.DOCUMENTS -> VaultConstants.DOCUMENT_IMPORT_MIME_TYPES
+          VaultCategory.NOTES -> return
+        }
         sessionManager.beginSystemFilePickerException(
           pickerKind = SystemPickerKind.IMPORT,
           session = current.session,
           repository = current.repository,
         )
         try {
-          documentPickerLauncher.launch(VaultConstants.ALLOWED_IMPORT_MIME_TYPES)
+          categoryPickerLauncher.launch(mimeTypes)
         } catch (_: ActivityNotFoundException) {
           sessionManager.endSystemFilePickerExceptionWithContext()
           dashboardViewModel.showPickerUnavailableError()
@@ -935,23 +1041,29 @@ fun AegisVaultApp(
         }
       }
 
-      VaultDashboardScreen(
+      CategoryScreen(
+        category = category,
         uiState = uiState,
-        vaultLabel = activeLabel,
-        showSwitchVault = registrySnapshot.existingVaults.size > 1,
-        showAddAnotherVault = registrySnapshot.canAddAnotherVault,
-        importLockedNotice = sessionState.importLockedWhilePickerOpen,
-        onDismissImportLockedNotice = sessionManager::consumeImportLockedNotice,
-        recoveryWithoutPassphraseNotice = sessionState.recoveryWithoutPassphraseNotice,
-        onSearchQueryChange = { value ->
-          sessionManager.recordUserInteraction()
-          dashboardViewModel.updateSearchQuery(value)
+        initialScrollIndex = initialScrollIndex,
+        initialScrollOffset = initialScrollOffset,
+        onSaveScrollPosition = { index, offset ->
+          dashboardViewModel.saveScrollPosition(category.name, index, offset)
         },
-        onClearSearch = dashboardViewModel::clearSearchQuery,
-        onSelectCategory = dashboardViewModel::selectCategory,
-        onSelectSortOrder = dashboardViewModel::selectSortOrder,
-        onSetAddSheetOpen = dashboardViewModel::setAddSheetOpen,
-        onImportFilesClick = { launchImportPicker() },
+        onNavigateBack = { navController.popBackStack() },
+        onSelectSortOrder = { order ->
+          sessionManager.recordUserInteraction()
+          dashboardViewModel.selectSortOrder(category, order)
+        },
+        onAddClick = {
+          sessionManager.recordUserInteraction()
+          if (category == VaultCategory.NOTES) {
+            val current = sessionManager.currentBinding() ?: return@CategoryScreen
+            beginNoteSession(null, current.repository, current.session)
+            navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
+          } else {
+            launchCategoryImportPicker()
+          }
+        },
         onCancelImport = dashboardViewModel::cancelImport,
         onDismissImportSummary = dashboardViewModel::dismissImportSummary,
         onRetryLoad = {
@@ -980,13 +1092,8 @@ fun AegisVaultApp(
         onDismissDelete = dashboardViewModel::dismissDeleteDialog,
         onDamagedItemClick = dashboardViewModel::openDamagedDialog,
         onDismissDamagedDialog = dashboardViewModel::dismissDamagedDialog,
-        onNewNoteClick = {
-          val current = sessionManager.currentBinding() ?: return@VaultDashboardScreen
-          beginNoteSession(null, current.repository, current.session)
-          navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
-        },
         onOpenItem = { item ->
-          val current = sessionManager.currentBinding() ?: return@VaultDashboardScreen
+          val current = sessionManager.currentBinding() ?: return@CategoryScreen
           if (item.metadata.type == VaultItemType.NOTE) {
             beginNoteSession(item.id, current.repository, current.session)
             navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
@@ -994,17 +1101,6 @@ fun AegisVaultApp(
             setViewerItemId(item.id)
             navController.navigate(AegisRoute.ROUTE_ITEM_VIEWER) { launchSingleTop = true }
           }
-        },
-        onOpenBackupRecovery = {
-          navController.navigate(AegisRoute.ROUTE_BACKUP_RECOVERY) { launchSingleTop = true }
-        },
-        onOpenSecuritySettings = {
-          navController.navigate(AegisRoute.ROUTE_SECURITY_SETTINGS) { launchSingleTop = true }
-        },
-        onSwitchVaultClick = { switchToVaultSlot(null) },
-        onAddAnotherVaultClick = {
-          // Record intended destination BEFORE locking so lockEvents navigates once.
-          lockVault(isManual = true, postLockRoute = AegisRoute.ROUTE_ADD_VAULT_CHOICE)
         },
         onLockVault = { lockVault() },
       )
@@ -1364,6 +1460,8 @@ fun AegisVaultApp(
       SecuritySettingsScreen(
         uiState = uiState,
         vaultLabel = activeLabel,
+        showSwitchVault = registrySnapshot.existingVaults.size > 1,
+        showAddAnotherVault = registrySnapshot.canAddAnotherVault,
         onNavigateBack = { navController.popBackStack() },
         onSelectAutoLockTimeout = sessionManager::setAutoLockTimeout,
         onToggleBiometric = { enable ->
@@ -1395,6 +1493,11 @@ fun AegisVaultApp(
         },
         onOpenBackupRecovery = {
           navController.navigate(AegisRoute.ROUTE_BACKUP_RECOVERY) { launchSingleTop = true }
+        },
+        onSwitchVaultClick = { switchToVaultSlot(null) },
+        onAddAnotherVaultClick = {
+          // Record intended destination BEFORE locking so lockEvents navigates once.
+          lockVault(isManual = true, postLockRoute = AegisRoute.ROUTE_ADD_VAULT_CHOICE)
         },
         onOpenDebugSelfTest = {
           if (ROUTE_DEBUG_SELF_TEST.isNotEmpty()) {

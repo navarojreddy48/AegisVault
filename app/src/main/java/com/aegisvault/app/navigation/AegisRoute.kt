@@ -1,5 +1,7 @@
 package com.aegisvault.app.navigation
 
+import com.aegisvault.app.ui.model.VaultCategory
+
 sealed class AegisRoute(val route: String) {
   data object Welcome : AegisRoute(ROUTE_WELCOME)
   data object VaultChooser : AegisRoute(ROUTE_VAULT_CHOOSER)
@@ -7,6 +9,7 @@ sealed class AegisRoute(val route: String) {
   data object CreateVault : AegisRoute(ROUTE_CREATE_VAULT)
   data object Unlock : AegisRoute(ROUTE_UNLOCK)
   data object Dashboard : AegisRoute(ROUTE_DASHBOARD)
+  data object Category : AegisRoute(ROUTE_CATEGORY)
   data object ItemViewer : AegisRoute(ROUTE_ITEM_VIEWER)
   data object NoteEditor : AegisRoute(ROUTE_NOTE_EDITOR)
   data object BackupRecovery : AegisRoute(ROUTE_BACKUP_RECOVERY)
@@ -22,6 +25,8 @@ sealed class AegisRoute(val route: String) {
     const val ROUTE_CREATE_VAULT = "create_vault"
     const val ROUTE_UNLOCK = "unlock"
     const val ROUTE_DASHBOARD = "dashboard"
+    const val ARG_CATEGORY = "category"
+    const val ROUTE_CATEGORY = "category/{$ARG_CATEGORY}"
     const val ROUTE_ITEM_VIEWER = "item_viewer"
     const val ROUTE_NOTE_EDITOR = "note_editor"
     const val ROUTE_BACKUP_RECOVERY = "backup_recovery"
@@ -29,6 +34,8 @@ sealed class AegisRoute(val route: String) {
     const val ROUTE_RECOVERY_NEW_PASSPHRASE = "recovery_new_passphrase"
     const val ROUTE_CHANGE_PASSPHRASE = "change_passphrase"
     const val ROUTE_RESTORE_VAULT = "restore_vault"
+
+    fun categoryRoute(category: VaultCategory): String = "category/${category.name}"
 
     private val UNPROTECTED_ROUTES = setOf(
       ROUTE_WELCOME,

@@ -269,7 +269,10 @@ fun AegisTopAppBar(
   onNavigateBack: (() -> Unit)? = null,
   onSettingsClick: (() -> Unit)? = null,
   onLockClick: (() -> Unit)? = null,
+  compactLockIcon: Boolean = false,
+  settingsContentDescription: String? = null,
   extraActions: @Composable RowScope.() -> Unit = {},
+  trailingAction: @Composable RowScope.() -> Unit = {},
 ) {
   Column {
     TopAppBar(
@@ -303,40 +306,54 @@ fun AegisTopAppBar(
           ) {
             Icon(
               imageVector = Icons.Outlined.Settings,
-              contentDescription = stringResource(R.string.action_settings_content_desc),
+              contentDescription = settingsContentDescription ?: stringResource(R.string.settings_open_content_desc),
             )
           }
         }
         if (onLockClick != null) {
           val lockDesc = stringResource(R.string.action_lock_content_desc)
-          OutlinedButton(
-            onClick = onLockClick,
-            modifier = Modifier
-              .padding(end = 12.dp)
-              .heightIn(min = 48.dp)
-              .testTag("top_bar_lock_button"),
-            shape = MaterialTheme.shapes.medium,
-            border = aegisGlassBorderStroke(topColor = AegisGlassBorderTop, bottomColor = AegisGlassBorderBottom),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-              containerColor = AegisGlassFillHigh,
-              contentColor = MaterialTheme.colorScheme.onBackground,
-            ),
-          ) {
-            Icon(
-              imageVector = Icons.Outlined.Lock,
-              contentDescription = lockDesc,
-              modifier = Modifier.size(16.dp),
-              tint = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-              text = stringResource(R.string.action_lock),
-              style = MaterialTheme.typography.labelLarge,
-              maxLines = 1,
-            )
+          if (compactLockIcon) {
+            IconButton(
+              onClick = onLockClick,
+              modifier = Modifier.testTag("top_bar_lock_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = lockDesc,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            }
+          } else {
+            OutlinedButton(
+              onClick = onLockClick,
+              modifier = Modifier
+                .padding(end = 12.dp)
+                .heightIn(min = 48.dp)
+                .testTag("top_bar_lock_button"),
+              shape = MaterialTheme.shapes.medium,
+              border = aegisGlassBorderStroke(topColor = AegisGlassBorderTop, bottomColor = AegisGlassBorderBottom),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = AegisGlassFillHigh,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+              ),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = lockDesc,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = stringResource(R.string.action_lock),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+              )
+            }
           }
         }
+        trailingAction()
       },
       colors = TopAppBarDefaults.topAppBarColors(
         containerColor = Color.Transparent,

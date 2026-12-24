@@ -37,6 +37,19 @@ object VaultConstants {
     "image/webp",
     "text/plain",
   )
+  val IMAGE_IMPORT_MIME_TYPES: Array<String> = arrayOf(
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+  )
+  val DOCUMENT_IMPORT_MIME_TYPES: Array<String> = arrayOf(
+    "application/pdf",
+    "text/plain",
+  )
+
+  const val USAGE_FILE_NAME: String = "usage"
+  val USAGE_MAGIC: ByteArray = byteArrayOf(0x41, 0x56, 0x55, 0x53) // "AVUS"
+  const val MAX_USAGE_FILE_BYTES: Int = 4 * 1024 * 1024
 
   const val MAX_TEXT_DISPLAY_BYTES: Int = 512 * 1024 // 512 KiB max rendered in text viewer
   const val MAX_NOTE_BODY_BYTES: Int = 2 * 1024 * 1024 // 2 MiB max per note

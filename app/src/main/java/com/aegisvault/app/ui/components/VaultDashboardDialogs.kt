@@ -192,7 +192,17 @@ private fun ImportFileProgressRow(entry: ImportFileProgress) {
       R.string.import_status_running,
       ByteSizeFormatter.format(entry.bytesRead),
     )
-    ImportFileStatus.IMPORTED -> stringResource(R.string.import_status_done)
+    ImportFileStatus.IMPORTED -> {
+      val destCategory = entry.importedToCategory
+      if (entry.importedToOtherCategory && destCategory != null) {
+        stringResource(
+          R.string.import_status_done_other_category,
+          stringResource(destCategory.labelRes),
+        )
+      } else {
+        stringResource(R.string.import_status_done)
+      }
+    }
     ImportFileStatus.UNSUPPORTED_TYPE -> stringResource(R.string.import_status_unsupported)
     ImportFileStatus.TOO_LARGE -> stringResource(R.string.import_status_too_large)
     ImportFileStatus.LOW_STORAGE -> stringResource(R.string.import_status_low_storage)

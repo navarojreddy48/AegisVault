@@ -95,6 +95,7 @@ class NoteEditorViewModel(
   private var hasLeftEditingSession: Boolean = false
   private var backSaveInFlight: Boolean = false
   var onObjectIdCommitted: ((String) -> Unit)? = null
+  var onNoteUsageUpdated: ((oldObjectIdHex: String?, newObjectIdHex: String, timestampMs: Long) -> Unit)? = null
 
   // In-memory only undo snapshot captured when opening an existing note. Wiped in clearAll().
   private var openedTitle: String? = null
@@ -228,6 +229,9 @@ class NoteEditorViewModel(
                 canRestoreOpenedVersion = false,
               )
             }
+            val openedAt = System.currentTimeMillis()
+            repository.recordItemUsedAsync(session, item.objectFileName(), nowEpochMs = openedAt)
+            onNoteUsageUpdated?.invoke(null, item.objectFileName(), openedAt)
           } finally {
             MemoryWipe.zero(plaintextBytes)
           }
@@ -427,7 +431,14 @@ class NoteEditorViewModel(
             synchronized(stateLock) {
               dirtySinceElapsedMs = null
             }
-            _uiState.update { it.copy(isSaving = false) }
+            _uiState.update {
+              it.copy(
+                isSaving = false,
+                saveStatus = if (!dirty && (it.hasContent || it.isExistingNote)) NoteSaveStatus.SAVED else it.saveStatus,
+                statusMessageRes = if (!dirty) null else it.statusMessageRes,
+                statusIsError = if (!dirty) false else it.statusIsError,
+              )
+            }
             drainSavedCallbacks()
             return@launch
           }
@@ -502,7 +513,10 @@ class NoteEditorViewModel(
                       failureError = VaultError.UNLOCK_FAILED
                       return@synchronized
                     }
+                    val previousId = existingId
+                    val savedAt = saved.updatedAtEpochMs
                     onObjectIdCommitted?.invoke(newObjectId)
+                    onNoteUsageUpdated?.invoke(previousId, newObjectId, savedAt)
                     // Do NOT overwrite title or body so text typed during save is preserved.
                     _uiState.update {
                       it.copy(

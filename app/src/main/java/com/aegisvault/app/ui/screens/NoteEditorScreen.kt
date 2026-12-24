@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -22,12 +21,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -101,8 +100,8 @@ fun NoteEditorScreen(
   vaultLabel: String? = null,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
-  val topTitle = vaultLabel?.let { stringResource(R.string.note_editor_title_vault, it) }
-    ?: stringResource(R.string.note_editor_title)
+  val topTitle = stringResource(R.string.note_editor_short_title)
+  val saveEnabled = !uiState.isLoading && !uiState.loadError && (uiState.hasContent || uiState.isExistingNote)
 
   BackHandler(enabled = true, onBack = onBackClick)
 
@@ -115,42 +114,8 @@ fun NoteEditorScreen(
           title = topTitle,
           onNavigateBack = onBackClick,
           onLockClick = onLockVault,
+          compactLockIcon = true,
           extraActions = {
-            if (!uiState.autosaveEnabled && !uiState.loadError && !uiState.isLoading) {
-              Button(
-                onClick = onSaveClick,
-                enabled = !uiState.isSaving && uiState.hasContent && (uiState.isDirty || uiState.savedMetadata == null),
-                modifier = Modifier
-                  .padding(end = 4.dp)
-                  .heightIn(min = 48.dp)
-                  .testTag("note_editor_save_button"),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                shape = MaterialTheme.shapes.small,
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = MaterialTheme.colorScheme.secondary,
-                  contentColor = MaterialTheme.colorScheme.onSecondary,
-                ),
-              ) {
-                if (uiState.isSaving) {
-                  CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onSecondary,
-                  )
-                } else {
-                  Icon(
-                    imageVector = Icons.Outlined.Save,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                  )
-                  Text(
-                    text = stringResource(R.string.note_editor_save),
-                    modifier = Modifier.padding(start = 6.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                  )
-                }
-              }
-            }
             if (uiState.savedMetadata != null || uiState.canRestoreOpenedVersion) {
               Box {
                 IconButton(
@@ -190,6 +155,31 @@ fun NoteEditorScreen(
                     )
                   }
                 }
+              }
+            }
+          },
+          trailingAction = {
+            IconButton(
+              onClick = onSaveClick,
+              enabled = saveEnabled,
+              modifier = Modifier.testTag("note_editor_save_button"),
+            ) {
+              if (uiState.isSaving) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(20.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.secondary,
+                )
+              } else {
+                Icon(
+                  imageVector = Icons.Outlined.Check,
+                  contentDescription = stringResource(R.string.note_editor_save_cd),
+                  tint = if (saveEnabled) {
+                    MaterialTheme.colorScheme.secondary
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                  },
+                )
               }
             }
           },

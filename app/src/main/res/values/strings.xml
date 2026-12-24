@@ -546,6 +546,35 @@
     <string name="export_dialog_vault_note">Exporting from %1$s.</string>
     <string name="import_sheet_vault_note">Importing into %1$s.</string>
 
+    <!-- Home, Settings, Category & Sort strings -->
+    <string name="action_settings_screen">Settings</string>
+    <string name="settings_open_content_desc">Open settings</string>
+    <string name="settings_section_vault">Vault</string>
+    <string name="settings_section_backup">Backup</string>
+    <string name="settings_section_security">Security</string>
+
+    <string name="category_notes_empty_title">No notes yet</string>
+    <string name="category_notes_empty_body">Tap the + button below to write and encrypt a new note.</string>
+    <string name="category_images_empty_title">No images yet</string>
+    <string name="category_images_empty_body">Tap the + button below to import and encrypt JPEG, PNG, or WebP images.</string>
+    <string name="category_documents_empty_title">No documents yet</string>
+    <string name="category_documents_empty_body">Tap the + button below to import and encrypt PDF or plain text files.</string>
+    <string name="category_add_note_cd">New encrypted note</string>
+    <string name="category_add_images_cd">Import and encrypt images</string>
+    <string name="category_add_documents_cd">Import and encrypt documents</string>
+    <string name="category_sort_cd">Sort items</string>
+
+    <string name="dashboard_search_empty_title">No matching items</string>
+    <string name="dashboard_search_empty_body">No file names or note titles match your search. Note contents are not searched.</string>
+
+    <string name="sort_recently_modified">Recently modified</string>
+    <string name="sort_recently_used">Recently used</string>
+    <string name="sort_name_az">Name (A to Z)</string>
+
+    <string name="import_status_done_other_category">Imported into %1$s based on file content</string>
+    <string name="note_editor_save_cd">Save note</string>
+    <string name="note_editor_short_title">Note</string>
+
     <!-- Error generic -->
     <string name="error_generic">An unexpected error occurred. Operation stopped.</string>
 </resources>

@@ -1,0 +1,227 @@
+package com.aegisvault.app.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.TextSnippet
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.aegisvault.app.R
+import com.aegisvault.app.ui.theme.AegisCardShape
+import com.aegisvault.app.ui.theme.AegisDialogSurface
+import com.aegisvault.app.ui.theme.AegisGlassFillMid
+import com.aegisvault.app.ui.theme.AegisTypeDocument
+import com.aegisvault.app.ui.theme.AegisTypeImage
+import com.aegisvault.app.ui.theme.AegisTypeNote
+import com.aegisvault.app.ui.theme.AegisTypeOther
+import com.aegisvault.app.ui.theme.AegisTypePdf
+import com.aegisvault.app.ui.theme.AegisTypeText
+import com.aegisvault.app.vault.ByteSizeFormatter
+import com.aegisvault.app.vault.DashboardVaultItem
+import com.aegisvault.app.vault.VaultItemType
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Shared Liquid Glass item row used by both Home search results and Category screens.
+ * Uses generic type icons only — never decodes or renders thumbnails.
+ */
+@Composable
+fun VaultItemRowCard(
+  item: DashboardVaultItem,
+  onClick: () -> Unit,
+  onRenameClick: () -> Unit,
+  onDeleteClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var menuExpanded by remember { mutableStateOf(false) }
+  val typeLabel = stringResource(itemTypeLabelRes(item.metadata.mimeType, item.metadata.type))
+  val formattedDate = remember(item.metadata.updatedAtEpochMs) {
+    DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault())
+      .format(Date(item.metadata.updatedAtEpochMs))
+  }
+  val sizeText = remember(item.metadata.plaintextSizeBytes) {
+    ByteSizeFormatter.format(item.metadata.plaintextSizeBytes)
+  }
+
+  val icon = when {
+    item.isDamaged -> Icons.Outlined.WarningAmber
+    item.metadata.mimeType == "application/pdf" -> Icons.Outlined.PictureAsPdf
+    item.metadata.mimeType == "text/plain" -> Icons.AutoMirrored.Outlined.TextSnippet
+    item.metadata.type == VaultItemType.IMAGE -> Icons.Outlined.Image
+    item.metadata.type == VaultItemType.NOTE -> Icons.Outlined.EditNote
+    else -> Icons.Outlined.Description
+  }
+  val iconTint = when {
+    item.isDamaged -> MaterialTheme.colorScheme.error
+    item.metadata.mimeType == "application/pdf" -> AegisTypePdf
+    item.metadata.mimeType == "text/plain" -> AegisTypeText
+    item.metadata.type == VaultItemType.IMAGE -> AegisTypeImage
+    item.metadata.type == VaultItemType.NOTE -> AegisTypeNote
+    item.metadata.type == VaultItemType.DOCUMENT -> AegisTypeDocument
+    else -> AegisTypeOther
+  }
+
+  Surface(
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("vault_item_card_${item.id}")
+      .clickable(onClick = onClick),
+    shape = AegisCardShape,
+    color = AegisGlassFillMid,
+    border = if (item.isDamaged) {
+      BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+    } else {
+      aegisGlassBorderStroke()
+    },
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 68.dp)
+        .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      GlassIconTile(
+        icon = icon,
+        tint = iconTint,
+        size = 44.dp,
+        iconSize = 22.dp,
+      )
+
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = item.metadata.name,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (item.isDamaged) {
+            Surface(
+              shape = MaterialTheme.shapes.extraSmall,
+              color = MaterialTheme.colorScheme.errorContainer,
+            ) {
+              Text(
+                text = stringResource(R.string.dashboard_item_damaged_badge),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
+            }
+          }
+        }
+        Text(
+          text = "$typeLabel · $sizeText · $formattedDate",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      Box {
+        IconButton(
+          onClick = { menuExpanded = true },
+          modifier = Modifier.testTag("vault_item_menu_${item.id}"),
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.MoreVert,
+            contentDescription = stringResource(R.string.dashboard_item_menu_cd, item.metadata.name),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        DropdownMenu(
+          expanded = menuExpanded,
+          onDismissRequest = { menuExpanded = false },
+          containerColor = AegisDialogSurface,
+          modifier = GlassDialogSurfaceModifier(MaterialTheme.shapes.medium),
+        ) {
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.dashboard_item_action_rename)) },
+            leadingIcon = {
+              Icon(imageVector = Icons.Outlined.DriveFileRenameOutline, contentDescription = null)
+            },
+            onClick = {
+              menuExpanded = false
+              onRenameClick()
+            },
+          )
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = stringResource(R.string.dashboard_item_action_delete),
+                color = MaterialTheme.colorScheme.error,
+              )
+            },
+            leadingIcon = {
+              Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+              )
+            },
+            onClick = {
+              menuExpanded = false
+              onDeleteClick()
+            },
+          )
+        }
+      }
+    }
+  }
+}
+
+private fun itemTypeLabelRes(mimeType: String, itemType: VaultItemType): Int = when (mimeType) {
+  "application/pdf" -> R.string.dashboard_item_type_pdf
+  "image/jpeg" -> R.string.dashboard_item_type_jpeg
+  "image/png" -> R.string.dashboard_item_type_png
+  "image/webp" -> R.string.dashboard_item_type_webp
+  "text/plain" -> R.string.dashboard_item_type_text
+  else -> when (itemType) {
+    VaultItemType.DOCUMENT -> R.string.dashboard_item_type_document
+    VaultItemType.IMAGE -> R.string.dashboard_item_type_image
+    VaultItemType.NOTE -> R.string.dashboard_item_type_note
+  }
+}
