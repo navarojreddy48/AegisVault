@@ -131,6 +131,8 @@ interface CryptoEngine {
     associatedData: ByteArray,
   ): CryptoResult<ByteArray>
 
+  fun expectedStreamCiphertextLength(plaintextLength: Long): Long
+
   fun generateRecoveryCode(): CharArray
 
   fun decodeAndVerifyRecoveryCode(input: CharArray): CryptoResult<ByteArray>

@@ -18,6 +18,9 @@ import com.aegisvault.app.vault.VaultRepository
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.security.SecureRandom
 import kotlin.system.measureTimeMillis
@@ -38,6 +41,9 @@ enum class SelfTestId(val index: Int) {
   VAULT_PASSPHRASE_CHANGE(13),
   VAULT_MODIFIED_HEADER(14),
   VAULT_MODIFIED_INDEX(15),
+  VAULT_IMPORT_DECRYPT_ROUND_TRIP(16),
+  VAULT_INTERRUPTED_IMPORT_CONSISTENT(17),
+  VAULT_NO_PLAINTEXT_LEAK_SCAN(18),
 }
 
 data class SelfTestCheckResult(
@@ -60,7 +66,10 @@ object CryptoSelfTestSuite {
       CryptoConstants.STREAM_TAG_SIZE_BYTES // 1,048,520 bytes
   private const val FIVE_MB = 5 * 1024 * 1024
 
-  fun runAll(engine: CryptoEngine = DefaultCryptoEngine()): SelfTestSuiteResult {
+  fun runAll(
+    engine: CryptoEngine = DefaultCryptoEngine(),
+    appPrivateStorageRoots: List<File> = emptyList(),
+  ): SelfTestSuiteResult {
     var argon2DurationMs = 0L
 
     val results = listOf(
@@ -90,7 +99,7 @@ object CryptoSelfTestSuite {
       runCheck(SelfTestId.CONTEXT_AND_KEY_MISMATCH) { checkContextAndKeyMismatch(engine) },
       runCheck(SelfTestId.ARGON2_BOUNDS) { checkArgon2Bounds(engine) },
       runCheck(SelfTestId.NON_DETERMINISM) { checkNonDeterminism(engine) },
-    ) + runTempVaultChecks(engine)
+    ) + runTempVaultChecks(engine, appPrivateStorageRoots)
 
     return SelfTestSuiteResult(
       checks = results,
@@ -480,7 +489,10 @@ object CryptoSelfTestSuite {
     return "Repeated encryptions produced distinct ciphertexts for small and stream modes."
   }
 
-  private fun runTempVaultChecks(engine: CryptoEngine): List<SelfTestCheckResult> {
+  private fun runTempVaultChecks(
+    engine: CryptoEngine,
+    appPrivateStorageRoots: List<File>,
+  ): List<SelfTestCheckResult> {
     val tempDir: File = Files.createTempDirectory("aegis-selftest-vault").toFile()
     val passA = "river cedar lantern meadow".toCharArray()
     val passB = "amber compass harbor granite".toCharArray()
@@ -491,7 +503,7 @@ object CryptoSelfTestSuite {
     val repo = VaultRepository(tempDir, engine)
 
     try {
-      // Create one temporary Standard vault and reuse it cleanly across the 7 vault checks.
+      // Create one temporary Standard vault and reuse it cleanly across the vault checks.
       val createResult = repo.createStandardVault(passA)
       if (createResult !is VaultOperationResult.Success) {
         return listOf(
@@ -502,6 +514,9 @@ object CryptoSelfTestSuite {
           SelfTestId.VAULT_PASSPHRASE_CHANGE,
           SelfTestId.VAULT_MODIFIED_HEADER,
           SelfTestId.VAULT_MODIFIED_INDEX,
+          SelfTestId.VAULT_IMPORT_DECRYPT_ROUND_TRIP,
+          SelfTestId.VAULT_INTERRUPTED_IMPORT_CONSISTENT,
+          SelfTestId.VAULT_NO_PLAINTEXT_LEAK_SCAN,
         ).map { SelfTestCheckResult(it, passed = false, detail = "Failed to initialize temporary test vault.") }
       }
 
@@ -635,6 +650,145 @@ object CryptoSelfTestSuite {
         "1-byte index modification rejected."
       }
 
+      val canaryMarker = "AEGIS_PLAINTEXT_CANARY_9F3A7C2E_55B1"
+      val canaryFileName = "secret_tax_return_canary_2026.pdf"
+      val interruptedMarker = "AEGIS_INTERRUPTED_CANARY_D48E10A9"
+      val interruptedFileName = "interrupted_passport_scan_2026.pdf"
+
+      val importRoundTrip = runCheck(SelfTestId.VAULT_IMPORT_DECRYPT_ROUND_TRIP) {
+        val unlocked = repo.unlockWithPassphrase(passB)
+        check(unlocked is VaultOperationResult.Success) { "Unlock before import failed." }
+        val session = unlocked.value
+        try {
+          val pdfBytes = ("%PDF-1.7\n% $canaryMarker\n" + "0123456789ABCDEF\n".repeat(4096))
+            .toByteArray(Charsets.UTF_8)
+          val importRes = repo.importDocumentStream(
+            session = session,
+            inputStream = ByteArrayInputStream(pdfBytes),
+            rawDisplayName = canaryFileName,
+            reportedMimeType = "application/pdf",
+          )
+          check(importRes is VaultOperationResult.Success) { "PDF import failed." }
+          val item = importRes.value
+          check(item.name == canaryFileName) { "Imported display name mismatch." }
+
+          val decRes = repo.readDecryptedItemBytes(session, item)
+          check(decRes is VaultOperationResult.Success) { "Decryption of imported PDF failed." }
+          val decrypted = decRes.value
+          try {
+            check(decrypted.contentEquals(pdfBytes)) { "Decrypted bytes did not match original." }
+          } finally {
+            MemoryWipe.zero(decrypted)
+          }
+
+          // Wrong signature (text bytes claiming to be JPEG) must be rejected.
+          val spoofedJpeg = repo.importDocumentStream(
+            session = session,
+            inputStream = ByteArrayInputStream("not a jpeg file".toByteArray(Charsets.UTF_8)),
+            rawDisplayName = "fake.jpg",
+            reportedMimeType = "image/jpeg",
+          )
+          check(spoofedJpeg is VaultOperationResult.Failure) { "Spoofed JPEG was accepted." }
+        } finally {
+          session.lock()
+        }
+        "Imported PDF decrypted byte-for-byte; spoofed JPEG rejected."
+      }
+
+      val interruptedImport = runCheck(SelfTestId.VAULT_INTERRUPTED_IMPORT_CONSISTENT) {
+        val sessionBefore = (repo.unlockWithPassphrase(passB) as? VaultOperationResult.Success)?.value
+          ?: error("Unlock failed.")
+        val itemsBefore: Int
+        val revisionBefore: Long
+        try {
+          val idx = (repo.loadIndex(sessionBefore) as? VaultOperationResult.Success)?.value
+            ?: error("Index load failed.")
+          itemsBefore = idx.items.size
+          revisionBefore = idx.revision
+
+          val failingStream = object : InputStream() {
+            private val header = "%PDF-1.7\n% $interruptedMarker\n".toByteArray(Charsets.UTF_8)
+            private var pos = 0
+            override fun read(): Int {
+              val b = ByteArray(1)
+              return if (read(b, 0, 1) == -1) -1 else b[0].toInt() and 0xFF
+            }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+              if (pos < header.size) {
+                val n = minOf(len, header.size - pos)
+                System.arraycopy(header, pos, b, off, n)
+                pos += n
+                return n
+              }
+              if (pos < 20_000) {
+                val n = minOf(len, 4096)
+                b.fill(0x41, off, off + n)
+                pos += n
+                return n
+              }
+              throw IOException("Simulated mid-stream interruption.")
+            }
+          }
+
+          val failedRes = repo.importDocumentStream(
+            session = sessionBefore,
+            inputStream = failingStream,
+            rawDisplayName = interruptedFileName,
+            reportedMimeType = "application/pdf",
+          )
+          check(failedRes is VaultOperationResult.Failure) { "Interrupted import should have failed." }
+
+          val idxAfter = (repo.loadIndex(sessionBefore) as? VaultOperationResult.Success)?.value
+            ?: error("Index unreadable after interrupted import.")
+          check(idxAfter.items.size == itemsBefore && idxAfter.revision == revisionBefore) {
+            "Index changed after interrupted import."
+          }
+          val leftovers = repo.objectsDirForTest().listFiles().orEmpty()
+            .filter { it.name.endsWith(".partial") }
+          check(leftovers.isEmpty()) { "Partial file was not deleted after interrupted import." }
+        } finally {
+          sessionBefore.lock()
+        }
+
+        // Plant stray .partial and orphan files, then confirm unlock cleans both.
+        val strayPartial = File(repo.objectsDirForTest(), "deadbeef.partial")
+        val strayOrphan = File(repo.objectsDirForTest(), "00112233445566778899aabbccddeeff")
+        strayPartial.writeText("stray")
+        strayOrphan.writeText("orphan")
+        val unlockedAgain = repo.unlockWithPassphrase(passB)
+        check(unlockedAgain is VaultOperationResult.Success) { "Unlock after stray files failed." }
+        unlockedAgain.value.lock()
+        check(!strayPartial.exists() && !strayOrphan.exists()) {
+          "Unlock did not clean stray .partial or orphan object files."
+        }
+        "Interrupted import kept index unchanged; unlock removed stray .partial and orphan files."
+      }
+
+      val leakScan = runCheck(SelfTestId.VAULT_NO_PLAINTEXT_LEAK_SCAN) {
+        val scanRoots = (listOf(tempDir) + appPrivateStorageRoots).distinctBy {
+          runCatching { it.canonicalPath }.getOrDefault(it.absolutePath)
+        }
+        val needles = listOf(
+          canaryMarker.toByteArray(Charsets.UTF_8),
+          canaryFileName.toByteArray(Charsets.UTF_8),
+          interruptedMarker.toByteArray(Charsets.UTF_8),
+          interruptedFileName.toByteArray(Charsets.UTF_8),
+        )
+        var filesScanned = 0
+        for (root in scanRoots) {
+          if (!root.exists()) continue
+          root.walkTopDown().forEach { file ->
+            if (!file.isFile || !file.canRead()) return@forEach
+            filesScanned += 1
+            check(!containsAnyMarker(file, needles)) {
+              "Plaintext marker or file name found in app storage."
+            }
+          }
+        }
+        check(filesScanned > 0) { "No files scanned." }
+        "Scanned $filesScanned files across storage roots; no marker strings or file names found."
+      }
+
       return listOf(
         correctUnlock,
         wrongUnlock,
@@ -643,6 +797,9 @@ object CryptoSelfTestSuite {
         passphraseChange,
         modifiedHeader,
         modifiedIndex,
+        importRoundTrip,
+        interruptedImport,
+        leakScan,
       )
     } finally {
       MemoryWipe.zero(passA)
@@ -653,6 +810,46 @@ object CryptoSelfTestSuite {
       MemoryWipe.zero(initialSalt)
       tempDir.deleteRecursively()
     }
+  }
+
+  private fun containsAnyMarker(file: File, needles: List<ByteArray>): Boolean {
+    val maxNeedleLen = needles.maxOfOrNull { it.size } ?: return false
+    val window = ByteArray(64 * 1024 + maxNeedleLen)
+    var carry = 0
+    return try {
+      FileInputStream(file).use { fis ->
+        while (true) {
+          val read = fis.read(window, carry, window.size - carry)
+          if (read == -1) break
+          val total = carry + read
+          for (needle in needles) {
+            if (indexOfSubArray(window, total, needle) >= 0) return true
+          }
+          if (total >= maxNeedleLen) {
+            val keep = maxNeedleLen - 1
+            System.arraycopy(window, total - keep, window, 0, keep)
+            carry = keep
+          } else {
+            carry = total
+          }
+        }
+      }
+      false
+    } catch (_: IOException) {
+      false
+    }
+  }
+
+  private fun indexOfSubArray(haystack: ByteArray, haystackLen: Int, needle: ByteArray): Int {
+    if (needle.isEmpty() || needle.size > haystackLen) return -1
+    val lastStart = haystackLen - needle.size
+    outer@ for (i in 0..lastStart) {
+      for (j in needle.indices) {
+        if (haystack[i + j] != needle[j]) continue@outer
+      }
+      return i
+    }
+    return -1
   }
 
   private fun hexToBytes(hex: String): ByteArray {

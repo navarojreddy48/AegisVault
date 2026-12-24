@@ -1,5 +1,8 @@
 package com.aegisvault.app
 
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -7,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -34,6 +38,7 @@ import com.aegisvault.app.ui.viewmodel.SecuritySettingsViewModel
 import com.aegisvault.app.ui.viewmodel.UnlockViewModel
 import com.aegisvault.app.ui.viewmodel.VaultDashboardViewModel
 import com.aegisvault.app.ui.viewmodel.WelcomeViewModel
+import com.aegisvault.app.vault.VaultConstants
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSessionManager
 
@@ -223,13 +228,80 @@ fun AegisVaultApp(
     }
 
     composable(AegisRoute.ROUTE_DASHBOARD) {
+      val context = LocalContext.current
       val uiState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
+      val activeSession = sessionManager.currentSession()
+
+      LaunchedEffect(activeSession) {
+        if (activeSession != null) {
+          dashboardViewModel.loadItems(vaultRepository, activeSession)
+        }
+      }
+
+      val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+      ) { uris ->
+        // Always cancel the narrow picker exception as soon as the picker returns.
+        sessionManager.endSystemFilePickerException()
+        val session = sessionManager.currentSession()
+        if (uris.isNotEmpty() && session != null) {
+          dashboardViewModel.startImport(
+            uris = uris,
+            contentResolver = context.contentResolver,
+            vaultRepository = vaultRepository,
+            session = session,
+          )
+        }
+      }
+
+      fun launchImportPicker() {
+        val session = sessionManager.currentSession() ?: return
+        if (!session.isActive) return
+        sessionManager.beginSystemFilePickerException()
+        try {
+          documentPickerLauncher.launch(VaultConstants.ALLOWED_IMPORT_MIME_TYPES)
+        } catch (_: ActivityNotFoundException) {
+          sessionManager.endSystemFilePickerException()
+          dashboardViewModel.showPickerUnavailableError()
+        } catch (_: SecurityException) {
+          sessionManager.endSystemFilePickerException()
+          dashboardViewModel.showPickerUnavailableError()
+        }
+      }
+
       VaultDashboardScreen(
         uiState = uiState,
         onSearchQueryChange = dashboardViewModel::updateSearchQuery,
         onClearSearch = dashboardViewModel::clearSearchQuery,
         onSelectCategory = dashboardViewModel::selectCategory,
+        onSelectSortOrder = dashboardViewModel::selectSortOrder,
         onSetAddSheetOpen = dashboardViewModel::setAddSheetOpen,
+        onImportFilesClick = { launchImportPicker() },
+        onCancelImport = dashboardViewModel::cancelImport,
+        onDismissImportSummary = dashboardViewModel::dismissImportSummary,
+        onRetryLoad = {
+          sessionManager.currentSession()?.let { session ->
+            dashboardViewModel.loadItems(vaultRepository, session)
+          }
+        },
+        onDismissBannerError = dashboardViewModel::dismissBannerError,
+        onRequestRename = dashboardViewModel::openRenameDialog,
+        onRenameInputChange = dashboardViewModel::updateRenameInput,
+        onConfirmRename = {
+          sessionManager.currentSession()?.let { session ->
+            dashboardViewModel.confirmRename(vaultRepository, session)
+          }
+        },
+        onDismissRename = dashboardViewModel::dismissRenameDialog,
+        onRequestDelete = dashboardViewModel::openDeleteDialog,
+        onConfirmDelete = {
+          sessionManager.currentSession()?.let { session ->
+            dashboardViewModel.confirmDelete(vaultRepository, session)
+          }
+        },
+        onDismissDelete = dashboardViewModel::dismissDeleteDialog,
+        onDamagedItemClick = dashboardViewModel::openDamagedDialog,
+        onDismissDamagedDialog = dashboardViewModel::dismissDamagedDialog,
         onOpenNoteEditor = {
           navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
         },

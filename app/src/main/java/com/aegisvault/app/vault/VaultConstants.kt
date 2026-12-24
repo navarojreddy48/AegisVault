@@ -23,4 +23,16 @@ object VaultConstants {
 
   const val MIN_PASSPHRASE_LENGTH: Int = 12
   const val PICKER_EXCEPTION_MAX_MS: Long = 2L * 60L * 1000L // 2 minutes max
+
+  const val MAX_IMPORT_FILE_BYTES: Long = 50L * 1024L * 1024L // 50 MiB exact
+  const val PARTIAL_SUFFIX: String = ".partial"
+  const val IMPORT_SNIFF_BYTES: Int = 8192
+
+  val ALLOWED_IMPORT_MIME_TYPES: Array<String> = arrayOf(
+    "application/pdf",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "text/plain",
+  )
 }

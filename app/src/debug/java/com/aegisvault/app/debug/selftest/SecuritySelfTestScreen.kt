@@ -268,4 +268,7 @@ private fun titleForCheck(id: SelfTestId): Int = when (id) {
   SelfTestId.VAULT_PASSPHRASE_CHANGE -> R.string.debug_check_13_title
   SelfTestId.VAULT_MODIFIED_HEADER -> R.string.debug_check_14_title
   SelfTestId.VAULT_MODIFIED_INDEX -> R.string.debug_check_15_title
+  SelfTestId.VAULT_IMPORT_DECRYPT_ROUND_TRIP -> R.string.debug_check_16_title
+  SelfTestId.VAULT_INTERRUPTED_IMPORT_CONSISTENT -> R.string.debug_check_17_title
+  SelfTestId.VAULT_NO_PLAINTEXT_LEAK_SCAN -> R.string.debug_check_18_title
 }

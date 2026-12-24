@@ -114,10 +114,47 @@
     <string name="category_documents">Documents</string>
     <string name="category_images">Images</string>
     <string name="category_notes">Notes</string>
+    <string name="dashboard_sort_label">Sort</string>
+    <string name="dashboard_sort_name">Name</string>
+    <string name="dashboard_sort_newest">Newest</string>
+    <string name="dashboard_sort_oldest">Oldest</string>
+    <string name="dashboard_loading">Loading decrypted index…</string>
+    <string name="dashboard_error_title">Could not load vault</string>
+    <string name="dashboard_error_body">The vault index could not be read or verified. Nothing was modified.</string>
+    <string name="dashboard_retry">Retry</string>
     <string name="dashboard_empty_title">No items in vault</string>
-    <string name="dashboard_empty_body">Your vault is unlocked. Showing category: %1$s.</string>
+    <string name="dashboard_empty_body">Your vault is unlocked. Import PDF, JPEG, PNG, WebP, or plain text files (up to 50 MB each) to encrypt them locally.</string>
+    <string name="dashboard_empty_category_body">No items in %1$s yet.</string>
     <string name="dashboard_empty_search_body">No items match your current filter in %1$s. Search is kept in memory only.</string>
-    <string name="dashboard_nav_section">Screens</string>
+    <string name="dashboard_action_import">Import files</string>
+    <string name="dashboard_item_count_one">%1$d item</string>
+    <string name="dashboard_item_count_many">%1$d items</string>
+    <string name="dashboard_item_menu_cd">Options for %1$s</string>
+    <string name="dashboard_item_type_pdf">PDF</string>
+    <string name="dashboard_item_type_jpeg">JPEG</string>
+    <string name="dashboard_item_type_png">PNG</string>
+    <string name="dashboard_item_type_webp">WebP</string>
+    <string name="dashboard_item_type_text">Text</string>
+    <string name="dashboard_item_type_document">Document</string>
+    <string name="dashboard_item_type_image">Image</string>
+    <string name="dashboard_item_type_note">Note</string>
+    <string name="dashboard_item_damaged_badge">Damaged</string>
+    <string name="dashboard_item_damaged_title">Damaged vault item</string>
+    <string name="dashboard_item_damaged_missing_body">The encrypted file for this entry is missing from app storage. The entry is kept visible so you can review or remove it.</string>
+    <string name="dashboard_item_damaged_length_body">The encrypted file length does not match the verified index. The entry is kept visible and will not be opened as valid data.</string>
+    <string name="dashboard_item_action_rename">Rename</string>
+    <string name="dashboard_item_action_delete">Delete</string>
+    <string name="dashboard_action_dismiss">Dismiss</string>
+    <string name="dashboard_action_save">Save</string>
+    <string name="dashboard_rename_title">Rename item</string>
+    <string name="dashboard_rename_label">Display name</string>
+    <string name="dashboard_rename_error">Enter a valid name without path separators.</string>
+    <string name="dashboard_delete_title">Delete item from vault?</string>
+    <string name="dashboard_delete_body">This removes \"%1$s\" from the encrypted index and deletes its ciphertext file from app storage. On flash storage, deleted file blocks may remain recoverable by the hardware or OS.</string>
+    <string name="dashboard_delete_confirm">Delete</string>
+    <string name="dashboard_action_failed">The action could not be completed.</string>
+    <string name="dashboard_picker_unavailable">No document picker is available on this device.</string>
+    <string name="dashboard_nav_section">Tools</string>
     <string name="dashboard_nav_note_editor">Note editor</string>
     <string name="dashboard_nav_note_editor_sub">Placeholder screen for authoring notes</string>
     <string name="dashboard_nav_item_viewer">Item viewer</string>
@@ -127,9 +164,27 @@
     <string name="dashboard_nav_settings">Security settings</string>
     <string name="dashboard_nav_settings_sub">Auto-lock, passphrase, and runtime status</string>
 
+    <!-- Import progress & summary -->
+    <string name="import_progress_title">Importing files</string>
+    <string name="import_progress_subtitle">Encrypting directly from source without temporary plaintext files.</string>
+    <string name="import_progress_counter">File %1$d of %2$d</string>
+    <string name="import_progress_cancel">Cancel import</string>
+    <string name="import_status_queued">Waiting</string>
+    <string name="import_status_running">Encrypting (%1$s read)</string>
+    <string name="import_status_done">Imported</string>
+    <string name="import_status_unsupported">Rejected: unsupported file type or signature mismatch</string>
+    <string name="import_status_too_large">Rejected: exceeds 50 MB limit</string>
+    <string name="import_status_low_storage">Failed: low storage space</string>
+    <string name="import_status_cancelled">Cancelled</string>
+    <string name="import_status_failed">Failed to import</string>
+    <string name="import_summary_title">Import complete</string>
+    <string name="import_summary_counts">Imported %1$d · Skipped or failed %2$d</string>
+    <string name="import_original_warning">The original file still exists outside the vault and may be in cloud backups. AegisVault does not delete originals automatically.</string>
+
     <!-- Add bottom sheet -->
-    <string name="add_sheet_title">Workspace actions</string>
-    <string name="add_sheet_subtitle">Navigate to a vault screen</string>
+    <string name="add_sheet_title">Add to vault</string>
+    <string name="add_sheet_subtitle">Import encrypted files or open a vault tool</string>
+    <string name="add_sheet_import_sub">PDF, JPEG, PNG, WebP, or plain text (up to 50 MB each)</string>
 
     <!-- Item viewer screen -->
     <string name="item_viewer_title">Item viewer</string>

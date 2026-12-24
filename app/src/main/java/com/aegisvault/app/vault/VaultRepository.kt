@@ -9,8 +9,14 @@ import com.aegisvault.app.crypto.DefaultCryptoEngine
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.SecurityMode
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.CharBuffer
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -21,6 +27,27 @@ enum class VaultError {
   VAULT_NOT_FOUND,
   CORRUPTED_OR_INVALID_VAULT,
   IO_ERROR,
+  UNSUPPORTED_FILE_TYPE,
+  FILE_TOO_LARGE,
+  IMPORT_CANCELLED,
+  LOW_STORAGE,
+  INVALID_NAME,
+  ITEM_NOT_FOUND,
+  DAMAGED_ITEM,
+}
+
+enum class VaultItemIntegrity {
+  OK,
+  MISSING_FILE,
+  WRONG_LENGTH,
+}
+
+data class DashboardVaultItem(
+  val metadata: VaultItemMetadata,
+  val integrity: VaultItemIntegrity,
+) {
+  val id: String get() = metadata.objectFileName()
+  val isDamaged: Boolean get() = integrity != VaultItemIntegrity.OK
 }
 
 sealed class VaultOperationResult<out T> {
@@ -37,6 +64,7 @@ class VaultRepository(
   private val vaultDir: File,
   private val engine: CryptoEngine = DefaultCryptoEngine(),
 ) {
+  private val indexLock = Any()
   private val headerFile: File get() = File(vaultDir, VaultConstants.HEADER_FILE_NAME)
   private val indexFile: File get() = File(vaultDir, VaultConstants.INDEX_FILE_NAME)
   private val objectsDir: File get() = File(vaultDir, VaultConstants.OBJECTS_DIR_NAME)
@@ -194,8 +222,11 @@ class VaultRepository(
         derivedKeys = derivedKeys,
       )
       // Fail closed if the encrypted index is missing, corrupted, or tampered with.
-      when (loadIndex(session)) {
-        is VaultOperationResult.Success -> VaultOperationResult.Success(session)
+      when (val idxRes = loadIndex(session)) {
+        is VaultOperationResult.Success -> {
+          cleanupOrphanFiles(idxRes.value)
+          VaultOperationResult.Success(session)
+        }
         is VaultOperationResult.Failure -> {
           session.lock()
           VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
@@ -239,8 +270,11 @@ class VaultRepository(
         vmk = vmk,
         derivedKeys = derivedKeys,
       )
-      when (loadIndex(session)) {
-        is VaultOperationResult.Success -> VaultOperationResult.Success(session)
+      when (val idxRes = loadIndex(session)) {
+        is VaultOperationResult.Success -> {
+          cleanupOrphanFiles(idxRes.value)
+          VaultOperationResult.Success(session)
+        }
         is VaultOperationResult.Failure -> {
           session.lock()
           VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
@@ -410,7 +444,392 @@ class VaultRepository(
 
   fun saveIndex(session: VaultSession, currentIndex: VaultIndex): VaultOperationResult<VaultIndex> {
     if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
-    return writeEncryptedIndex(session, currentIndex, revision = currentIndex.revision + 1L)
+    return synchronized(indexLock) {
+      writeEncryptedIndex(session, currentIndex, revision = currentIndex.revision + 1L)
+    }
+  }
+
+  suspend fun listDashboardItemsAsync(session: VaultSession): VaultOperationResult<List<DashboardVaultItem>> =
+    withContext(Dispatchers.IO) {
+      listDashboardItems(session)
+    }
+
+  fun listDashboardItems(session: VaultSession): VaultOperationResult<List<DashboardVaultItem>> {
+    val index = synchronized(indexLock) {
+      when (val res = loadIndex(session)) {
+        is VaultOperationResult.Success -> res.value
+        is VaultOperationResult.Failure -> return res
+      }
+    }
+    val mapped = index.items.map { item ->
+      val objectFile = File(objectsDir, item.objectFileName())
+      val integrity = when {
+        !objectFile.exists() || !objectFile.isFile -> VaultItemIntegrity.MISSING_FILE
+        objectFile.length() != item.ciphertextLengthBytes -> VaultItemIntegrity.WRONG_LENGTH
+        else -> VaultItemIntegrity.OK
+      }
+      DashboardVaultItem(metadata = item, integrity = integrity)
+    }
+    return VaultOperationResult.Success(mapped)
+  }
+
+  suspend fun importDocumentStreamAsync(
+    session: VaultSession,
+    inputStream: InputStream,
+    rawDisplayName: String?,
+    reportedMimeType: String?,
+    isCancelled: () -> Boolean = { false },
+    onBytesRead: (Long) -> Unit = {},
+    nowEpochMs: Long = System.currentTimeMillis(),
+  ): VaultOperationResult<VaultItemMetadata> = withContext(Dispatchers.IO) {
+    importDocumentStream(
+      session = session,
+      inputStream = inputStream,
+      rawDisplayName = rawDisplayName,
+      reportedMimeType = reportedMimeType,
+      isCancelled = isCancelled,
+      onBytesRead = onBytesRead,
+      nowEpochMs = nowEpochMs,
+    )
+  }
+
+  /**
+   * Streams [inputStream] directly into an encrypted object file (`objects/<id>.partial`),
+   * fsyncs, atomically renames to `objects/<id>`, and then saves the encrypted index.
+   * Never writes plaintext to disk. On cancel, error, low storage, or lock, deletes any
+   * partial file and leaves the index unchanged.
+   */
+  fun importDocumentStream(
+    session: VaultSession,
+    inputStream: InputStream,
+    rawDisplayName: String?,
+    reportedMimeType: String?,
+    isCancelled: () -> Boolean = { false },
+    onBytesRead: (Long) -> Unit = {},
+    nowEpochMs: Long = System.currentTimeMillis(),
+  ): VaultOperationResult<VaultItemMetadata> {
+    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    if (isCancelled()) return VaultOperationResult.Failure(VaultError.IMPORT_CANCELLED)
+
+    val sniffBuffer = ByteArray(VaultConstants.IMPORT_SNIFF_BYTES)
+    var dek: ByteArray? = null
+    var partialFile: File? = null
+    var finalFile: File? = null
+    var movedFinal = false
+    var indexCommitted = false
+
+    return try {
+      var sniffLen = 0
+      while (sniffLen < sniffBuffer.size) {
+        if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        if (isCancelled()) return VaultOperationResult.Failure(VaultError.IMPORT_CANCELLED)
+        val n = inputStream.read(sniffBuffer, sniffLen, sniffBuffer.size - sniffLen)
+        if (n == -1) break
+        sniffLen += n
+      }
+
+      val verifiedType = FileSignatureValidator.verify(
+        prefix = sniffBuffer,
+        prefixLength = sniffLen,
+        reportedMimeType = reportedMimeType,
+      ) ?: return VaultOperationResult.Failure(VaultError.UNSUPPORTED_FILE_TYPE)
+
+      if (!objectsDir.exists() && !objectsDir.mkdirs()) {
+        return VaultOperationResult.Failure(VaultError.IO_ERROR)
+      }
+
+      val usableSpace = objectsDir.usableSpace
+      if (usableSpace in 1L..MIN_FREE_BYTES_GUARD) {
+        return VaultOperationResult.Failure(VaultError.LOW_STORAGE)
+      }
+
+      val objectId = generateUniqueObjectId()
+      val objectHex = toHexLower(objectId)
+      partialFile = File(objectsDir, "$objectHex${VaultConstants.PARTIAL_SUFFIX}")
+      finalFile = File(objectsDir, objectHex)
+
+      dek = engine.generateDek()
+      val vaultId = session.copyVaultId()
+
+      val dekWrapContext = AssociatedDataContext(
+        formatVersion = VaultConstants.FORMAT_VERSION,
+        purpose = AdPurpose.DEK_WRAP,
+        vaultId = vaultId,
+        securityMode = session.securityMode,
+        objectId = objectId,
+      )
+      val wrappedDek = when (val wrapRes = session.useDekWrapKey { key -> engine.wrapDek(key, dek, dekWrapContext) }) {
+        is CryptoResult.Success -> wrapRes.value
+        is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.IO_ERROR)
+      }
+
+      val streamAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = VaultConstants.FORMAT_VERSION,
+          purpose = AdPurpose.FILE_STREAM,
+          vaultId = vaultId,
+          securityMode = session.securityMode,
+          objectId = objectId,
+        ),
+      )
+
+      val countingInput = VerifiedImportInputStream(
+        prefix = sniffBuffer,
+        prefixLength = sniffLen,
+        delegate = inputStream,
+        maxBytes = VaultConstants.MAX_IMPORT_FILE_BYTES,
+        enforcePlainTextChunks = verifiedType == SupportedImportType.PLAIN_TEXT,
+        isCancelled = isCancelled,
+        isSessionActive = { session.isActive },
+        onBytesRead = onBytesRead,
+      )
+
+      val plaintextBytesRead: Long
+      val ciphertextBytesWritten: Long
+      FileOutputStream(partialFile).use { fos ->
+        val countingOut = CountingNonClosingOutputStream(fos)
+        val encResult = engine.encryptStream(
+          dek = dek,
+          input = countingInput,
+          output = countingOut,
+          associatedData = streamAd,
+        )
+        countingInput.abortReason?.let { abort ->
+          return VaultOperationResult.Failure(abort.toVaultError())
+        }
+        plaintextBytesRead = when (encResult) {
+          is CryptoResult.Success -> encResult.value
+          is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.IO_ERROR)
+        }
+        fos.flush()
+        fos.fd.sync()
+        ciphertextBytesWritten = countingOut.bytesWritten
+      }
+
+      val expectedCiphertext = engine.expectedStreamCiphertextLength(plaintextBytesRead)
+      if (ciphertextBytesWritten != expectedCiphertext || partialFile.length() != expectedCiphertext) {
+        return VaultOperationResult.Failure(VaultError.IO_ERROR)
+      }
+
+      if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+      if (isCancelled()) return VaultOperationResult.Failure(VaultError.IMPORT_CANCELLED)
+
+      val fallbackName = if (verifiedType.itemType == VaultItemType.IMAGE) "Image" else "Document"
+      val sanitizedName = ItemNameSanitizer.sanitize(rawDisplayName, fallbackName)
+      val newItem = VaultItemMetadata(
+        objectId = objectId,
+        wrappedDek = wrappedDek,
+        name = sanitizedName,
+        type = verifiedType.itemType,
+        mimeType = verifiedType.mimeType,
+        plaintextSizeBytes = plaintextBytesRead,
+        createdAtEpochMs = nowEpochMs,
+        updatedAtEpochMs = nowEpochMs,
+        ciphertextLengthBytes = ciphertextBytesWritten,
+      )
+
+      moveFileAtomically(partialFile, finalFile)
+      movedFinal = true
+
+      val commitResult = synchronized(indexLock) {
+        if (!session.isActive) return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        if (isCancelled()) return@synchronized VaultOperationResult.Failure(VaultError.IMPORT_CANCELLED)
+        val currentIndex = when (val loadRes = loadIndex(session)) {
+          is VaultOperationResult.Success -> loadRes.value
+          is VaultOperationResult.Failure -> return@synchronized loadRes
+        }
+        if (currentIndex.items.size >= VaultConstants.MAX_ITEM_COUNT) {
+          return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+        }
+        val updatedIndex = currentIndex.copy(items = currentIndex.items + newItem)
+        writeEncryptedIndex(session, updatedIndex, revision = currentIndex.revision + 1L)
+      }
+
+      when (commitResult) {
+        is VaultOperationResult.Success -> {
+          indexCommitted = true
+          VaultOperationResult.Success(newItem)
+        }
+        is VaultOperationResult.Failure -> commitResult
+      }
+    } catch (e: IOException) {
+      if (isLikelyLowStorageError(e)) {
+        VaultOperationResult.Failure(VaultError.LOW_STORAGE)
+      } else {
+        VaultOperationResult.Failure(VaultError.IO_ERROR)
+      }
+    } catch (_: IllegalStateException) {
+      VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    } finally {
+      MemoryWipe.zero(sniffBuffer)
+      MemoryWipe.zero(dek)
+      if (!indexCommitted) {
+        if (!movedFinal && partialFile?.exists() == true) {
+          partialFile.delete()
+        }
+        if (movedFinal && finalFile?.exists() == true) {
+          finalFile.delete()
+        }
+      }
+    }
+  }
+
+  suspend fun renameItemAsync(
+    session: VaultSession,
+    objectIdHex: String,
+    newName: String,
+    nowEpochMs: Long = System.currentTimeMillis(),
+  ): VaultOperationResult<VaultItemMetadata> = withContext(Dispatchers.IO) {
+    renameItem(session, objectIdHex, newName, nowEpochMs)
+  }
+
+  fun renameItem(
+    session: VaultSession,
+    objectIdHex: String,
+    newName: String,
+    nowEpochMs: Long = System.currentTimeMillis(),
+  ): VaultOperationResult<VaultItemMetadata> {
+    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    val trimmed = newName.trim()
+    if (!ItemNameSanitizer.isValidRename(trimmed)) {
+      return VaultOperationResult.Failure(VaultError.INVALID_NAME)
+    }
+    return synchronized(indexLock) {
+      val currentIndex = when (val loadRes = loadIndex(session)) {
+        is VaultOperationResult.Success -> loadRes.value
+        is VaultOperationResult.Failure -> return@synchronized loadRes
+      }
+      val targetPos = currentIndex.items.indexOfFirst { it.objectFileName() == objectIdHex }
+      if (targetPos == -1) {
+        return@synchronized VaultOperationResult.Failure(VaultError.ITEM_NOT_FOUND)
+      }
+      val existing = currentIndex.items[targetPos]
+      val renamed = VaultItemMetadata(
+        objectId = existing.objectId,
+        wrappedDek = existing.wrappedDek,
+        name = trimmed,
+        type = existing.type,
+        mimeType = existing.mimeType,
+        plaintextSizeBytes = existing.plaintextSizeBytes,
+        createdAtEpochMs = existing.createdAtEpochMs,
+        updatedAtEpochMs = nowEpochMs,
+        ciphertextLengthBytes = existing.ciphertextLengthBytes,
+      )
+      val nextItems = currentIndex.items.toMutableList().apply { set(targetPos, renamed) }
+      when (val saveRes = writeEncryptedIndex(session, currentIndex.copy(items = nextItems), currentIndex.revision + 1L)) {
+        is VaultOperationResult.Success -> VaultOperationResult.Success(renamed)
+        is VaultOperationResult.Failure -> saveRes
+      }
+    }
+  }
+
+  suspend fun deleteItemAsync(
+    session: VaultSession,
+    objectIdHex: String,
+  ): VaultOperationResult<Unit> = withContext(Dispatchers.IO) {
+    deleteItem(session, objectIdHex)
+  }
+
+  /**
+   * Deletes an item strictly index-first: removes the entry and atomically saves the index,
+   * and only then deletes the ciphertext file from `objects/`.
+   */
+  fun deleteItem(
+    session: VaultSession,
+    objectIdHex: String,
+  ): VaultOperationResult<Unit> {
+    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    val removedItem = synchronized(indexLock) {
+      val currentIndex = when (val loadRes = loadIndex(session)) {
+        is VaultOperationResult.Success -> loadRes.value
+        is VaultOperationResult.Failure -> return@synchronized VaultOperationResult.Failure(loadRes.error)
+      }
+      val target = currentIndex.items.firstOrNull { it.objectFileName() == objectIdHex }
+        ?: return@synchronized VaultOperationResult.Failure(VaultError.ITEM_NOT_FOUND)
+      val nextItems = currentIndex.items.filterNot { it.objectFileName() == objectIdHex }
+      when (val saveRes = writeEncryptedIndex(session, currentIndex.copy(items = nextItems), currentIndex.revision + 1L)) {
+        is VaultOperationResult.Success -> VaultOperationResult.Success(target)
+        is VaultOperationResult.Failure -> VaultOperationResult.Failure(saveRes.error)
+      }
+    }
+
+    return when (removedItem) {
+      is VaultOperationResult.Success -> {
+        val file = File(objectsDir, removedItem.value.objectFileName())
+        if (file.exists()) {
+          file.delete()
+        }
+        VaultOperationResult.Success(Unit)
+      }
+      is VaultOperationResult.Failure -> removedItem
+    }
+  }
+
+  fun readDecryptedItemBytes(
+    session: VaultSession,
+    item: VaultItemMetadata,
+  ): VaultOperationResult<ByteArray> {
+    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    val objectFile = File(objectsDir, item.objectFileName())
+    if (!objectFile.exists() || !objectFile.isFile || objectFile.length() != item.ciphertextLengthBytes) {
+      return VaultOperationResult.Failure(VaultError.DAMAGED_ITEM)
+    }
+
+    var dek: ByteArray? = null
+    return try {
+      val vaultId = session.copyVaultId()
+      val wrapContext = AssociatedDataContext(
+        formatVersion = VaultConstants.FORMAT_VERSION,
+        purpose = AdPurpose.DEK_WRAP,
+        vaultId = vaultId,
+        securityMode = session.securityMode,
+        objectId = item.objectId,
+      )
+      dek = when (val unwrapRes = session.useDekWrapKey { key -> engine.unwrapDek(key, item.wrappedDek, wrapContext) }) {
+        is CryptoResult.Success -> unwrapRes.value
+        is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.DAMAGED_ITEM)
+      }
+
+      val streamAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = VaultConstants.FORMAT_VERSION,
+          purpose = AdPurpose.FILE_STREAM,
+          vaultId = vaultId,
+          securityMode = session.securityMode,
+          objectId = item.objectId,
+        ),
+      )
+
+      FileInputStream(objectFile).use { fis ->
+        when (val decRes = engine.decryptStream(dek, fis, streamAd)) {
+          is CryptoResult.Success -> VaultOperationResult.Success(decRes.value)
+          is CryptoResult.Failure -> VaultOperationResult.Failure(VaultError.DAMAGED_ITEM)
+        }
+      }
+    } catch (_: IOException) {
+      VaultOperationResult.Failure(VaultError.DAMAGED_ITEM)
+    } catch (_: IllegalStateException) {
+      VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    } finally {
+      MemoryWipe.zero(dek)
+    }
+  }
+
+  /**
+   * Removes leftover `.partial` files and ciphertext files that are not listed in the verified index.
+   * Referenced files with wrong lengths are kept so the dashboard can mark them as damaged.
+   */
+  fun cleanupOrphanFiles(verifiedIndex: VaultIndex) {
+    if (!objectsDir.exists() || !objectsDir.isDirectory) return
+    val validNames = verifiedIndex.items.map { it.objectFileName() }.toHashSet()
+    val files = objectsDir.listFiles() ?: return
+    for (file in files) {
+      if (!file.isFile) continue
+      val name = file.name
+      if (name.endsWith(VaultConstants.PARTIAL_SUFFIX) || !validNames.contains(name)) {
+        file.delete()
+      }
+    }
   }
 
   fun formatRecoveryGroups(codeChars: CharArray): List<String> =
@@ -424,6 +843,58 @@ class VaultRepository(
   fun headerFileForTest(): File = headerFile
 
   fun indexFileForTest(): File = indexFile
+
+  fun objectsDirForTest(): File = objectsDir
+
+  private fun generateUniqueObjectId(): ByteArray {
+    repeat(16) {
+      val candidate = engine.generateRandomBytes(VaultConstants.OBJECT_ID_BYTES)
+      val hex = toHexLower(candidate)
+      val exists = File(objectsDir, hex).exists() || File(objectsDir, "$hex${VaultConstants.PARTIAL_SUFFIX}").exists()
+      if (!exists) return candidate
+    }
+    throw IOException("Could not allocate unique object ID.")
+  }
+
+  private fun moveFileAtomically(source: File, target: File) {
+    try {
+      Files.move(
+        source.toPath(),
+        target.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+        StandardCopyOption.ATOMIC_MOVE,
+      )
+    } catch (_: AtomicMoveNotSupportedException) {
+      Files.move(
+        source.toPath(),
+        target.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+      )
+    }
+  }
+
+  private fun toHexLower(bytes: ByteArray): String {
+    val sb = StringBuilder(bytes.size * 2)
+    for (b in bytes) {
+      val v = b.toInt() and 0xFF
+      sb.append(HEX_CHARS[v ushr 4])
+      sb.append(HEX_CHARS[v and 0x0F])
+    }
+    return sb.toString()
+  }
+
+  private fun StreamAbortReason.toVaultError(): VaultError = when (this) {
+    StreamAbortReason.CANCELLED -> VaultError.IMPORT_CANCELLED
+    StreamAbortReason.VAULT_LOCKED -> VaultError.UNLOCK_FAILED
+    StreamAbortReason.FILE_TOO_LARGE -> VaultError.FILE_TOO_LARGE
+    StreamAbortReason.UNSUPPORTED_TYPE -> VaultError.UNSUPPORTED_FILE_TYPE
+    StreamAbortReason.LOW_STORAGE -> VaultError.LOW_STORAGE
+  }
+
+  private companion object {
+    const val HEX_CHARS = "0123456789abcdef"
+    const val MIN_FREE_BYTES_GUARD = 64L * 1024L
+  }
 
   private fun writeEncryptedIndex(
     session: VaultSession,

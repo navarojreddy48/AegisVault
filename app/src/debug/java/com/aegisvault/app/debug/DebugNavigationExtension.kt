@@ -3,12 +3,13 @@ package com.aegisvault.app.debug
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,7 +35,7 @@ fun DebugSettingsSection(onNavigateToSelfTest: () -> Unit) {
   )
   SectionCard {
     DetailRow(
-      icon = Icons.Outlined.FactCheck,
+      icon = Icons.AutoMirrored.Outlined.FactCheck,
       title = stringResource(R.string.debug_self_test_title),
       subtitle = stringResource(R.string.debug_self_test_entry_subtitle),
       onClick = onNavigateToSelfTest,
@@ -48,11 +49,24 @@ fun NavGraphBuilder.registerDebugDestinations(
   onLockVault: () -> Unit,
 ) {
   composable(ROUTE_DEBUG_SELF_TEST) {
+    val context = LocalContext.current
     val selfTestViewModel: SecuritySelfTestViewModel = viewModel()
     val uiState by selfTestViewModel.uiState.collectAsStateWithLifecycle()
     SecuritySelfTestScreen(
       uiState = uiState,
-      onRunTests = selfTestViewModel::runSelfTests,
+      onRunTests = {
+        val roots = listOfNotNull(
+          context.filesDir,
+          context.cacheDir,
+          context.noBackupFilesDir,
+          context.codeCacheDir,
+          context.getDir("shared_prefs", android.content.Context.MODE_PRIVATE),
+        )
+        // Prefer scanning dataDir root subtrees without touching system-managed directories.
+        val dataRoot = context.filesDir.parentFile
+        val scanRoots = if (dataRoot != null) listOf(dataRoot) else roots
+        selfTestViewModel.runSelfTests(scanRoots)
+      },
       onNavigateBack = { navController.popBackStack() },
       onLockVault = onLockVault,
     )

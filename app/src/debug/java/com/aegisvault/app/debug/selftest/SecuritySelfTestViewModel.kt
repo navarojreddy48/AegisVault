@@ -25,11 +25,14 @@ class SecuritySelfTestViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(SecuritySelfTestUiState())
   val uiState: StateFlow<SecuritySelfTestUiState> = _uiState.asStateFlow()
 
-  fun runSelfTests() {
+  fun runSelfTests(appPrivateStorageRoots: List<java.io.File> = emptyList()) {
     if (_uiState.value.isRunning) return
     _uiState.update { it.copy(isRunning = true) }
     viewModelScope.launch(Dispatchers.Default) {
-      val result = CryptoSelfTestSuite.runAll(DefaultCryptoEngine())
+      val result = CryptoSelfTestSuite.runAll(
+        engine = DefaultCryptoEngine(),
+        appPrivateStorageRoots = appPrivateStorageRoots,
+      )
       _uiState.value = SecuritySelfTestUiState(
         isRunning = false,
         hasRun = true,

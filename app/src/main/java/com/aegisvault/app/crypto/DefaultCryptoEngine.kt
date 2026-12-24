@@ -380,9 +380,17 @@ class DefaultCryptoEngine(
     val buffer = ByteArray(CryptoConstants.STREAM_BUFFER_SIZE_BYTES)
     val plaintextOut = WipeableByteArrayOutputStream()
     val countingInput = CountingInputStream(input)
+    val nonClosingCountingInput = object : InputStream() {
+      override fun read(): Int = countingInput.read()
+      override fun read(b: ByteArray, off: Int, len: Int): Int = countingInput.read(b, off, len)
+      override fun available(): Int = countingInput.available()
+      override fun close() {
+        // Defer closing until after trailing-byte EOF verification completes.
+      }
+    }
     return try {
       val streaming = newStreamingAead(dek)
-      streaming.newDecryptingStream(countingInput, associatedData).use { decryptingStream ->
+      streaming.newDecryptingStream(nonClosingCountingInput, associatedData).use { decryptingStream ->
         while (true) {
           val read = decryptingStream.read(buffer)
           if (read == -1) break
@@ -423,6 +431,9 @@ class DefaultCryptoEngine(
   ): CryptoResult<ByteArray> = withContext(Dispatchers.IO) {
     decryptStream(dek, input, associatedData)
   }
+
+  override fun expectedStreamCiphertextLength(plaintextLength: Long): Long =
+    Companion.expectedStreamCiphertextLength(plaintextLength)
 
   override fun generateRecoveryCode(): CharArray {
     val secret = generateRandomBytes(CryptoConstants.RECOVERY_SECRET_SIZE_BYTES)
