@@ -11,6 +11,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.aegisvault.app.debug.ROUTE_DEBUG_SELF_TEST
+import com.aegisvault.app.debug.registerDebugDestinations
 import com.aegisvault.app.navigation.AegisRoute
 import com.aegisvault.app.platform.WindowSecurityState
 import com.aegisvault.app.ui.screens.BackupRecoveryScreen
@@ -162,8 +164,20 @@ fun AegisVaultApp(windowSecurityState: WindowSecurityState) {
         onOpenBackupRecovery = {
           navController.navigate(AegisRoute.ROUTE_BACKUP_RECOVERY) { launchSingleTop = true }
         },
+        onOpenDebugSelfTest = {
+          if (ROUTE_DEBUG_SELF_TEST.isNotEmpty()) {
+            navController.navigate(ROUTE_DEBUG_SELF_TEST) {
+              launchSingleTop = true
+            }
+          }
+        },
         onLockVault = { lockVault() },
       )
     }
+
+    registerDebugDestinations(
+      navController = navController,
+      onLockVault = { lockVault() },
+    )
   }
 }

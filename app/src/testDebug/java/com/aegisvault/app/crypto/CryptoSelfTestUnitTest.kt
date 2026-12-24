@@ -1,0 +1,124 @@
+package com.aegisvault.app.crypto
+
+import com.aegisvault.app.crypto.selftest.CryptoSelfTestSuite
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CryptoSelfTestUnitTest {
+
+  private val engine = DefaultCryptoEngine()
+
+  @Test
+  fun allSelfTestChecksPass() {
+    val result = CryptoSelfTestSuite.runAll(engine)
+    val failures = result.checks.filterNot { it.passed }
+    assertTrue(
+      "Self-test failures: ${failures.joinToString { "${it.id}: ${it.detail}" }}",
+      failures.isEmpty(),
+    )
+    assertEquals(8, result.checks.size)
+    assertTrue("Argon2 duration should be recorded", result.argon2DefaultDurationMs >= 0L)
+  }
+
+  @Test
+  fun passphraseEnvelopeRoundTripAndNfkcNormalization() {
+    val vmk = engine.generateVmk()
+    val vaultId = engine.generateVaultId()
+    val params = engine.generateArgon2Parameters()
+    // U+212B (ANGSTROM SIGN) normalizes under NFKC to U+00C5 (LATIN CAPITAL LETTER A WITH RING ABOVE)
+    val passComposed = charArrayOf('\u00C5', 'e', 'g', 'i', 's')
+    val passAngstrom = charArrayOf('\u212B', 'e', 'g', 'i', 's')
+
+    try {
+      val sealResult = engine.sealVmkWithPassphrase(
+        vmk = vmk,
+        passphrase = passComposed,
+        vaultId = vaultId,
+        securityMode = SecurityMode.STANDARD,
+        parameters = params,
+      )
+      assertTrue(sealResult is CryptoResult.Success)
+      val envelope = (sealResult as CryptoResult.Success).value
+      val encoded = envelope.encode()
+
+      val decodedResult = PassphraseEnvelope.decode(encoded)
+      assertTrue(decodedResult is CryptoResult.Success)
+      val decoded = (decodedResult as CryptoResult.Success).value
+
+      val openResult = engine.openVmkWithPassphrase(decoded, passAngstrom)
+      assertTrue(openResult is CryptoResult.Success)
+      val openedVmk = (openResult as CryptoResult.Success).value
+      try {
+        assertArrayEquals(vmk, openedVmk)
+      } finally {
+        MemoryWipe.zero(openedVmk)
+      }
+
+      // Trailing byte on encoded envelope must be rejected
+      val withTrailing = encoded.copyOf(encoded.size + 1)
+      assertTrue(PassphraseEnvelope.decode(withTrailing) is CryptoResult.Failure)
+
+      // Wrong passphrase must fail closed
+      val wrongPass = "wrong".toCharArray()
+      try {
+        assertTrue(engine.openVmkWithPassphrase(decoded, wrongPass) is CryptoResult.Failure)
+      } finally {
+        MemoryWipe.zero(wrongPass)
+      }
+    } finally {
+      MemoryWipe.zero(vmk)
+      MemoryWipe.zero(passComposed)
+      MemoryWipe.zero(passAngstrom)
+      params.wipeSalt()
+    }
+  }
+
+  @Test
+  fun associatedDataUsesLengthPrefixingAndSeparatesBoundaries() {
+    val vaultA = "ab".toByteArray(Charsets.UTF_8)
+    val objA = "c".toByteArray(Charsets.UTF_8)
+    val vaultB = "a".toByteArray(Charsets.UTF_8)
+    val objB = "bc".toByteArray(Charsets.UTF_8)
+
+    val adA = AssociatedDataBuilder.build(
+      AssociatedDataContext(
+        purpose = AdPurpose.SMALL_DATA,
+        vaultId = vaultA,
+        securityMode = SecurityMode.STANDARD,
+        objectId = objA,
+      ),
+    )
+    val adB = AssociatedDataBuilder.build(
+      AssociatedDataContext(
+        purpose = AdPurpose.SMALL_DATA,
+        vaultId = vaultB,
+        securityMode = SecurityMode.STANDARD,
+        objectId = objB,
+      ),
+    )
+    assertFalse("Length prefixing must distinguish (ab,c) from (a,bc)", adA.contentEquals(adB))
+  }
+
+  @Test
+  fun derivedVaultKeysAreDistinctAndWipedOnClose() {
+    val vmk = engine.generateVmk()
+    val keys = engine.deriveVaultKeys(vmk)
+    try {
+      assertEquals(32, keys.indexKey.size)
+      assertEquals(32, keys.dekWrapKey.size)
+      assertEquals(32, keys.backupManifestKey.size)
+      assertFalse(keys.indexKey.contentEquals(keys.dekWrapKey))
+      assertFalse(keys.indexKey.contentEquals(keys.backupManifestKey))
+      assertFalse(keys.dekWrapKey.contentEquals(keys.backupManifestKey))
+    } finally {
+      keys.close()
+      MemoryWipe.zero(vmk)
+    }
+    assertTrue(keys.indexKey.all { it == 0.toByte() })
+    assertTrue(keys.dekWrapKey.all { it == 0.toByte() })
+    assertTrue(keys.backupManifestKey.all { it == 0.toByte() })
+  }
+}

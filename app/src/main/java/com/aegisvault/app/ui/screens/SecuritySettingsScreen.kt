@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.debug.DebugSettingsSection
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DetailRow
 import com.aegisvault.app.ui.components.EyebrowLabel
@@ -46,6 +47,7 @@ fun SecuritySettingsScreen(
   uiState: SecuritySettingsUiState,
   onNavigateBack: () -> Unit,
   onOpenBackupRecovery: () -> Unit,
+  onOpenDebugSelfTest: () -> Unit = {},
   onLockVault: () -> Unit,
 ) {
   Scaffold(
@@ -150,6 +152,8 @@ fun SecuritySettingsScreen(
             testTag = "settings_open_backup_row",
           )
         }
+
+        DebugSettingsSection(onNavigateToSelfTest = onOpenDebugSelfTest)
 
         OutlinedButton(
           onClick = onLockVault,

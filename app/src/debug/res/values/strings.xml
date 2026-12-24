@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_self_test_section">Debug verification</string>
+    <string name="debug_self_test_title">Security self-test</string>
+    <string name="debug_self_test_entry_subtitle">Debug-only cryptographic checks and Argon2id timing</string>
+    <string name="debug_self_test_eyebrow">DEBUG ONLY</string>
+    <string name="debug_self_test_description">Runs the cryptographic verification suite on this device off the main thread. This screen is excluded from release builds.</string>
+    <string name="debug_self_test_run">Run self-test</string>
+    <string name="debug_self_test_rerun">Run self-test again</string>
+    <string name="debug_self_test_running">Running checks</string>
+    <string name="debug_self_test_summary_pass">All 8 checks passed</string>
+    <string name="debug_self_test_summary_fail">One or more checks failed</string>
+    <string name="debug_self_test_argon2_time_label">Argon2id derivation time</string>
+    <string name="debug_self_test_argon2_params">65536 KiB, 3 iterations, 4 lanes</string>
+    <string name="debug_self_test_ms_value">%1$d ms</string>
+    <string name="debug_self_test_status_pass">PASS</string>
+    <string name="debug_self_test_status_fail">FAIL</string>
+    <string name="debug_check_1_title">1. Argon2id RFC 9106 vector</string>
+    <string name="debug_check_2_title">2. HKDF-SHA-256 RFC 5869 vector</string>
+    <string name="debug_check_3_title">3. Streaming round trips</string>
+    <string name="debug_check_4_title">4. Ciphertext bit-flip rejection</string>
+    <string name="debug_check_5_title">5. Truncation, reorder, and append rejection</string>
+    <string name="debug_check_6_title">6. Key and AD context mismatch rejection</string>
+    <string name="debug_check_7_title">7. Argon2id parameter bounds enforcement</string>
+    <string name="debug_check_8_title">8. Randomized encryption output</string>
+</resources>

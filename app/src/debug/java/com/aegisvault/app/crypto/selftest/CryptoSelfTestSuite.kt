@@ -1,0 +1,478 @@
+package com.aegisvault.app.crypto.selftest
+
+import com.aegisvault.app.crypto.AdPurpose
+import com.aegisvault.app.crypto.Argon2Parameters
+import com.aegisvault.app.crypto.Argon2Primitive
+import com.aegisvault.app.crypto.AssociatedDataBuilder
+import com.aegisvault.app.crypto.AssociatedDataContext
+import com.aegisvault.app.crypto.CryptoConstants
+import com.aegisvault.app.crypto.CryptoEngine
+import com.aegisvault.app.crypto.CryptoErrorReason
+import com.aegisvault.app.crypto.CryptoResult
+import com.aegisvault.app.crypto.DefaultCryptoEngine
+import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.crypto.SecurityMode
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.security.SecureRandom
+import kotlin.system.measureTimeMillis
+
+enum class SelfTestId(val index: Int) {
+  ARGON2ID_RFC9106(1),
+  HKDF_RFC5869(2),
+  ROUND_TRIPS(3),
+  BIT_FLIPS(4),
+  STRUCTURAL_TAMPERING(5),
+  CONTEXT_AND_KEY_MISMATCH(6),
+  ARGON2_BOUNDS(7),
+  NON_DETERMINISM(8),
+}
+
+data class SelfTestCheckResult(
+  val id: SelfTestId,
+  val passed: Boolean,
+  val detail: String,
+)
+
+data class SelfTestSuiteResult(
+  val checks: List<SelfTestCheckResult>,
+  val argon2DefaultDurationMs: Long,
+) {
+  val allPassed: Boolean get() = checks.all { it.passed }
+}
+
+object CryptoSelfTestSuite {
+  private const val EXACT_ONE_SEGMENT_PLAINTEXT =
+    CryptoConstants.STREAM_CIPHERTEXT_SEGMENT_SIZE -
+      CryptoConstants.STREAM_HEADER_SIZE_BYTES -
+      CryptoConstants.STREAM_TAG_SIZE_BYTES // 1,048,520 bytes
+  private const val FIVE_MB = 5 * 1024 * 1024
+
+  fun runAll(engine: CryptoEngine = DefaultCryptoEngine()): SelfTestSuiteResult {
+    var argon2DurationMs = 0L
+
+    val results = listOf(
+      runCheck(SelfTestId.ARGON2ID_RFC9106) {
+        val vectorDetail = checkArgon2idRfc9106()
+        val samplePass = "AegisVault-SelfTest-Passphrase".toCharArray()
+        val params = engine.generateArgon2Parameters()
+        var derived: ByteArray? = null
+        try {
+          argon2DurationMs = measureTimeMillis {
+            derived = engine.derivePassphraseKey(samplePass, params)
+          }
+          check(derived?.size == CryptoConstants.ARGON2_OUTPUT_SIZE_BYTES) {
+            "Unexpected Argon2id output length."
+          }
+        } finally {
+          MemoryWipe.zero(samplePass)
+          MemoryWipe.zero(derived)
+          params.wipeSalt()
+        }
+        "$vectorDetail Vault Argon2id (64 MiB, t=3, p=4) took ${argon2DurationMs} ms."
+      },
+      runCheck(SelfTestId.HKDF_RFC5869) { checkHkdfRfc5869(engine) },
+      runCheck(SelfTestId.ROUND_TRIPS) { checkRoundTrips(engine) },
+      runCheck(SelfTestId.BIT_FLIPS) { checkBitFlips(engine) },
+      runCheck(SelfTestId.STRUCTURAL_TAMPERING) { checkStructuralTampering(engine) },
+      runCheck(SelfTestId.CONTEXT_AND_KEY_MISMATCH) { checkContextAndKeyMismatch(engine) },
+      runCheck(SelfTestId.ARGON2_BOUNDS) { checkArgon2Bounds(engine) },
+      runCheck(SelfTestId.NON_DETERMINISM) { checkNonDeterminism(engine) },
+    )
+
+    return SelfTestSuiteResult(
+      checks = results,
+      argon2DefaultDurationMs = argon2DurationMs,
+    )
+  }
+
+  private fun runCheck(id: SelfTestId, block: () -> String): SelfTestCheckResult {
+    return try {
+      val detail = block()
+      SelfTestCheckResult(id = id, passed = true, detail = detail)
+    } catch (t: Throwable) {
+      val message = t.message?.take(140) ?: "Check failed."
+      SelfTestCheckResult(id = id, passed = false, detail = message)
+    }
+  }
+
+  /**
+   * RFC 9106 Section 5.3 Argon2id test vector (called at primitive level because
+   * memoryKiB = 32 is intentionally outside vault minimum bounds).
+   */
+  private fun checkArgon2idRfc9106(): String {
+    val password = ByteArray(32) { 0x01 }
+    val salt = ByteArray(16) { 0x02 }
+    val secret = ByteArray(8) { 0x03 }
+    val ad = ByteArray(12) { 0x04 }
+    val expected = hexToBytes(
+      "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659",
+    )
+
+    val actual = Argon2Primitive.hash(
+      password = password,
+      salt = salt,
+      memoryKiB = 32,
+      iterations = 3,
+      parallelism = 4,
+      outputLength = 32,
+      secret = secret,
+      associatedData = ad,
+    )
+    check(actual.contentEquals(expected)) {
+      "RFC 9106 Argon2id vector mismatch."
+    }
+    return "RFC 9106 Section 5.3 tag matched (32 bytes)."
+  }
+
+  /**
+   * RFC 5869 Appendix A.1 HKDF-SHA-256 test case 1.
+   */
+  private fun checkHkdfRfc5869(engine: CryptoEngine): String {
+    val ikm = hexToBytes("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+    val salt = hexToBytes("000102030405060708090a0b0c")
+    val info = hexToBytes("f0f1f2f3f4f5f6f7f8f9")
+    val expectedOkm = hexToBytes(
+      "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf" +
+        "34007208d5b887185865",
+    )
+
+    val actualOkm = engine.deriveSubkey(
+      masterKey = ikm,
+      infoLabel = info,
+      salt = salt,
+      outputLength = 42,
+    )
+    check(actualOkm.contentEquals(expectedOkm)) {
+      "RFC 5869 Test Case 1 OKM mismatch."
+    }
+    return "RFC 5869 Appendix A.1 OKM matched (42 bytes)."
+  }
+
+  private fun checkRoundTrips(engine: CryptoEngine): String {
+    val vaultId = engine.generateVaultId()
+    val objectId = "roundtrip-object".toByteArray(Charsets.UTF_8)
+    val ad = AssociatedDataBuilder.build(
+      AssociatedDataContext(
+        purpose = AdPurpose.FILE_STREAM,
+        vaultId = vaultId,
+        securityMode = SecurityMode.STANDARD,
+        objectId = objectId,
+      ),
+    )
+    val sizes = listOf(0, 1, EXACT_ONE_SEGMENT_PLAINTEXT, FIVE_MB)
+    val prng = SecureRandom(byteArrayOf(0x11, 0x22, 0x33, 0x44))
+
+    for (size in sizes) {
+      val dek = engine.generateDek()
+      try {
+        val plaintext = ByteArray(size).also { if (size > 0) prng.nextBytes(it) }
+        val ciphertextOut = ByteArrayOutputStream()
+        val encResult = engine.encryptStream(dek, ByteArrayInputStream(plaintext), ciphertextOut, ad)
+        check(encResult is CryptoResult.Success && encResult.value == size.toLong()) {
+          "Stream encryption failed for size $size."
+        }
+        val ciphertext = ciphertextOut.toByteArray()
+        if (size == EXACT_ONE_SEGMENT_PLAINTEXT) {
+          check(ciphertext.size == CryptoConstants.STREAM_CIPHERTEXT_SEGMENT_SIZE) {
+            "Expected exact 1 segment ciphertext of 1048576 bytes, got ${ciphertext.size}."
+          }
+        }
+        val decResult = engine.decryptStream(dek, ByteArrayInputStream(ciphertext), ad)
+        check(decResult is CryptoResult.Success && decResult.value.contentEquals(plaintext)) {
+          "Stream decryption mismatch for size $size."
+        }
+      } finally {
+        MemoryWipe.zero(dek)
+      }
+    }
+    return "Verified 0 B, 1 B, 1 segment (1,048,520 B -> 1,048,576 B), and 5 MB."
+  }
+
+  private fun checkBitFlips(engine: CryptoEngine): String {
+    val vaultId = engine.generateVaultId()
+    val objectId = "bitflip-object".toByteArray(Charsets.UTF_8)
+    val key = engine.generateDek()
+    try {
+      val smallAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          purpose = AdPurpose.SMALL_DATA,
+          vaultId = vaultId,
+          securityMode = SecurityMode.STANDARD,
+          objectId = objectId,
+        ),
+      )
+      val smallCiphertext = engine.encryptSmall(key, ByteArray(128) { 0x5A }, smallAd)
+      val smallPositions = listOf(0, smallCiphertext.size / 2, smallCiphertext.lastIndex)
+      for (pos in smallPositions) {
+        val mutated = smallCiphertext.copyOf()
+        mutated[pos] = (mutated[pos].toInt() xor 0x01).toByte()
+        check(engine.decryptSmall(key, mutated, smallAd) is CryptoResult.Failure) {
+          "Small ciphertext accepted bit flip at index $pos."
+        }
+      }
+
+      val streamAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          purpose = AdPurpose.FILE_STREAM,
+          vaultId = vaultId,
+          securityMode = SecurityMode.STANDARD,
+          objectId = objectId,
+        ),
+      )
+      val streamOut = ByteArrayOutputStream()
+      engine.encryptStream(key, ByteArrayInputStream(ByteArray(4096) { 0x3C }), streamOut, streamAd)
+      val streamCiphertext = streamOut.toByteArray()
+      val streamPositions = listOf(0, streamCiphertext.size / 2, streamCiphertext.lastIndex)
+      for (pos in streamPositions) {
+        val mutated = streamCiphertext.copyOf()
+        mutated[pos] = (mutated[pos].toInt() xor 0x01).toByte()
+        check(engine.decryptStream(key, ByteArrayInputStream(mutated), streamAd) is CryptoResult.Failure) {
+          "Stream ciphertext accepted bit flip at index $pos."
+        }
+      }
+    } finally {
+      MemoryWipe.zero(key)
+    }
+    return "Start, middle, and end 1-byte flips rejected for XChaCha20 and Streaming AEAD."
+  }
+
+  private fun checkStructuralTampering(engine: CryptoEngine): String {
+    val vaultId = engine.generateVaultId()
+    val objectId = "tamper-object".toByteArray(Charsets.UTF_8)
+    val ad = AssociatedDataBuilder.build(
+      AssociatedDataContext(
+        purpose = AdPurpose.FILE_STREAM,
+        vaultId = vaultId,
+        securityMode = SecurityMode.STANDARD,
+        objectId = objectId,
+      ),
+    )
+    val dek = engine.generateDek()
+    try {
+      // Create a 3-segment payload so segments 0 and 1 can be reordered.
+      val multiSegmentPlaintext = ByteArray(2_200_000) { (it % 251).toByte() }
+      val streamOut = ByteArrayOutputStream()
+      val encResult = engine.encryptStream(
+        dek,
+        ByteArrayInputStream(multiSegmentPlaintext),
+        streamOut,
+        ad,
+      )
+      check(encResult is CryptoResult.Success) { "Failed to encrypt multi-segment test payload." }
+      val ciphertext = streamOut.toByteArray()
+      val segSize = CryptoConstants.STREAM_CIPHERTEXT_SEGMENT_SIZE
+      val headerSize = CryptoConstants.STREAM_HEADER_SIZE_BYTES
+      check(ciphertext.size > segSize * 2) { "Test payload did not span 3 segments." }
+
+      // 1. Truncated ciphertext
+      val truncatedTail = ciphertext.copyOf(ciphertext.size - 1)
+      check(engine.decryptStream(dek, ByteArrayInputStream(truncatedTail), ad) is CryptoResult.Failure) {
+        "Truncated ciphertext was not rejected."
+      }
+      val truncatedSegment = ciphertext.copyOf(segSize)
+      check(engine.decryptStream(dek, ByteArrayInputStream(truncatedSegment), ad) is CryptoResult.Failure) {
+        "Segment-truncated ciphertext was not rejected."
+      }
+
+      // 2. Reordered segments (swap body of segment 0 and segment 1)
+      val reordered = ciphertext.copyOf()
+      val seg0BodyLen = segSize - headerSize
+      val seg0Body = ciphertext.copyOfRange(headerSize, segSize)
+      val seg1Body = ciphertext.copyOfRange(segSize, segSize + seg0BodyLen)
+      System.arraycopy(seg1Body, 0, reordered, headerSize, seg0BodyLen)
+      System.arraycopy(seg0Body, 0, reordered, segSize, seg0BodyLen)
+      check(engine.decryptStream(dek, ByteArrayInputStream(reordered), ad) is CryptoResult.Failure) {
+        "Reordered-segment ciphertext was not rejected."
+      }
+
+      // 3. Appended data
+      val appended = ciphertext.copyOf(ciphertext.size + 1)
+      appended[appended.lastIndex] = 0x7F
+      check(engine.decryptStream(dek, ByteArrayInputStream(appended), ad) is CryptoResult.Failure) {
+        "Appended-data ciphertext was not rejected."
+      }
+    } finally {
+      MemoryWipe.zero(dek)
+    }
+    return "Truncated, reordered-segment, and appended-data ciphertexts rejected."
+  }
+
+  private fun checkContextAndKeyMismatch(engine: CryptoEngine): String {
+    val vmk = engine.generateVmk()
+    val wrongVmk = engine.generateVmk()
+    val vaultId = engine.generateVaultId()
+    val wrongVaultId = engine.generateVaultId()
+    val objectId = "obj-alpha".toByteArray(Charsets.UTF_8)
+    val wrongObjectId = "obj-beta".toByteArray(Charsets.UTF_8)
+    val dek = engine.generateDek()
+    val wrongDek = engine.generateDek()
+
+    engine.deriveVaultKeys(vmk).use { keys ->
+      engine.deriveVaultKeys(wrongVmk).use { wrongKeys ->
+        try {
+          val validCtx = AssociatedDataContext(
+            purpose = AdPurpose.DEK_WRAP,
+            vaultId = vaultId,
+            securityMode = SecurityMode.STANDARD,
+            objectId = objectId,
+          )
+          val wrappedResult = engine.wrapDek(keys.dekWrapKey, dek, validCtx)
+          check(wrappedResult is CryptoResult.Success) { "Failed to wrap DEK." }
+          val wrapped = wrappedResult.value
+
+          // Wrong key
+          check(engine.unwrapDek(wrongKeys.dekWrapKey, wrapped, validCtx) is CryptoResult.Failure) {
+            "Wrong key accepted on unwrapDek."
+          }
+
+          // Wrong object ID
+          val wrongObjCtx = AssociatedDataContext(
+            purpose = AdPurpose.DEK_WRAP,
+            vaultId = vaultId,
+            securityMode = SecurityMode.STANDARD,
+            objectId = wrongObjectId,
+          )
+          check(engine.unwrapDek(keys.dekWrapKey, wrapped, wrongObjCtx) is CryptoResult.Failure) {
+            "Wrong object ID accepted on unwrapDek."
+          }
+
+          // Wrong vault ID
+          val wrongVaultCtx = AssociatedDataContext(
+            purpose = AdPurpose.DEK_WRAP,
+            vaultId = wrongVaultId,
+            securityMode = SecurityMode.STANDARD,
+            objectId = objectId,
+          )
+          check(engine.unwrapDek(keys.dekWrapKey, wrapped, wrongVaultCtx) is CryptoResult.Failure) {
+            "Wrong vault ID accepted on unwrapDek."
+          }
+
+          // Wrong mode
+          val wrongModeCtx = AssociatedDataContext(
+            purpose = AdPurpose.DEK_WRAP,
+            vaultId = vaultId,
+            securityMode = SecurityMode.PASSPHRASE_ONLY,
+            objectId = objectId,
+          )
+          check(engine.unwrapDek(keys.dekWrapKey, wrapped, wrongModeCtx) is CryptoResult.Failure) {
+            "Wrong security mode accepted on unwrapDek."
+          }
+
+          // Stream wrong key & wrong AD
+          val validStreamAd = AssociatedDataBuilder.build(
+            AssociatedDataContext(
+              purpose = AdPurpose.FILE_STREAM,
+              vaultId = vaultId,
+              securityMode = SecurityMode.STANDARD,
+              objectId = objectId,
+            ),
+          )
+          val wrongStreamAd = AssociatedDataBuilder.build(
+            AssociatedDataContext(
+              purpose = AdPurpose.FILE_STREAM,
+              vaultId = vaultId,
+              securityMode = SecurityMode.HARDWARE_BOUND,
+              objectId = objectId,
+            ),
+          )
+          val streamOut = ByteArrayOutputStream()
+          engine.encryptStream(dek, ByteArrayInputStream(ByteArray(256) { 0x42 }), streamOut, validStreamAd)
+          val streamCiphertext = streamOut.toByteArray()
+
+          check(engine.decryptStream(wrongDek, ByteArrayInputStream(streamCiphertext), validStreamAd) is CryptoResult.Failure) {
+            "Wrong DEK accepted on decryptStream."
+          }
+          check(engine.decryptStream(dek, ByteArrayInputStream(streamCiphertext), wrongStreamAd) is CryptoResult.Failure) {
+            "Wrong mode AD accepted on decryptStream."
+          }
+        } finally {
+          MemoryWipe.zero(vmk, wrongVmk, dek, wrongDek)
+        }
+      }
+    }
+    return "Wrong key, object ID, vault ID, and security mode all rejected."
+  }
+
+  private fun checkArgon2Bounds(engine: CryptoEngine): String {
+    val validSalt = ByteArray(16) { 0x07 }
+    val invalidCases = listOf(
+      Argon2Parameters(memoryKiB = 32, iterations = 3, parallelism = 4, salt = validSalt),
+      Argon2Parameters(memoryKiB = 65_535, iterations = 3, parallelism = 4, salt = validSalt),
+      Argon2Parameters(memoryKiB = 262_145, iterations = 3, parallelism = 4, salt = validSalt),
+      Argon2Parameters(memoryKiB = 65_536, iterations = 2, parallelism = 4, salt = validSalt),
+      Argon2Parameters(memoryKiB = 65_536, iterations = 11, parallelism = 4, salt = validSalt),
+      Argon2Parameters(memoryKiB = 65_536, iterations = 3, parallelism = 0, salt = validSalt),
+      Argon2Parameters(memoryKiB = 65_536, iterations = 3, parallelism = 5, salt = validSalt),
+      Argon2Parameters(memoryKiB = 65_536, iterations = 3, parallelism = 4, salt = ByteArray(15)),
+      Argon2Parameters(memoryKiB = 65_536, iterations = 3, parallelism = 4, salt = ByteArray(17)),
+      Argon2Parameters(memoryKiB = 65_536, iterations = 3, parallelism = 4, salt = validSalt, version = 0x10),
+    )
+
+    val dummyPass = "test".toCharArray()
+    val vmk = engine.generateVmk()
+    val vaultId = engine.generateVaultId()
+    try {
+      for (params in invalidCases) {
+        var threw = false
+        try {
+          engine.derivePassphraseKey(dummyPass, params)
+        } catch (_: IllegalArgumentException) {
+          threw = true
+        }
+        check(threw) { "Out-of-range Argon2 params were not rejected before allocation." }
+
+        val sealResult = engine.sealVmkWithPassphrase(vmk, dummyPass, vaultId, SecurityMode.STANDARD, params)
+        check(sealResult is CryptoResult.Failure && sealResult.reason == CryptoErrorReason.INVALID_PARAMETERS) {
+          "sealVmkWithPassphrase did not reject out-of-range Argon2 params."
+        }
+      }
+
+      // Boundary checks for accepted values
+      check(Argon2Parameters(65_536, 3, 1, validSalt).isWithinVaultBounds()) { "Lower bounds should be accepted." }
+      check(Argon2Parameters(262_144, 10, 4, validSalt).isWithinVaultBounds()) { "Upper bounds should be accepted." }
+    } finally {
+      MemoryWipe.zero(dummyPass)
+      MemoryWipe.zero(vmk)
+    }
+    return "All ${invalidCases.size} out-of-range cases rejected before memory allocation."
+  }
+
+  private fun checkNonDeterminism(engine: CryptoEngine): String {
+    val key = engine.generateDek()
+    val vaultId = engine.generateVaultId()
+    val ad = AssociatedDataBuilder.build(
+      AssociatedDataContext(
+        purpose = AdPurpose.SMALL_DATA,
+        vaultId = vaultId,
+        securityMode = SecurityMode.STANDARD,
+        objectId = "nondet-obj".toByteArray(Charsets.UTF_8),
+      ),
+    )
+    val payload = ByteArray(512) { 0x2A }
+    try {
+      val c1 = engine.encryptSmall(key, payload, ad)
+      val c2 = engine.encryptSmall(key, payload, ad)
+      check(!c1.contentEquals(c2)) { "encryptSmall produced identical ciphertexts." }
+
+      val s1 = ByteArrayOutputStream()
+      val s2 = ByteArrayOutputStream()
+      engine.encryptStream(key, ByteArrayInputStream(payload), s1, ad)
+      engine.encryptStream(key, ByteArrayInputStream(payload), s2, ad)
+      check(!s1.toByteArray().contentEquals(s2.toByteArray())) {
+        "encryptStream produced identical ciphertexts."
+      }
+    } finally {
+      MemoryWipe.zero(key)
+    }
+    return "Repeated encryptions produced distinct ciphertexts for small and stream modes."
+  }
+
+  private fun hexToBytes(hex: String): ByteArray {
+    val cleaned = hex.replace(" ", "")
+    require(cleaned.length % 2 == 0) { "Invalid hex length." }
+    return ByteArray(cleaned.length / 2) { index ->
+      cleaned.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+    }
+  }
+}
