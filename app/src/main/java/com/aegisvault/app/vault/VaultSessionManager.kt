@@ -74,6 +74,7 @@ class VaultSessionManager(
   private var beforeLockHookWithRepository: ((VaultSession, VaultRepository?) -> Unit)? = null
   private var invokingBeforeLockHook: Boolean = false
   private var backupInProgress: Boolean = false
+  private var videoPlaybackActive: Boolean = false
   private var hasPendingCreation: Boolean = false
   private var lastLockWasManualForNav: Boolean = false
 
@@ -286,13 +287,38 @@ class VaultSessionManager(
   fun setBackupInProgress(active: Boolean) {
     synchronized(lockObj) {
       backupInProgress = active
+      updateInactivityPauseLocked()
+    }
+  }
+
+  /**
+   * Pauses the inactivity auto-lock timer only while a video is really playing in the foreground.
+   * Independent of [setBackupInProgress] so ending one never unpauses the other.
+   * Backgrounding, screen off, and manual lock still lock immediately.
+   */
+  fun setVideoPlaybackActive(active: Boolean) {
+    synchronized(lockObj) {
+      val wasActive = videoPlaybackActive
+      videoPlaybackActive = active
       if (active) {
         inactivityJob?.cancel()
         inactivityJob = null
-      } else if (activeSession?.isActive == true || hasPendingCreation) {
+      } else if (wasActive && !backupInProgress && (activeSession?.isActive == true || hasPendingCreation)) {
         lastInteractionElapsedMs = clockMs()
         scheduleInactivityCheckLocked()
       }
+    }
+  }
+
+  private fun isInactivityTimerPausedLocked(): Boolean = backupInProgress || videoPlaybackActive
+
+  private fun updateInactivityPauseLocked() {
+    if (isInactivityTimerPausedLocked()) {
+      inactivityJob?.cancel()
+      inactivityJob = null
+    } else if (activeSession?.isActive == true || hasPendingCreation) {
+      lastInteractionElapsedMs = clockMs()
+      scheduleInactivityCheckLocked()
     }
   }
 
@@ -448,7 +474,7 @@ class VaultSessionManager(
       val deadline = pickerExceptionDeadlineMs
       val pickerExpired = deadline != null && now >= deadline
       val inactivityExpired =
-        !backupInProgress && (now - lastInteractionElapsedMs >= _state.value.autoLockTimeout.durationMs)
+        !isInactivityTimerPausedLocked() && (now - lastInteractionElapsedMs >= _state.value.autoLockTimeout.durationMs)
       shouldInterruptCreation = hasPendingCreation && inactivityExpired
       if (shouldInterruptCreation) {
         hasPendingCreation = false
@@ -497,6 +523,7 @@ class VaultSessionManager(
       activePickerSession = null
       activePickerRepository = null
       backupInProgress = false
+      videoPlaybackActive = false
       inactivityJob?.cancel()
       inactivityJob = null
       pickerTimeoutJob?.cancel()
@@ -545,7 +572,7 @@ class VaultSessionManager(
 
   private fun scheduleInactivityCheckLocked() {
     inactivityJob?.cancel()
-    if ((activeSession?.isActive != true && !hasPendingCreation) || backupInProgress) return
+    if ((activeSession?.isActive != true && !hasPendingCreation) || isInactivityTimerPausedLocked()) return
     val timeoutMs = _state.value.autoLockTimeout.durationMs
     val elapsedSinceInteraction = (clockMs() - lastInteractionElapsedMs).coerceAtLeast(0L)
     val remainingMs = (timeoutMs - elapsedSinceInteraction).coerceAtLeast(0L)
@@ -554,7 +581,7 @@ class VaultSessionManager(
       val lockVaultNow: Boolean
       val interruptCreationNow: Boolean
       synchronized(lockObj) {
-        val timedOut = !backupInProgress &&
+        val timedOut = !isInactivityTimerPausedLocked() &&
           (clockMs() - lastInteractionElapsedMs) >= _state.value.autoLockTimeout.durationMs
         lockVaultNow = activeSession?.isActive == true && timedOut
         interruptCreationNow = hasPendingCreation && timedOut

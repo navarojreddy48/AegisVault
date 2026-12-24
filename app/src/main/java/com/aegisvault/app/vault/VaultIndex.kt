@@ -15,7 +15,8 @@ import java.nio.charset.CodingErrorAction
 enum class VaultItemType(val wireValue: Byte) {
   DOCUMENT(0x01),
   IMAGE(0x02),
-  NOTE(0x03);
+  NOTE(0x03),
+  VIDEO(0x04);
 
   companion object {
     fun fromWireValue(value: Byte): VaultItemType? = entries.firstOrNull { it.wireValue == value }

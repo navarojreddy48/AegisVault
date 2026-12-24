@@ -200,7 +200,7 @@ Strict parsing enforces `MAX_HEADER_FILE_BYTES = 8192`, rejects unknown versions
 
 ## 11. Encrypted Vault Index (`<vaultDir>/index`)
 
-Serialized with magic `"AVIX"` (`4B`), `formatVersion` (`4B`), monotonic `revision` (`8B BE`), `itemCount` (`4B BE`, max `100000`), and per-item records (`objectId` 16B, `wrappedDek`, `name` UTF-8, `type` 1B, `mimeType` UTF-8, `plaintextSize`, `createdAt`, `updatedAt`, `ciphertextLength`).
+Serialized with magic `"AVIX"` (`4B`), `formatVersion` (`4B`), monotonic `revision` (`8B BE`), `itemCount` (`4B BE`, max `100000`), and per-item records (`objectId` 16B, `wrappedDek`, `name` UTF-8, `type` 1B: `0x01` document, `0x02` image, `0x03` note, `0x04` video, `mimeType` UTF-8, `plaintextSize`, `createdAt`, `updatedAt`, `ciphertextLength`). Unknown `type` values fail closed. **Compatibility note:** older app versions cannot open a vault or backup that contains a video (`0x04`).
 
 Encrypted as one file with `XChaCha20Poly1305` using `indexKey` and length-prefixed AD (`purpose = "index"`, `vaultId`, `securityMode`). Written atomically (temp file -> `fsync` -> rename). Ciphertext object files live under `<vaultDir>/objects/<hex-object-id>` (where `<vaultDir>` is `filesDir/vault` or `filesDir/vault2`).
 
@@ -242,7 +242,7 @@ Followed by `itemCount` consecutive item records:
 | `4` bytes + `16` bytes | `objectId` | Length-prefixed raw 16-byte object ID (duplicates rejected) |
 | `4` bytes + `1..256` bytes | `wrappedDek` | Length-prefixed wrapped DEK (`XChaCha20Poly1305`) |
 | `4` bytes + `0..1024` bytes | `name` | Length-prefixed strict UTF-8 display name (never used as a filesystem path) |
-| `1` byte | `type` | `0x01` document, `0x02` image, `0x03` note |
+| `1` byte | `type` | `0x01` document, `0x02` image, `0x03` note, `0x04` video (unknown values rejected; older app versions cannot open a backup containing a video) |
 | `4` bytes + `0..256` bytes | `mimeType` | Length-prefixed strict UTF-8 MIME type |
 | `8` bytes | `plaintextSizeBytes` | `int64_be` (`>= 0`) |
 | `8` bytes | `createdAtEpochMs` | `int64_be` |

@@ -36,6 +36,10 @@ object VaultConstants {
     "image/png",
     "image/webp",
     "text/plain",
+    "video/mp4",
+    "video/quicktime",
+    "video/3gpp",
+    "video/webm",
   )
   val IMAGE_IMPORT_MIME_TYPES: Array<String> = arrayOf(
     "image/jpeg",
@@ -45,6 +49,12 @@ object VaultConstants {
   val DOCUMENT_IMPORT_MIME_TYPES: Array<String> = arrayOf(
     "application/pdf",
     "text/plain",
+  )
+  val VIDEO_IMPORT_MIME_TYPES: Array<String> = arrayOf(
+    "video/mp4",
+    "video/quicktime",
+    "video/3gpp",
+    "video/webm",
   )
 
   const val USAGE_FILE_NAME: String = "usage"

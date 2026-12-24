@@ -1243,7 +1243,11 @@ class VaultRepository(
       if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
       if (isCancelled()) return VaultOperationResult.Failure(VaultError.IMPORT_CANCELLED)
 
-      val fallbackName = if (verifiedType.itemType == VaultItemType.IMAGE) "Image" else "Document"
+      val fallbackName = when (verifiedType.itemType) {
+        VaultItemType.IMAGE -> "Image"
+        VaultItemType.VIDEO -> "Video"
+        else -> "Document"
+      }
       val sanitizedName = ItemNameSanitizer.sanitize(rawDisplayName, fallbackName)
       val newItem = VaultItemMetadata(
         objectId = objectId,
@@ -1527,6 +1531,7 @@ class VaultRepository(
     title: String,
     bodyBytes: ByteArray,
     nowEpochMs: Long = System.currentTimeMillis(),
+    syncUsageOnSave: Boolean = false,
   ): VaultOperationResult<VaultItemMetadata> {
     verifySessionMatchesRepository(session)?.let { err ->
       return VaultOperationResult.Failure(err)
@@ -1673,13 +1678,23 @@ class VaultRepository(
               }
             }
           }
-          moveItemUsageAsync(
-            session = session,
-            oldObjectIdHex = oldObjectIdToDelete,
-            newObjectIdHex = newObjectHex,
-            validItemIds = validIds,
-            nowEpochMs = nowEpochMs,
-          )
+          if (syncUsageOnSave) {
+            moveItemUsageSync(
+              session = session,
+              oldObjectIdHex = oldObjectIdToDelete,
+              newObjectIdHex = newObjectHex,
+              validItemIds = validIds,
+              nowEpochMs = nowEpochMs,
+            )
+          } else {
+            moveItemUsageAsync(
+              session = session,
+              oldObjectIdHex = oldObjectIdToDelete,
+              newObjectIdHex = newObjectHex,
+              validItemIds = validIds,
+              nowEpochMs = nowEpochMs,
+            )
+          }
           VaultOperationResult.Success(savedNewItem)
         }
         is VaultOperationResult.Failure -> commitRes
@@ -2163,6 +2178,37 @@ class VaultRepository(
         }
         writeEncryptedUsageLocked(session, current)
       }
+    }
+  }
+
+  internal fun moveItemUsageSync(
+    session: VaultSession,
+    oldObjectIdHex: String?,
+    newObjectIdHex: String,
+    validItemIds: Set<String>? = null,
+    nowEpochMs: Long = System.currentTimeMillis(),
+  ): Boolean {
+    return try {
+      if (!session.isActive || verifySessionMatchesRepository(session) != null) return false
+      val sanitizedTime = nowEpochMs.coerceAtLeast(0L)
+      synchronized(usageLock) {
+        if (!session.isActive || verifySessionMatchesRepository(session) != null) return@synchronized false
+        val current = LinkedHashMap(loadUsageLocked(session))
+        val previousTime = if (oldObjectIdHex != null && oldObjectIdHex != newObjectIdHex) {
+          current.remove(oldObjectIdHex)
+        } else {
+          current[newObjectIdHex]
+        }
+        if (validItemIds != null) {
+          current.keys.retainAll(validItemIds)
+        }
+        if (validItemIds == null || newObjectIdHex in validItemIds) {
+          current[newObjectIdHex] = maxOf(previousTime ?: 0L, sanitizedTime)
+        }
+        writeEncryptedUsageLocked(session, current)
+      }
+    } catch (_: Exception) {
+      false
     }
   }
 

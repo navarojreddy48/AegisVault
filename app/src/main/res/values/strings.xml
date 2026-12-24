@@ -125,6 +125,7 @@
     <string name="category_documents">Documents</string>
     <string name="category_images">Images</string>
     <string name="category_notes">Notes</string>
+    <string name="category_videos">Videos</string>
     <string name="dashboard_sort_label">Sort</string>
     <string name="dashboard_sort_name">Name</string>
     <string name="dashboard_sort_newest">Newest</string>
@@ -151,6 +152,11 @@
     <string name="dashboard_item_type_document">Document</string>
     <string name="dashboard_item_type_image">Image</string>
     <string name="dashboard_item_type_note">Note</string>
+    <string name="dashboard_item_type_mp4">MP4</string>
+    <string name="dashboard_item_type_mov">MOV</string>
+    <string name="dashboard_item_type_3gp">3GP</string>
+    <string name="dashboard_item_type_webm">WebM</string>
+    <string name="dashboard_item_type_video">Video</string>
     <string name="dashboard_item_damaged_badge">Damaged</string>
     <string name="dashboard_item_damaged_title">Damaged vault item</string>
     <string name="dashboard_item_damaged_missing_body">The encrypted file for this entry is missing from app storage. The entry is kept visible so you can review or remove it.</string>
@@ -187,6 +193,7 @@
     <string name="import_status_done">Imported</string>
     <string name="import_status_unsupported">Rejected: unsupported file type or signature mismatch</string>
     <string name="import_status_too_large">Rejected: exceeds 50 MB limit</string>
+    <string name="import_status_video_too_large">Rejected: videos can be up to 50 MB</string>
     <string name="import_status_low_storage">Failed: low storage space</string>
     <string name="import_status_cancelled">Cancelled</string>
     <string name="import_status_failed">Failed to import</string>
@@ -228,6 +235,13 @@
     <string name="item_viewer_pdf_page_cd">Decrypted PDF page %1$d</string>
     <string name="item_viewer_more_actions">Item options</string>
     <string name="item_viewer_action_edit_note">Edit note</string>
+    <string name="item_viewer_video_play">Play video</string>
+    <string name="item_viewer_video_pause">Pause video</string>
+    <string name="item_viewer_video_seek_cd">Video playback position</string>
+    <string name="item_viewer_video_preparing">Preparing video in memory…</string>
+    <string name="item_viewer_video_surface_cd">Decrypted video playback</string>
+    <string name="item_viewer_video_error_unsupported">This video could not be played on this device (unsupported format or playback error). The file is still safe in your vault and you can export it from the menu.</string>
+    <string name="item_viewer_video_error_memory">There is not enough memory available right now to open this video safely. The file is still safe in your vault and you can export it from the menu.</string>
 
     <!-- Export flow -->
     <string name="export_action">Export unencrypted copy</string>
@@ -421,6 +435,7 @@
     <string name="note_restore_opened_cancel">Cancel</string>
     <string name="note_empty_existing_title">Note is empty</string>
     <string name="note_empty_existing_body">You deleted all text from this note. It has not been autosaved empty. Choose what to do before leaving.</string>
+    <string name="note_empty_existing_save_body">You deleted all text from this note. It has not been autosaved empty. Choose what to do.</string>
     <string name="note_empty_keep_previous">Keep previous version</string>
     <string name="note_empty_save_empty">Save empty note</string>
     <string name="note_empty_delete">Delete note</string>
@@ -562,6 +577,10 @@
     <string name="category_add_note_cd">New encrypted note</string>
     <string name="category_add_images_cd">Import and encrypt images</string>
     <string name="category_add_documents_cd">Import and encrypt documents</string>
+    <string name="category_videos_empty_title">No videos yet</string>
+    <string name="category_videos_empty_body">Tap the + button below to import and encrypt MP4, MOV, 3GP, or WebM videos. Videos can be up to 50 MB.</string>
+    <string name="category_videos_limit_note">Videos can be up to 50 MB.</string>
+    <string name="category_add_videos_cd">Import and encrypt videos</string>
     <string name="category_sort_cd">Sort items</string>
 
     <string name="dashboard_search_empty_title">No matching items</string>

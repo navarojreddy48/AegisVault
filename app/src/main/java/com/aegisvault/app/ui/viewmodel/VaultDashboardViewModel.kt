@@ -58,6 +58,7 @@ data class ImportBatchState(
   val isCompleted: Boolean = false,
   val currentIndex: Int = 0,
   val files: List<ImportFileProgress> = emptyList(),
+  val expectedCategory: VaultCategory? = null,
 ) {
   val importedCount: Int get() = files.count { it.status == ImportFileStatus.IMPORTED }
   val skippedOrFailedCount: Int
@@ -399,6 +400,7 @@ class VaultDashboardViewModel : ViewModel() {
             isCompleted = false,
             currentIndex = 0,
             files = initialProgress,
+            expectedCategory = expectedCategory,
           ),
           transientBannerErrorRes = null,
         )
@@ -487,7 +489,9 @@ class VaultDashboardViewModel : ViewModel() {
           _uiState.update { state ->
             if (!isStillValid(session, epoch)) return@update state
             val updatedContent = when (val cur = state.contentState) {
-              is DashboardContentState.Ready -> DashboardContentState.Ready(cur.items + dashboardItem)
+              is DashboardContentState.Ready -> DashboardContentState.Ready(
+                mergeOrReplaceItem(cur.items, dashboardItem),
+              )
               else -> cur
             }
             state.copy(
@@ -577,5 +581,17 @@ class VaultDashboardViewModel : ViewModel() {
     } catch (_: Exception) {
       null
     }
+  }
+}
+
+internal fun mergeOrReplaceItem(
+  items: List<DashboardVaultItem>,
+  incoming: DashboardVaultItem,
+): List<DashboardVaultItem> {
+  val existingIndex = items.indexOfFirst { it.id == incoming.id }
+  return if (existingIndex >= 0) {
+    items.toMutableList().apply { set(existingIndex, incoming) }
+  } else {
+    items + incoming
   }
 }

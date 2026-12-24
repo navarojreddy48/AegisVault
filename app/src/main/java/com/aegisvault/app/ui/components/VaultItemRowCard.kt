@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,6 +48,7 @@ import com.aegisvault.app.ui.theme.AegisTypeNote
 import com.aegisvault.app.ui.theme.AegisTypeOther
 import com.aegisvault.app.ui.theme.AegisTypePdf
 import com.aegisvault.app.ui.theme.AegisTypeText
+import com.aegisvault.app.ui.theme.AegisTypeVideo
 import com.aegisvault.app.vault.ByteSizeFormatter
 import com.aegisvault.app.vault.DashboardVaultItem
 import com.aegisvault.app.vault.VaultItemType
@@ -81,6 +83,7 @@ fun VaultItemRowCard(
     item.metadata.mimeType == "application/pdf" -> Icons.Outlined.PictureAsPdf
     item.metadata.mimeType == "text/plain" -> Icons.AutoMirrored.Outlined.TextSnippet
     item.metadata.type == VaultItemType.IMAGE -> Icons.Outlined.Image
+    item.metadata.type == VaultItemType.VIDEO -> Icons.Outlined.Videocam
     item.metadata.type == VaultItemType.NOTE -> Icons.Outlined.EditNote
     else -> Icons.Outlined.Description
   }
@@ -89,6 +92,7 @@ fun VaultItemRowCard(
     item.metadata.mimeType == "application/pdf" -> AegisTypePdf
     item.metadata.mimeType == "text/plain" -> AegisTypeText
     item.metadata.type == VaultItemType.IMAGE -> AegisTypeImage
+    item.metadata.type == VaultItemType.VIDEO -> AegisTypeVideo
     item.metadata.type == VaultItemType.NOTE -> AegisTypeNote
     item.metadata.type == VaultItemType.DOCUMENT -> AegisTypeDocument
     else -> AegisTypeOther
@@ -219,9 +223,14 @@ private fun itemTypeLabelRes(mimeType: String, itemType: VaultItemType): Int = w
   "image/png" -> R.string.dashboard_item_type_png
   "image/webp" -> R.string.dashboard_item_type_webp
   "text/plain" -> R.string.dashboard_item_type_text
+  "video/mp4" -> R.string.dashboard_item_type_mp4
+  "video/quicktime" -> R.string.dashboard_item_type_mov
+  "video/3gpp" -> R.string.dashboard_item_type_3gp
+  "video/webm" -> R.string.dashboard_item_type_webm
   else -> when (itemType) {
     VaultItemType.DOCUMENT -> R.string.dashboard_item_type_document
     VaultItemType.IMAGE -> R.string.dashboard_item_type_image
     VaultItemType.NOTE -> R.string.dashboard_item_type_note
+    VaultItemType.VIDEO -> R.string.dashboard_item_type_video
   }
 }

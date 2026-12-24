@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.ui.model.VaultCategory
 import com.aegisvault.app.ui.theme.AegisCardShape
 import com.aegisvault.app.ui.theme.AegisDialogSurface
 import com.aegisvault.app.ui.theme.AegisGlassBorderBottom
@@ -113,7 +114,7 @@ fun ImportBatchDialog(
         ) {
           LazyColumn {
             items(batch.files, key = { it.index }) { entry ->
-              ImportFileProgressRow(entry = entry)
+              ImportFileProgressRow(entry = entry, expectedCategory = batch.expectedCategory)
               if (entry.index < batch.files.lastIndex) {
                 HorizontalDivider(
                   color = AegisGlassBorderBottom,
@@ -185,7 +186,10 @@ fun ImportBatchDialog(
 }
 
 @Composable
-private fun ImportFileProgressRow(entry: ImportFileProgress) {
+private fun ImportFileProgressRow(
+  entry: ImportFileProgress,
+  expectedCategory: VaultCategory? = null,
+) {
   val statusText = when (entry.status) {
     ImportFileStatus.QUEUED -> stringResource(R.string.import_status_queued)
     ImportFileStatus.RUNNING -> stringResource(
@@ -204,7 +208,13 @@ private fun ImportFileProgressRow(entry: ImportFileProgress) {
       }
     }
     ImportFileStatus.UNSUPPORTED_TYPE -> stringResource(R.string.import_status_unsupported)
-    ImportFileStatus.TOO_LARGE -> stringResource(R.string.import_status_too_large)
+    ImportFileStatus.TOO_LARGE -> stringResource(
+      if (expectedCategory == VaultCategory.VIDEOS) {
+        R.string.import_status_video_too_large
+      } else {
+        R.string.import_status_too_large
+      },
+    )
     ImportFileStatus.LOW_STORAGE -> stringResource(R.string.import_status_low_storage)
     ImportFileStatus.CANCELLED -> stringResource(R.string.import_status_cancelled)
     ImportFileStatus.FAILED -> stringResource(R.string.import_status_failed)

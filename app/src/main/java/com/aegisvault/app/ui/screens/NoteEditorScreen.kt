@@ -86,6 +86,8 @@ fun NoteEditorScreen(
   onDismissRestoreVersionDialog: () -> Unit,
   onKeepPreviousVersionAndLeave: () -> Unit,
   onSaveEmptyNoteAndLeave: () -> Unit,
+  onKeepPreviousVersionAndStay: () -> Unit = onKeepPreviousVersionAndLeave,
+  onSaveEmptyNoteAndStay: () -> Unit = onSaveEmptyNoteAndLeave,
   onDeleteNoteAndLeave: () -> Unit,
   onDismissEmptyExistingNoteDialog: () -> Unit,
   onRetrySaveAndLeave: () -> Unit,
@@ -478,6 +480,7 @@ fun NoteEditorScreen(
   }
 
   if (uiState.showEmptyExistingNoteDialog) {
+    val fromSave = uiState.emptyExistingNoteFromSave
     AlertDialog(
       onDismissRequest = onDismissEmptyExistingNoteDialog,
       modifier = GlassDialogSurfaceModifier(),
@@ -487,12 +490,14 @@ fun NoteEditorScreen(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            text = stringResource(R.string.note_empty_existing_body),
+            text = stringResource(
+              if (fromSave) R.string.note_empty_existing_save_body else R.string.note_empty_existing_body,
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           OutlinedButton(
-            onClick = onSaveEmptyNoteAndLeave,
+            onClick = if (fromSave) onSaveEmptyNoteAndStay else onSaveEmptyNoteAndLeave,
             modifier = Modifier
               .fillMaxWidth()
               .heightIn(min = 48.dp)
@@ -515,7 +520,7 @@ fun NoteEditorScreen(
       },
       confirmButton = {
         Button(
-          onClick = onKeepPreviousVersionAndLeave,
+          onClick = if (fromSave) onKeepPreviousVersionAndStay else onKeepPreviousVersionAndLeave,
           modifier = Modifier
             .heightIn(min = 48.dp)
             .testTag("note_empty_keep_previous"),

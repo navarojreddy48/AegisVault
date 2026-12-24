@@ -27,6 +27,8 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -68,6 +70,7 @@ import com.aegisvault.app.ui.theme.AegisDialogSurface
 import com.aegisvault.app.ui.theme.AegisTypeDocument
 import com.aegisvault.app.ui.theme.AegisTypeImage
 import com.aegisvault.app.ui.theme.AegisTypeNote
+import com.aegisvault.app.ui.theme.AegisTypeVideo
 import com.aegisvault.app.ui.viewmodel.DashboardContentState
 import com.aegisvault.app.ui.viewmodel.VaultDashboardUiState
 import com.aegisvault.app.ui.viewmodel.VaultSortOrder
@@ -119,6 +122,7 @@ fun CategoryScreen(
     VaultCategory.NOTES -> stringResource(R.string.category_add_note_cd)
     VaultCategory.IMAGES -> stringResource(R.string.category_add_images_cd)
     VaultCategory.DOCUMENTS -> stringResource(R.string.category_add_documents_cd)
+    VaultCategory.VIDEOS -> stringResource(R.string.category_add_videos_cd)
   }
 
   AegisBackground {
@@ -259,6 +263,30 @@ fun CategoryScreen(
             }
           }
 
+          if (category == VaultCategory.VIDEOS) {
+            item(key = "category_videos_limit_note") {
+              GlassCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = stringResource(R.string.category_videos_limit_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("category_videos_limit_note"),
+                  )
+                }
+              }
+            }
+          }
+
           when (uiState.contentState) {
             DashboardContentState.Loading -> {
               item(key = "category_loading") {
@@ -329,6 +357,12 @@ fun CategoryScreen(
                       AegisTypeDocument,
                       R.string.category_documents_empty_title,
                       R.string.category_documents_empty_body,
+                    )
+                    VaultCategory.VIDEOS -> EmptyMeta(
+                      Icons.Outlined.Videocam,
+                      AegisTypeVideo,
+                      R.string.category_videos_empty_title,
+                      R.string.category_videos_empty_body,
                     )
                   }
                   CategoryStatusCard {

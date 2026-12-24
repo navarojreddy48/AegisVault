@@ -4,16 +4,22 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.view.Surface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.R
 import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.ui.viewer.AndroidMediaPlayerAdapter
 import com.aegisvault.app.ui.viewer.BoundedUtf8TextDecoder
 import com.aegisvault.app.ui.viewer.DecodedTextPreview
 import com.aegisvault.app.ui.viewer.InMemoryImageDecoder
 import com.aegisvault.app.ui.viewer.InMemoryPdfSession
+import com.aegisvault.app.ui.viewer.InMemoryVideoController
+import com.aegisvault.app.ui.viewer.InMemoryVideoDataSource
 import com.aegisvault.app.ui.viewer.PdfOpenError
 import com.aegisvault.app.ui.viewer.PdfSessionResult
+import com.aegisvault.app.ui.viewer.VideoPlaybackState
+import com.aegisvault.app.ui.viewer.VideoPlayerAdapter
 import com.aegisvault.app.vault.VaultItemMetadata
 import com.aegisvault.app.vault.VaultItemType
 import com.aegisvault.app.vault.VaultOperationResult
@@ -56,6 +62,7 @@ sealed interface ViewerContent {
     val bitmap: Bitmap?,
   ) : ViewerContent
   data class TextContent(val preview: DecodedTextPreview) : ViewerContent
+  data class VideoContent(val state: VideoPlaybackState) : ViewerContent
   data class Error(val messageRes: Int) : ViewerContent
 }
 
@@ -70,7 +77,15 @@ data class ItemViewerUiState(
  * All bitmaps, PdfRenderer, ParcelFileDescriptor, and decrypted text are cleared immediately on
  * leave or vault lock. Never writes plaintext to cache or temp storage.
  */
-class ItemViewerViewModel : ViewModel() {
+class ItemViewerViewModel internal constructor(
+  private val videoPlayerFactory: () -> VideoPlayerAdapter,
+  private val videoDataSourceFactory: (ByteArray) -> InMemoryVideoDataSource,
+) : ViewModel() {
+  constructor() : this(
+    videoPlayerFactory = { AndroidMediaPlayerAdapter() },
+    videoDataSourceFactory = { InMemoryVideoDataSource(it) },
+  )
+
   private val _uiState = MutableStateFlow(ItemViewerUiState())
   val uiState: StateFlow<ItemViewerUiState> = _uiState.asStateFlow()
 
@@ -78,9 +93,11 @@ class ItemViewerViewModel : ViewModel() {
   private val resourceLock = Any()
   private var pdfSession: InMemoryPdfSession? = null
   private var currentImageBitmap: Bitmap? = null
+  private var videoController: InMemoryVideoController? = null
   private var loadedObjectIdHex: String? = null
   private var exportAuthorizedItemId: String? = null
   var onItemOpened: ((objectIdHex: String, timestampMs: Long) -> Unit)? = null
+  var onVideoPlayingChanged: ((Boolean) -> Unit)? = null
 
   fun loadItem(
     repository: VaultRepository,
@@ -121,8 +138,22 @@ class ItemViewerViewModel : ViewModel() {
         return@launch
       }
 
-      // Decrypt fully and verify end of stream BEFORE decoding or showing anything.
-      val decryptResult = repository.readDecryptedItemBytesAsync(session, metadata)
+      // Decrypt fully and verify end of stream BEFORE decoding, playing, or showing anything.
+      val decryptResult = try {
+        repository.readDecryptedItemBytesAsync(session, metadata)
+      } catch (_: OutOfMemoryError) {
+        if (!isStillValid(session, epoch)) return@launch
+        val errRes = if (metadata.type == VaultItemType.VIDEO || metadata.mimeType.startsWith("video/")) {
+          R.string.item_viewer_video_error_memory
+        } else {
+          R.string.item_viewer_error_damaged
+        }
+        _uiState.value = ItemViewerUiState(
+          item = metadata,
+          content = ViewerContent.Error(errRes),
+        )
+        return@launch
+      }
       if (!isStillValid(session, epoch)) {
         if (decryptResult is VaultOperationResult.Success) {
           MemoryWipe.zero(decryptResult.value)
@@ -140,6 +171,7 @@ class ItemViewerViewModel : ViewModel() {
         }
       }
 
+      var wipePlaintextInFinally = true
       try {
         when {
           metadata.mimeType == "application/pdf" -> {
@@ -242,6 +274,54 @@ class ItemViewerViewModel : ViewModel() {
             }
           }
 
+          metadata.type == VaultItemType.VIDEO || metadata.mimeType.startsWith("video/") -> {
+            val controller = InMemoryVideoController(
+              playerFactory = videoPlayerFactory,
+              dataSourceFactory = videoDataSourceFactory,
+              onStateChanged = { playbackState ->
+                if (clearEpoch.get() != epoch) return@InMemoryVideoController
+                if (playbackState.errorRes != null) {
+                  _uiState.update { state ->
+                    if (clearEpoch.get() != epoch) state
+                    else state.copy(content = ViewerContent.Error(playbackState.errorRes))
+                  }
+                } else {
+                  _uiState.update { state ->
+                    if (clearEpoch.get() != epoch) state
+                    else state.copy(content = ViewerContent.VideoContent(playbackState))
+                  }
+                }
+              },
+              onPlayingChanged = { playing ->
+                if (clearEpoch.get() == epoch || !playing) {
+                  onVideoPlayingChanged?.invoke(playing)
+                }
+              },
+            )
+            val attached = synchronized(resourceLock) {
+              if (isStillValid(session, epoch)) {
+                videoController = controller
+                _uiState.value = ItemViewerUiState(
+                  item = metadata,
+                  content = ViewerContent.VideoContent(VideoPlaybackState()),
+                )
+                true
+              } else {
+                false
+              }
+            }
+            if (!attached) {
+              return@launch
+            }
+            // Ownership of plaintextBytes moves to InMemoryVideoController/DataSource,
+            // which releases player -> closes data source -> wipes bytes on close/error/lock.
+            wipePlaintextInFinally = false
+            controller.open(plaintextBytes)
+            val openedAt = System.currentTimeMillis()
+            repository.recordItemUsedAsync(session, metadata.objectFileName(), nowEpochMs = openedAt)
+            onItemOpened?.invoke(metadata.objectFileName(), openedAt)
+          }
+
           else -> {
             val preview = withContext(Dispatchers.Default) {
               BoundedUtf8TextDecoder.decode(plaintextBytes)
@@ -266,10 +346,32 @@ class ItemViewerViewModel : ViewModel() {
           }
         }
       } finally {
-        // Plaintext copy is wiped as soon as it has been decoded / copied into memfd.
-        MemoryWipe.zero(plaintextBytes)
+        if (wipePlaintextInFinally) {
+          // Plaintext copy is wiped as soon as it has been decoded / copied into memfd.
+          MemoryWipe.zero(plaintextBytes)
+        }
       }
     }
+  }
+
+  fun attachVideoSurface(surface: Surface?) {
+    synchronized(resourceLock) { videoController }?.attachSurface(surface)
+  }
+
+  fun toggleVideoPlayPause() {
+    synchronized(resourceLock) { videoController }?.togglePlayPause()
+  }
+
+  fun pauseVideo() {
+    synchronized(resourceLock) { videoController }?.pause()
+  }
+
+  fun seekVideoTo(positionMs: Int) {
+    synchronized(resourceLock) { videoController }?.seekTo(positionMs)
+  }
+
+  fun pollVideoPosition() {
+    synchronized(resourceLock) { videoController }?.pollPosition()
   }
 
   fun goToPdfPage(pageIndex: Int) {
@@ -505,6 +607,7 @@ class ItemViewerViewModel : ViewModel() {
     session.isActive && clearEpoch.get() == epoch
 
   private fun releaseResources() {
+    val controllerToClose: InMemoryVideoController?
     synchronized(resourceLock) {
       pdfSession?.close()
       pdfSession = null
@@ -512,7 +615,11 @@ class ItemViewerViewModel : ViewModel() {
         if (!bmp.isRecycled) bmp.recycle()
       }
       currentImageBitmap = null
+      controllerToClose = videoController
+      videoController = null
     }
+    controllerToClose?.close()
+    onVideoPlayingChanged?.invoke(false)
   }
 
   private fun tryDeleteDocument(contentResolver: ContentResolver, uri: Uri): Boolean {

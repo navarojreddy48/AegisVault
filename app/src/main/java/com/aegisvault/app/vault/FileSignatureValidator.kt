@@ -13,6 +13,10 @@ enum class SupportedImportType(
   PNG("image/png", VaultItemType.IMAGE),
   WEBP("image/webp", VaultItemType.IMAGE),
   PLAIN_TEXT("text/plain", VaultItemType.DOCUMENT),
+  MP4("video/mp4", VaultItemType.VIDEO),
+  MOV("video/quicktime", VaultItemType.VIDEO),
+  THREE_GP("video/3gpp", VaultItemType.VIDEO),
+  WEBM("video/webm", VaultItemType.VIDEO),
 }
 
 /**
@@ -27,6 +31,32 @@ object FileSignatureValidator {
   )
   private val RIFF_MAGIC = byteArrayOf(0x52, 0x49, 0x46, 0x46) // "RIFF"
   private val WEBP_MAGIC = byteArrayOf(0x57, 0x45, 0x42, 0x50) // "WEBP"
+  private val FTYP_MAGIC = byteArrayOf(0x66, 0x74, 0x79, 0x70) // "ftyp"
+  private val EBML_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
+
+  private const val EBML_ID_DOC_TYPE = 0x4282L
+  private const val MAX_DOC_TYPE_BYTES = 64L
+
+  private val DISALLOWED_IMAGE_BRANDS = setOf(
+    "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs",
+    "avif", "avis", "mif1", "msf1", "miaf", "j2ki", "j2is", "jp2 ",
+  )
+  private val DISALLOWED_AUDIO_BRANDS = setOf(
+    "M4A ", "M4B ", "M4P ", "mp4a", "3ga ", "f4a ", "f4b ",
+  )
+  private val GENERIC_ISOBMFF_BRANDS = setOf(
+    "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "iso7", "iso8", "iso9",
+    "mp41", "mp42",
+  )
+  private val EXPLICIT_MP4_VIDEO_BRANDS = setOf(
+    "avc1", "mmp4", "M4V ", "M4VP", "M4VH", "MSNV", "f4v ", "mp71",
+  )
+  private val MP4_VIDEO_BRANDS = GENERIC_ISOBMFF_BRANDS + EXPLICIT_MP4_VIDEO_BRANDS
+  private val MOV_VIDEO_BRANDS = setOf("qt  ")
+  private val THREE_GP_VIDEO_BRANDS = setOf(
+    "3gp1", "3gp2", "3gp3", "3gp4", "3gp5", "3gp6", "3gp7", "3gp8", "3gp9",
+    "3g2a", "3g2b", "3g2c", "3ge6", "3ge7", "3gg6", "3gr6", "3gs6",
+  )
 
   // Common disallowed binary headers to prevent spoofing plain text.
   private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
@@ -70,12 +100,21 @@ object FileSignatureValidator {
       return detectedBinary
     }
 
-    // If the source claims to be PDF/JPEG/PNG/WebP, reject because the magic bytes did not match.
+    // If the source claims a binary media/document format, reject because the magic bytes did not match.
     if (normalizedMime == SupportedImportType.PDF.mimeType ||
       normalizedMime == SupportedImportType.JPEG.mimeType ||
       normalizedMime == SupportedImportType.PNG.mimeType ||
-      normalizedMime == SupportedImportType.WEBP.mimeType
+      normalizedMime == SupportedImportType.WEBP.mimeType ||
+      normalizedMime == SupportedImportType.MP4.mimeType ||
+      normalizedMime == SupportedImportType.MOV.mimeType ||
+      normalizedMime == SupportedImportType.THREE_GP.mimeType ||
+      normalizedMime == SupportedImportType.WEBM.mimeType
     ) {
+      return null
+    }
+
+    // Never allow a malformed/unrecognized ftyp or EBML container to fall through as plain text.
+    if (isFtypBox(prefix, len) || startsWith(prefix, len, EBML_MAGIC)) {
       return null
     }
 
@@ -124,7 +163,166 @@ object FileSignatureValidator {
     ) {
       return SupportedImportType.WEBP
     }
+    if (isFtypBox(bytes, len)) return detectIsoBmffVideo(bytes, len)
+    if (startsWith(bytes, len, EBML_MAGIC)) return detectWebmVideo(bytes, len)
     return null
+  }
+
+  private fun isFtypBox(bytes: ByteArray, len: Int): Boolean =
+    len >= 8 && matchesAt(bytes, len, 4, FTYP_MAGIC)
+
+  private fun detectIsoBmffVideo(bytes: ByteArray, len: Int): SupportedImportType? {
+    if (len < 16) return null
+    val boxSize32 = readUint32Be(bytes, 0)
+    val headerSize: Long
+    val boxSize: Long
+    if (boxSize32 == 1L) {
+      if (len < 24) return null
+      boxSize = readInt64Be(bytes, 8)
+      headerSize = 16L
+    } else if (boxSize32 == 0L) {
+      // ftyp extending to EOF is malformed.
+      return null
+    } else {
+      boxSize = boxSize32
+      headerSize = 8L
+    }
+
+    // Require room for major_brand (4B) + minor_version (4B) and full box within sniff buffer.
+    val minBoxSize = headerSize + 8L
+    if (boxSize < minBoxSize || boxSize > len.toLong()) return null
+    val compatStart = (headerSize + 8L).toInt()
+    val boxEnd = boxSize.toInt()
+    if ((boxEnd - compatStart) % 4 != 0) return null
+
+    val majorBrand = readFourCc(bytes, headerSize.toInt()) ?: return null
+    if (majorBrand in DISALLOWED_IMAGE_BRANDS || majorBrand in DISALLOWED_AUDIO_BRANDS) {
+      return null
+    }
+
+    val compatibleBrands = ArrayList<String>((boxEnd - compatStart) / 4)
+    var pos = compatStart
+    while (pos + 4 <= boxEnd) {
+      val brand = readFourCc(bytes, pos) ?: return null
+      if (brand in DISALLOWED_IMAGE_BRANDS) return null
+      compatibleBrands.add(brand)
+      pos += 4
+    }
+
+    val hasExplicitVideoCompat = compatibleBrands.any {
+      it in EXPLICIT_MP4_VIDEO_BRANDS || it in MOV_VIDEO_BRANDS || it in THREE_GP_VIDEO_BRANDS
+    }
+    val hasDisallowedAudioCompat = compatibleBrands.any { it in DISALLOWED_AUDIO_BRANDS }
+
+    return when {
+      majorBrand in MOV_VIDEO_BRANDS -> SupportedImportType.MOV
+      majorBrand in THREE_GP_VIDEO_BRANDS -> SupportedImportType.THREE_GP
+      majorBrand in EXPLICIT_MP4_VIDEO_BRANDS -> SupportedImportType.MP4
+      majorBrand in GENERIC_ISOBMFF_BRANDS -> {
+        if (hasDisallowedAudioCompat && !hasExplicitVideoCompat) {
+          return null
+        }
+        when {
+          compatibleBrands.any { it in EXPLICIT_MP4_VIDEO_BRANDS } -> SupportedImportType.MP4
+          compatibleBrands.any { it in THREE_GP_VIDEO_BRANDS } -> SupportedImportType.THREE_GP
+          compatibleBrands.any { it in MOV_VIDEO_BRANDS } -> SupportedImportType.MOV
+          else -> SupportedImportType.MP4
+        }
+      }
+      else -> null
+    }
+  }
+
+  private fun detectWebmVideo(bytes: ByteArray, len: Int): SupportedImportType? {
+    if (len < 6) return null
+    val headerSizeVint = readEbmlVint(bytes, offset = 4, limit = len, maskMarker = true) ?: return null
+    if (headerSizeVint.isUnknownSize || headerSizeVint.value <= 0L) return null
+    val headerStart = headerSizeVint.nextOffset
+    if (headerSizeVint.value > (len - headerStart).toLong()) return null
+    val headerEnd = headerStart + headerSizeVint.value.toInt()
+
+    var pos = headerStart
+    var foundDocType: String? = null
+    while (pos < headerEnd) {
+      val idVint = readEbmlVint(bytes, offset = pos, limit = headerEnd, maskMarker = false) ?: return null
+      val sizeVint = readEbmlVint(bytes, offset = idVint.nextOffset, limit = headerEnd, maskMarker = true) ?: return null
+      if (sizeVint.isUnknownSize || sizeVint.value < 0L) return null
+      val dataStart = sizeVint.nextOffset
+      if (sizeVint.value > (headerEnd - dataStart).toLong()) return null
+      val dataEnd = dataStart + sizeVint.value.toInt()
+
+      if (idVint.value == EBML_ID_DOC_TYPE) {
+        if (foundDocType != null || sizeVint.value <= 0L || sizeVint.value > MAX_DOC_TYPE_BYTES) {
+          return null
+        }
+        val docTypeBytes = bytes.copyOfRange(dataStart, dataEnd)
+        if (docTypeBytes.any { it.toInt() !in 0x20..0x7E }) {
+          return null
+        }
+        foundDocType = String(docTypeBytes, Charsets.US_ASCII)
+      }
+      pos = dataEnd
+    }
+
+    return if (pos == headerEnd && foundDocType == "webm") {
+      SupportedImportType.WEBM
+    } else {
+      null
+    }
+  }
+
+  private data class EbmlVint(
+    val value: Long,
+    val nextOffset: Int,
+    val isUnknownSize: Boolean,
+  )
+
+  private fun readEbmlVint(bytes: ByteArray, offset: Int, limit: Int, maskMarker: Boolean): EbmlVint? {
+    if (offset >= limit) return null
+    val first = bytes[offset].toInt() and 0xFF
+    if (first == 0) return null
+    val maxLen = if (maskMarker) 8 else 4
+    var mask = 0x80
+    var vintLen = 1
+    while (vintLen <= maxLen && (first and mask) == 0) {
+      mask = mask ushr 1
+      vintLen++
+    }
+    if (vintLen > maxLen || offset + vintLen > limit) return null
+
+    var value = if (maskMarker) (first and (mask - 1)).toLong() else first.toLong()
+    var allOnes = maskMarker && (first and (mask - 1)) == (mask - 1)
+    for (i in 1 until vintLen) {
+      val b = bytes[offset + i].toInt() and 0xFF
+      if (b != 0xFF) allOnes = false
+      value = (value shl 8) or b.toLong()
+    }
+    return EbmlVint(value = value, nextOffset = offset + vintLen, isUnknownSize = allOnes)
+  }
+
+  private fun readFourCc(bytes: ByteArray, offset: Int): String? {
+    val chars = CharArray(4)
+    for (i in 0 until 4) {
+      val b = bytes[offset + i].toInt() and 0xFF
+      if (b !in 0x20..0x7E) return null
+      chars[i] = b.toChar()
+    }
+    return String(chars)
+  }
+
+  private fun readUint32Be(bytes: ByteArray, offset: Int): Long {
+    return ((bytes[offset].toLong() and 0xFFL) shl 24) or
+      ((bytes[offset + 1].toLong() and 0xFFL) shl 16) or
+      ((bytes[offset + 2].toLong() and 0xFFL) shl 8) or
+      (bytes[offset + 3].toLong() and 0xFFL)
+  }
+
+  private fun readInt64Be(bytes: ByteArray, offset: Int): Long {
+    var result = 0L
+    for (i in 0 until 8) {
+      result = (result shl 8) or (bytes[offset + i].toLong() and 0xFFL)
+    }
+    return result
   }
 
   private fun hasDisallowedBinarySignature(bytes: ByteArray, len: Int): Boolean {

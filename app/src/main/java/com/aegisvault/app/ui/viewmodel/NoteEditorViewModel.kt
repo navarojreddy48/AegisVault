@@ -46,6 +46,7 @@ data class NoteEditorUiState(
   val canRestoreOpenedVersion: Boolean = false,
   val showRestoreVersionDialog: Boolean = false,
   val showEmptyExistingNoteDialog: Boolean = false,
+  val emptyExistingNoteFromSave: Boolean = false,
   val showLeaveFailedDialog: Boolean = false,
   val showUnsavedDialog: Boolean = false,
   val loadError: Boolean = false,
@@ -370,12 +371,29 @@ class NoteEditorViewModel(
       return
     }
     val state = _uiState.value
+    if (!allowEmpty && state.isExistingNote && !state.hasContent) {
+      cancelAutosaveTimers()
+      _uiState.update {
+        it.copy(
+          showEmptyExistingNoteDialog = true,
+          emptyExistingNoteFromSave = true,
+        )
+      }
+      return
+    }
     if (!allowEmpty && !state.hasContent && !state.isExistingNote) {
       onSaved?.invoke()
       return
     }
     cancelAutosaveTimers()
-    _uiState.update { it.copy(showUnsavedDialog = false, showLeaveFailedDialog = false) }
+    _uiState.update {
+      it.copy(
+        showUnsavedDialog = false,
+        showLeaveFailedDialog = false,
+        showEmptyExistingNoteDialog = false,
+        emptyExistingNoteFromSave = false,
+      )
+    }
     triggerSerializedSave(repository, session, allowEmpty = allowEmpty, onSaved = onSaved, onFailed = onFailed)
   }
 
@@ -649,6 +667,7 @@ class NoteEditorViewModel(
             existingObjectIdHex = existingId,
             title = state.title,
             bodyBytes = bodyBytes,
+            syncUsageOnSave = true,
           )
           if (result is VaultOperationResult.Success) {
             synchronized(stateLock) {
@@ -684,7 +703,12 @@ class NoteEditorViewModel(
     // Existing note whose text was completely deleted: always ask before leaving.
     if (state.isExistingNote && !state.hasContent) {
       cancelAutosaveTimers()
-      _uiState.update { it.copy(showEmptyExistingNoteDialog = true) }
+      _uiState.update {
+        it.copy(
+          showEmptyExistingNoteDialog = true,
+          emptyExistingNoteFromSave = false,
+        )
+      }
       return
     }
 
@@ -748,11 +772,46 @@ class NoteEditorViewModel(
   }
 
   fun dismissEmptyExistingNoteDialog() {
-    _uiState.update { it.copy(showEmptyExistingNoteDialog = false) }
+    _uiState.update { it.copy(showEmptyExistingNoteDialog = false, emptyExistingNoteFromSave = false) }
+  }
+
+  fun keepPreviousVersionAndStay() {
+    val (prevTitle, prevBody) = synchronized(stateLock) {
+      val state = _uiState.value
+      val title = if (hasSavedSnapshot) latestSavedTitle else state.savedTitle
+      val body = if (hasSavedSnapshot) latestSavedBody else state.savedBody
+      title to body
+    }
+    _uiState.update {
+      it.copy(
+        title = prevTitle,
+        body = prevBody,
+        showEmptyExistingNoteDialog = false,
+        emptyExistingNoteFromSave = false,
+        canRestoreOpenedVersion = computeCanRestore(prevTitle, prevBody),
+        statusMessageRes = null,
+        statusIsError = false,
+        saveStatus = NoteSaveStatus.SAVED,
+      )
+    }
+  }
+
+  fun saveEmptyNoteAndStay(
+    repository: VaultRepository,
+    session: VaultSession,
+    onSaved: (() -> Unit)? = null,
+  ) {
+    _uiState.update { it.copy(showEmptyExistingNoteDialog = false, emptyExistingNoteFromSave = false) }
+    saveNote(
+      repository = repository,
+      session = session,
+      allowEmpty = true,
+      onSaved = onSaved,
+    )
   }
 
   fun keepPreviousVersionAndLeave(onLeave: () -> Unit) {
-    _uiState.update { it.copy(showEmptyExistingNoteDialog = false) }
+    _uiState.update { it.copy(showEmptyExistingNoteDialog = false, emptyExistingNoteFromSave = false) }
     clearAll()
     onLeave()
   }
@@ -762,7 +821,7 @@ class NoteEditorViewModel(
     session: VaultSession,
     onLeave: () -> Unit,
   ) {
-    _uiState.update { it.copy(showEmptyExistingNoteDialog = false) }
+    _uiState.update { it.copy(showEmptyExistingNoteDialog = false, emptyExistingNoteFromSave = false) }
     saveNote(
       repository = repository,
       session = session,

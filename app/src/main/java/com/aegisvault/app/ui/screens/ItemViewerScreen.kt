@@ -1,6 +1,7 @@
 package com.aegisvault.app.ui.screens
 
 import android.graphics.Bitmap
+import android.view.Surface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -95,6 +96,11 @@ fun ItemViewerScreen(
   onSubmitExportReauth: () -> Unit,
   onDismissExportDialog: () -> Unit,
   onDismissExportStatus: () -> Unit,
+  onAttachVideoSurface: (Surface?) -> Unit = {},
+  onToggleVideoPlayPause: () -> Unit = {},
+  onPauseVideo: () -> Unit = {},
+  onSeekVideo: (Int) -> Unit = {},
+  onPollVideoPosition: () -> Unit = {},
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
   val topTitle = when {
@@ -481,6 +487,17 @@ fun ItemViewerScreen(
                   )
                 }
               }
+            }
+            is ViewerContent.VideoContent -> {
+              InMemoryVideoPlayerView(
+                state = content.state,
+                onAttachSurface = onAttachVideoSurface,
+                onPlayPause = onToggleVideoPlayPause,
+                onPause = onPauseVideo,
+                onSeekTo = onSeekVideo,
+                onPollPosition = onPollVideoPosition,
+                modifier = Modifier.fillMaxSize(),
+              )
             }
           }
         }

@@ -8,12 +8,14 @@ enum class VaultCategory(@param:StringRes val labelRes: Int) {
   NOTES(R.string.category_notes),
   IMAGES(R.string.category_images),
   DOCUMENTS(R.string.category_documents),
+  VIDEOS(R.string.category_videos),
   ;
 
   fun matches(itemType: VaultItemType): Boolean = when (this) {
     NOTES -> itemType == VaultItemType.NOTE
     IMAGES -> itemType == VaultItemType.IMAGE
     DOCUMENTS -> itemType == VaultItemType.DOCUMENT
+    VIDEOS -> itemType == VaultItemType.VIDEO
   }
 
   companion object {
@@ -24,6 +26,7 @@ enum class VaultCategory(@param:StringRes val labelRes: Int) {
       VaultItemType.NOTE -> NOTES
       VaultItemType.IMAGE -> IMAGES
       VaultItemType.DOCUMENT -> DOCUMENTS
+      VaultItemType.VIDEO -> VIDEOS
     }
   }
 }

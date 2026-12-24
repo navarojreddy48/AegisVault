@@ -1023,6 +1023,7 @@ fun AegisVaultApp(
         val mimeTypes = when (category) {
           VaultCategory.IMAGES -> VaultConstants.IMAGE_IMPORT_MIME_TYPES
           VaultCategory.DOCUMENTS -> VaultConstants.DOCUMENT_IMPORT_MIME_TYPES
+          VaultCategory.VIDEOS -> VaultConstants.VIDEO_IMPORT_MIME_TYPES
           VaultCategory.NOTES -> return
         }
         sessionManager.beginSystemFilePickerException(
@@ -1119,9 +1120,20 @@ fun AegisVaultApp(
         }
       }
 
-      DisposableEffect(Unit) {
+      DisposableEffect(itemViewerViewModel, sessionManager) {
+        itemViewerViewModel.onVideoPlayingChanged = { playing ->
+          sessionManager.setVideoPlaybackActive(playing)
+        }
         onDispose {
-          itemViewerViewModel.clearAll()
+          val isConfigChange = (context as? Activity)?.isChangingConfigurations == true ||
+            generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+              .filterIsInstance<Activity>()
+              .firstOrNull()?.isChangingConfigurations == true
+          if (!isConfigChange) {
+            itemViewerViewModel.onVideoPlayingChanged = null
+            sessionManager.setVideoPlaybackActive(false)
+            itemViewerViewModel.clearAll()
+          }
         }
       }
 
@@ -1129,6 +1141,7 @@ fun AegisVaultApp(
         uiState = uiState,
         vaultLabel = activeLabel,
         onNavigateBack = {
+          sessionManager.setVideoPlaybackActive(false)
           itemViewerViewModel.clearAll()
           setViewerItemId(null)
           navController.popBackStack()
@@ -1138,6 +1151,7 @@ fun AegisVaultApp(
         onEditNoteClick = {
           val noteId = uiState.item?.objectFileName() ?: return@ItemViewerScreen
           val current = sessionManager.currentBinding() ?: return@ItemViewerScreen
+          sessionManager.setVideoPlaybackActive(false)
           itemViewerViewModel.clearAll()
           setViewerItemId(null)
           beginNoteSession(noteId, current.repository, current.session)
@@ -1161,6 +1175,17 @@ fun AegisVaultApp(
         },
         onDismissExportDialog = itemViewerViewModel::dismissExportDialog,
         onDismissExportStatus = itemViewerViewModel::dismissExportStatusMessage,
+        onAttachVideoSurface = itemViewerViewModel::attachVideoSurface,
+        onToggleVideoPlayPause = {
+          sessionManager.recordUserInteraction()
+          itemViewerViewModel.toggleVideoPlayPause()
+        },
+        onPauseVideo = itemViewerViewModel::pauseVideo,
+        onSeekVideo = { pos ->
+          sessionManager.recordUserInteraction()
+          itemViewerViewModel.seekVideoTo(pos)
+        },
+        onPollVideoPosition = itemViewerViewModel::pollVideoPosition,
       )
     }
 
@@ -1269,6 +1294,20 @@ fun AegisVaultApp(
         },
         onSaveEmptyNoteAndLeave = {
           noteEditorViewModel.saveEmptyNoteAndLeave(originRepo, originSession) { leaveNoteEditor() }
+        },
+        onKeepPreviousVersionAndStay = {
+          noteEditorViewModel.keepPreviousVersionAndStay()
+        },
+        onSaveEmptyNoteAndStay = {
+          noteEditorViewModel.saveEmptyNoteAndStay(
+            repository = originRepo,
+            session = originSession,
+            onSaved = {
+              sessionManager.currentBinding()?.let { current ->
+                dashboardViewModel.loadItems(current.repository, current.session)
+              }
+            },
+          )
         },
         onDeleteNoteAndLeave = {
           noteEditorViewModel.deleteNoteAndLeave(originRepo, originSession) { leaveNoteEditor() }
