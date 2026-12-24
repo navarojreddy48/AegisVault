@@ -39,4 +39,13 @@ internal object CryptoConstants {
   val INFO_INDEX: ByteArray = "aegisvault/v1/index".toByteArray(Charsets.UTF_8)
   val INFO_DEK_WRAP: ByteArray = "aegisvault/v1/dek-wrap".toByteArray(Charsets.UTF_8)
   val INFO_BACKUP_MANIFEST: ByteArray = "aegisvault/v1/backup-manifest".toByteArray(Charsets.UTF_8)
+  val INFO_RECOVERY: ByteArray = "aegisvault/v1/recovery".toByteArray(Charsets.UTF_8)
+
+  val RECOVERY_ENVELOPE_MAGIC: ByteArray = byteArrayOf(0x41, 0x45, 0x47, 0x52) // "AEGR"
+  const val RECOVERY_SECRET_SIZE_BYTES: Int = 20
+  const val RECOVERY_DATA_CHARS: Int = 32
+  const val RECOVERY_CHECKSUM_CHARS: Int = 4
+  const val RECOVERY_TOTAL_CHARS: Int = 36
+  const val RECOVERY_GROUP_SIZE: Int = 4
+  const val RECOVERY_GROUP_COUNT: Int = 9
 }

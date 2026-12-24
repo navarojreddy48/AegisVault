@@ -13,12 +13,16 @@
     <string name="action_add_content_desc">Add item or open vault actions</string>
     <string name="action_close_sheet">Close menu</string>
     <string name="action_clear_search">Clear search query</string>
-    <string name="action_open_dashboard_placeholder">Open vault workspace</string>
+    <string name="action_show_passphrase">Show passphrase</string>
+    <string name="action_hide_passphrase">Hide passphrase</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_finish">Finish and open vault</string>
+    <string name="action_cancel">Cancel</string>
 
     <!-- Status labels (factual only) -->
     <string name="label_offline_only">Offline only</string>
-    <string name="label_phase_notice_title">Interface scaffold</string>
-    <string name="label_phase_notice_body">Cryptography and encrypted storage are not implemented in this step. No data is written to disk.</string>
+    <string name="label_phase_notice_title">Standard vault mode</string>
+    <string name="label_phase_notice_body">Keys remain in memory only while unlocked and are cleared when locked or closed.</string>
 
     <!-- Brand mark accessibility -->
     <string name="cd_brand_mark">AegisVault geometric emblem</string>
@@ -30,29 +34,77 @@
     <string name="welcome_subtitle">A calm, local-only vault for documents, images, and notes. Designed without network access, cloud sync, or telemetry.</string>
     <string name="welcome_create_vault">Create vault</string>
     <string name="welcome_unlock_vault">Unlock vault</string>
-    <string name="welcome_architecture_note">No INTERNET permission is declared in this application. Encryption and storage setup follow in a later step.</string>
+    <string name="welcome_architecture_note">No INTERNET permission is declared in this application. Vault data is stored locally under app-private storage.</string>
 
     <!-- Create vault screen -->
     <string name="create_vault_title">Create vault</string>
-    <string name="create_vault_eyebrow">SETUP</string>
-    <string name="create_vault_headline">Initialize a local vault</string>
-    <string name="create_vault_description">This screen will guide passphrase configuration and key derivation using vetted cryptographic libraries in a later step. No passphrase is accepted or stored here yet.</string>
-    <string name="create_vault_step_1_title">Passphrase entry</string>
-    <string name="create_vault_step_1_body">Not yet implemented. Passphrases will never be logged or written to disk.</string>
-    <string name="create_vault_step_2_title">Vault header initialization</string>
-    <string name="create_vault_step_2_body">Not yet implemented. Key generation will live exclusively inside the crypto package.</string>
-    <string name="create_vault_step_3_title">Recovery factor setup</string>
-    <string name="create_vault_step_3_body">Not yet implemented. Required factors will fail closed if unavailable.</string>
-    <string name="create_vault_go_unlock">Go to unlock</string>
+    <string name="create_vault_eyebrow">STANDARD VAULT</string>
+    <string name="create_vault_headline">Set your vault passphrase</string>
+    <string name="create_vault_description">Minimum 12 characters; any characters are allowed. For stronger resistance against offline guessing, use 5 or more random words.</string>
+    <string name="create_vault_passphrase_label">Passphrase</string>
+    <string name="create_vault_confirm_label">Confirm passphrase</string>
+    <string name="create_vault_submit">Create vault</string>
+    <string name="create_vault_working">Creating vault</string>
+    <string name="create_vault_go_unlock">Unlock existing vault</string>
+    <string name="create_vault_strength_hint">Use 5 or more random words for stronger protection against offline guessing.</string>
+    <string name="create_vault_strength_short">At least 12 characters required.</string>
+    <string name="create_vault_strength_common">This passphrase is too common. Choose a different one.</string>
+    <string name="create_vault_strength_min">Meets minimum length. Adding more random words improves resistance.</string>
+    <string name="create_vault_strength_good">Good length. Five or more unrelated words are recommended.</string>
+    <string name="create_vault_strength_strong">Long multi-word passphrase.</string>
+    <string name="create_vault_mismatch">Passphrases do not match.</string>
+    <string name="create_vault_error_generic">Could not create the vault. Please try again.</string>
+
+    <!-- Recovery code display and verification -->
+    <string name="recovery_display_eyebrow">RECOVERY CODE</string>
+    <string name="recovery_display_headline">Write down your recovery code</string>
+    <string name="recovery_display_body">This code is shown once and cannot be copied to the clipboard. Store it separately from your device.</string>
+    <string name="recovery_loss_warning">If both your passphrase and this recovery code are lost, the data cannot be recovered by anyone.</string>
+    <string name="recovery_display_confirm">I have written it down</string>
+    <string name="recovery_verify_eyebrow">CONFIRM BACKUP</string>
+    <string name="recovery_verify_headline">Verify 3 groups</string>
+    <string name="recovery_verify_body">Type the requested 4-character groups from your written copy to finish creating the vault.</string>
+    <string name="recovery_verify_group_label">Group %1$d</string>
+    <string name="recovery_verify_mismatch">One or more groups do not match. Check your written copy and try again.</string>
+    <string name="recovery_verify_show_again">View code again</string>
 
     <!-- Unlock screen -->
     <string name="unlock_title">Unlock</string>
     <string name="unlock_eyebrow">ACCESS</string>
     <string name="unlock_headline">Unlock local vault</string>
-    <string name="unlock_description">Authentication is not yet implemented. When built, unlock will require valid key verification and will stop immediately on failure without fallback modes.</string>
-    <string name="unlock_status_label">Vault state</string>
-    <string name="unlock_status_value">Locked (placeholder screen)</string>
+    <string name="unlock_description">Enter your passphrase to derive the vault key in memory.</string>
+    <string name="unlock_recovery_headline">Unlock with recovery code</string>
+    <string name="unlock_recovery_description">Enter all 9 groups of your Crockford Base32 recovery code. Spaces and hyphens are optional. You will be required to set a new passphrase after unlocking.</string>
+    <string name="unlock_passphrase_label">Passphrase</string>
+    <string name="unlock_recovery_label">Recovery code (36 characters)</string>
+    <string name="unlock_submit">Unlock</string>
+    <string name="unlock_recovery_submit">Verify recovery code</string>
+    <string name="unlock_working">Deriving key</string>
+    <string name="unlock_use_recovery">Use recovery code</string>
+    <string name="unlock_use_passphrase">Use passphrase instead</string>
+    <string name="unlock_error_generic">Unable to unlock the vault. Check your entry and try again.</string>
+    <string name="unlock_error_corrupted">Vault files could not be verified. Unlock stopped.</string>
+    <string name="unlock_error_missing">No local vault was found on this device.</string>
+    <string name="unlock_cooldown_message">Too many failed attempts. Wait %1$d s before trying again.</string>
     <string name="unlock_go_create">Create a vault</string>
+
+    <!-- Set new passphrase / Change passphrase -->
+    <string name="recovery_reset_title">New passphrase</string>
+    <string name="recovery_reset_eyebrow">RECOVERY COMPLETE</string>
+    <string name="recovery_reset_headline">Set a new passphrase</string>
+    <string name="recovery_reset_description">Your recovery code unlocked the vault. Choose a new passphrase before continuing to your workspace.</string>
+    <string name="recovery_reset_submit">Save new passphrase</string>
+    <string name="change_passphrase_title">Change passphrase</string>
+    <string name="change_passphrase_eyebrow">KEY WRAPPING</string>
+    <string name="change_passphrase_headline">Rewrap vault key</string>
+    <string name="change_passphrase_description">Enter your current passphrase and a new passphrase. A new salt will be generated and the same vault master key will be rewrapped.</string>
+    <string name="change_passphrase_current_label">Current passphrase</string>
+    <string name="change_passphrase_new_label">New passphrase</string>
+    <string name="change_passphrase_confirm_label">Confirm new passphrase</string>
+    <string name="change_passphrase_old_copy_warning">Changing your passphrase does not protect against someone who already has an old copy of the vault and the old passphrase.</string>
+    <string name="change_passphrase_submit">Change passphrase</string>
+    <string name="change_passphrase_success">Passphrase updated with a new salt.</string>
+    <string name="change_passphrase_error_generic">Could not change passphrase. Verify your current passphrase and try again.</string>
 
     <!-- Dashboard screen -->
     <string name="dashboard_title">Vault</string>
@@ -63,7 +115,7 @@
     <string name="category_images">Images</string>
     <string name="category_notes">Notes</string>
     <string name="dashboard_empty_title">No items in vault</string>
-    <string name="dashboard_empty_body">Encrypted storage is not yet active. Showing category: %1$s.</string>
+    <string name="dashboard_empty_body">Your vault is unlocked. Showing category: %1$s.</string>
     <string name="dashboard_empty_search_body">No items match your current filter in %1$s. Search is kept in memory only.</string>
     <string name="dashboard_nav_section">Screens</string>
     <string name="dashboard_nav_note_editor">Note editor</string>
@@ -73,18 +125,19 @@
     <string name="dashboard_nav_backup">Backup and recovery</string>
     <string name="dashboard_nav_backup_sub">Placeholder screen for offline backup workflows</string>
     <string name="dashboard_nav_settings">Security settings</string>
-    <string name="dashboard_nav_settings_sub">Runtime platform status and preferences</string>
+    <string name="dashboard_nav_settings_sub">Auto-lock, passphrase, and runtime status</string>
 
     <!-- Add bottom sheet -->
     <string name="add_sheet_title">Workspace actions</string>
-    <string name="add_sheet_subtitle">Navigate to a placeholder screen</string>
+    <string name="add_sheet_subtitle">Navigate to a vault screen</string>
 
     <!-- Item viewer screen -->
     <string name="item_viewer_title">Item viewer</string>
     <string name="item_viewer_eyebrow">MEDIA &amp; DOCUMENTS</string>
     <string name="item_viewer_headline">No item selected</string>
     <string name="item_viewer_description">Decrypted document and image rendering is not yet implemented. Media will be decoded in memory without writing plaintext files to cache or temporary storage.</string>
-    <string name="item_viewer_detail_format">Supported categories: Documents and Images</string>
+    <string name="item_viewer_detail_format">Supported categories</string>
+    <string name="item_viewer_detail_formats_value">Documents, Images</string>
     <string name="item_viewer_detail_storage">Disk cache: Disabled</string>
     <string name="item_viewer_return">Return to vault</string>
 
@@ -112,6 +165,11 @@
     <!-- Security settings screen -->
     <string name="settings_title">Security settings</string>
     <string name="settings_eyebrow">PLATFORM CONFIGURATION</string>
+    <string name="settings_section_autolock">Auto-lock after inactivity</string>
+    <string name="settings_autolock_1m">1 min</string>
+    <string name="settings_autolock_2m">2 min</string>
+    <string name="settings_autolock_5m">5 min</string>
+    <string name="settings_autolock_note">Vault also locks immediately on Lock button, backgrounding (except up to 2 min during an active file picker launched by this app), and screen off.</string>
     <string name="settings_section_runtime">Active platform settings</string>
     <string name="settings_section_planned">Planned controls</string>
     <string name="settings_section_actions">Session and navigation</string>
@@ -122,12 +180,10 @@
     <string name="settings_network_value">No INTERNET permission declared.</string>
     <string name="settings_backup_manifest_title">System backup</string>
     <string name="settings_backup_manifest_value">Disabled in manifest and extraction rules.</string>
-    <string name="settings_planned_autolock_title">Auto-lock timeout</string>
-    <string name="settings_planned_autolock_body">Not yet implemented.</string>
     <string name="settings_planned_biometric_title">Biometric unlock factor</string>
     <string name="settings_planned_biometric_body">Not yet implemented.</string>
-    <string name="settings_planned_passphrase_title">Passphrase rotation</string>
-    <string name="settings_planned_passphrase_body">Not yet implemented.</string>
+    <string name="settings_change_passphrase_title">Change passphrase</string>
+    <string name="settings_change_passphrase_sub">Verify current passphrase and rewrap vault key with a new salt</string>
     <string name="settings_disclosure">These settings describe current build configuration only and do not guarantee device security.</string>
 
     <!-- Error generic -->

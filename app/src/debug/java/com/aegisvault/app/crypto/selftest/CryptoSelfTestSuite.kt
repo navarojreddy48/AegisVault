@@ -12,8 +12,13 @@ import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.SecurityMode
+import com.aegisvault.app.vault.AtomicFileWriter
+import com.aegisvault.app.vault.VaultOperationResult
+import com.aegisvault.app.vault.VaultRepository
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
 import java.security.SecureRandom
 import kotlin.system.measureTimeMillis
 
@@ -26,6 +31,13 @@ enum class SelfTestId(val index: Int) {
   CONTEXT_AND_KEY_MISMATCH(6),
   ARGON2_BOUNDS(7),
   NON_DETERMINISM(8),
+  VAULT_CORRECT_UNLOCK(9),
+  VAULT_WRONG_PASSPHRASE(10),
+  VAULT_RECOVERY_UNLOCK(11),
+  VAULT_MISTYPED_RECOVERY(12),
+  VAULT_PASSPHRASE_CHANGE(13),
+  VAULT_MODIFIED_HEADER(14),
+  VAULT_MODIFIED_INDEX(15),
 }
 
 data class SelfTestCheckResult(
@@ -78,7 +90,7 @@ object CryptoSelfTestSuite {
       runCheck(SelfTestId.CONTEXT_AND_KEY_MISMATCH) { checkContextAndKeyMismatch(engine) },
       runCheck(SelfTestId.ARGON2_BOUNDS) { checkArgon2Bounds(engine) },
       runCheck(SelfTestId.NON_DETERMINISM) { checkNonDeterminism(engine) },
-    )
+    ) + runTempVaultChecks(engine)
 
     return SelfTestSuiteResult(
       checks = results,
@@ -466,6 +478,181 @@ object CryptoSelfTestSuite {
       MemoryWipe.zero(key)
     }
     return "Repeated encryptions produced distinct ciphertexts for small and stream modes."
+  }
+
+  private fun runTempVaultChecks(engine: CryptoEngine): List<SelfTestCheckResult> {
+    val tempDir: File = Files.createTempDirectory("aegis-selftest-vault").toFile()
+    val passA = "river cedar lantern meadow".toCharArray()
+    val passB = "amber compass harbor granite".toCharArray()
+    val wrongPass = "incorrect-test-passphrase".toCharArray()
+    var originalVmk: ByteArray? = null
+    var recoveryCode: CharArray? = null
+    var initialSalt: ByteArray? = null
+    val repo = VaultRepository(tempDir, engine)
+
+    try {
+      // Create one temporary Standard vault and reuse it cleanly across the 7 vault checks.
+      val createResult = repo.createStandardVault(passA)
+      if (createResult !is VaultOperationResult.Success) {
+        return listOf(
+          SelfTestId.VAULT_CORRECT_UNLOCK,
+          SelfTestId.VAULT_WRONG_PASSPHRASE,
+          SelfTestId.VAULT_RECOVERY_UNLOCK,
+          SelfTestId.VAULT_MISTYPED_RECOVERY,
+          SelfTestId.VAULT_PASSPHRASE_CHANGE,
+          SelfTestId.VAULT_MODIFIED_HEADER,
+          SelfTestId.VAULT_MODIFIED_INDEX,
+        ).map { SelfTestCheckResult(it, passed = false, detail = "Failed to initialize temporary test vault.") }
+      }
+
+      val created = createResult.value
+      originalVmk = created.session.useVmk { it.copyOf() }
+      recoveryCode = created.recoveryCodeChars
+      created.session.lock()
+      val headerBefore = repo.readHeaderForInspection()
+      initialSalt = (headerBefore as? VaultOperationResult.Success)?.value?.argon2Parameters?.copySalt()
+
+      val correctUnlock = runCheck(SelfTestId.VAULT_CORRECT_UNLOCK) {
+        val unlocked = repo.unlockWithPassphrase(passA)
+        check(unlocked is VaultOperationResult.Success) { "Correct passphrase unlock failed." }
+        val session = unlocked.value
+        try {
+          val matches = session.useVmk { it.contentEquals(originalVmk) }
+          check(matches) { "Unlocked VMK did not match created VMK." }
+        } finally {
+          session.lock()
+        }
+        "Created temp vault unlocked with matching VMK."
+      }
+
+      val wrongUnlock = runCheck(SelfTestId.VAULT_WRONG_PASSPHRASE) {
+        val unlocked = repo.unlockWithPassphrase(wrongPass)
+        check(unlocked is VaultOperationResult.Failure) { "Wrong passphrase was accepted." }
+        "Wrong passphrase rejected."
+      }
+
+      val recoveryUnlock = runCheck(SelfTestId.VAULT_RECOVERY_UNLOCK) {
+        val code = checkNotNull(recoveryCode)
+        val unlocked = repo.unlockWithRecoveryCode(code)
+        check(unlocked is VaultOperationResult.Success) { "Valid recovery code unlock failed." }
+        val session = unlocked.value
+        try {
+          val matches = session.useVmk { it.contentEquals(originalVmk) }
+          check(matches) { "Recovery unlocked VMK mismatch." }
+        } finally {
+          session.lock()
+        }
+        "Recovery code unlocked the vault with matching VMK."
+      }
+
+      val mistypedRecovery = runCheck(SelfTestId.VAULT_MISTYPED_RECOVERY) {
+        val badCode = checkNotNull(recoveryCode).copyOf()
+        badCode[0] = if (badCode[0] == 'A') 'B' else 'A'
+        try {
+          val unlocked = repo.unlockWithRecoveryCode(badCode)
+          check(unlocked is VaultOperationResult.Failure) { "Mistyped recovery code was accepted." }
+        } finally {
+          MemoryWipe.zero(badCode)
+        }
+        "Single-character mistyped recovery code rejected."
+      }
+
+      val passphraseChange = runCheck(SelfTestId.VAULT_PASSPHRASE_CHANGE) {
+        val changed = repo.changePassphrase(passA, passB)
+        check(changed is VaultOperationResult.Success) { "Passphrase change failed." }
+        val oldUnlock = repo.unlockWithPassphrase(passA)
+        check(oldUnlock is VaultOperationResult.Failure) { "Old passphrase still worked after change." }
+        val newUnlock = repo.unlockWithPassphrase(passB)
+        check(newUnlock is VaultOperationResult.Success) { "New passphrase failed after change." }
+        val session = newUnlock.value
+        try {
+          check(session.useVmk { it.contentEquals(originalVmk) }) {
+            "VMK changed during passphrase change."
+          }
+        } finally {
+          session.lock()
+        }
+        val headerAfter = repo.readHeaderForInspection()
+        val newSalt = (headerAfter as? VaultOperationResult.Success)?.value?.argon2Parameters?.copySalt()
+        check(newSalt != null && initialSalt != null && !newSalt.contentEquals(initialSalt)) {
+          "Salt was not rotated during passphrase change."
+        }
+        MemoryWipe.zero(newSalt)
+        "Old passphrase rejected, new salt applied, same VMK unlocked."
+      }
+
+      val modifiedHeader = runCheck(SelfTestId.VAULT_MODIFIED_HEADER) {
+        val headerFile = repo.headerFileForTest()
+        val originalHeader = AtomicFileWriter.readBounded(headerFile, 16 * 1024)
+          ?: error("Missing temp header.")
+        val parsedHeader = (repo.readHeaderForInspection() as? VaultOperationResult.Success)?.value
+          ?: error("Missing parsed temp header.")
+        val passEnvSize = parsedHeader.passphraseEnvelope.encode().size
+        val recEnvSize = parsedHeader.recoveryEnvelope.encode().size
+        // Layout: [outer fields][4B passEnvLen][passEnv][4B recEnvLen][recEnv]
+        val passEnvCiphertextByteIndex = originalHeader.size - recEnvSize - 4 - 5
+        val recEnvCiphertextByteIndex = originalHeader.size - 5
+        val outerVaultIdByteIndex = 12 // 4B magic + 4B version + 4B vaultIdLen
+
+        check(passEnvSize > 16 && recEnvSize > 16) { "Unexpected envelope sizes." }
+
+        val mutations = listOf(
+          Triple("outer metadata", outerVaultIdByteIndex) { repo.unlockWithPassphrase(passB) },
+          Triple("passphrase envelope", passEnvCiphertextByteIndex) { repo.unlockWithPassphrase(passB) },
+          Triple("recovery envelope", recEnvCiphertextByteIndex) {
+            repo.unlockWithRecoveryCode(checkNotNull(recoveryCode))
+          },
+        )
+        try {
+          for ((label, index, attempt) in mutations) {
+            val mutatedHeader = originalHeader.copyOf()
+            mutatedHeader[index] = (mutatedHeader[index].toInt() xor 0x01).toByte()
+            AtomicFileWriter.writeAtomically(headerFile, mutatedHeader)
+            check(attempt() is VaultOperationResult.Failure) {
+              "Modified header ($label) was accepted."
+            }
+          }
+        } finally {
+          AtomicFileWriter.writeAtomically(headerFile, originalHeader)
+        }
+        "1-byte modifications in outer metadata, passphrase envelope, and recovery envelope rejected."
+      }
+
+      val modifiedIndex = runCheck(SelfTestId.VAULT_MODIFIED_INDEX) {
+        val indexFile = repo.indexFileForTest()
+        val originalIndex = AtomicFileWriter.readBounded(indexFile, 1024 * 1024)
+          ?: error("Missing temp index.")
+        val mutatedIndex = originalIndex.copyOf()
+        mutatedIndex[mutatedIndex.lastIndex] = (mutatedIndex[mutatedIndex.lastIndex].toInt() xor 0x01).toByte()
+        AtomicFileWriter.writeAtomically(indexFile, mutatedIndex)
+        try {
+          check(repo.unlockWithPassphrase(passB) is VaultOperationResult.Failure) {
+            "Modified index was accepted."
+          }
+        } finally {
+          AtomicFileWriter.writeAtomically(indexFile, originalIndex)
+        }
+        "1-byte index modification rejected."
+      }
+
+      return listOf(
+        correctUnlock,
+        wrongUnlock,
+        recoveryUnlock,
+        mistypedRecovery,
+        passphraseChange,
+        modifiedHeader,
+        modifiedIndex,
+      )
+    } finally {
+      MemoryWipe.zero(passA)
+      MemoryWipe.zero(passB)
+      MemoryWipe.zero(wrongPass)
+      MemoryWipe.zero(recoveryCode)
+      MemoryWipe.zero(originalVmk)
+      MemoryWipe.zero(initialSalt)
+      tempDir.deleteRecursively()
+    }
   }
 
   private fun hexToBytes(hex: String): ByteArray {

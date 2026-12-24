@@ -19,7 +19,7 @@ class CryptoSelfTestUnitTest {
       "Self-test failures: ${failures.joinToString { "${it.id}: ${it.detail}" }}",
       failures.isEmpty(),
     )
-    assertEquals(8, result.checks.size)
+    assertEquals(15, result.checks.size)
     assertTrue("Argon2 duration should be recorded", result.argon2DefaultDurationMs >= 0L)
   }
 

@@ -17,7 +17,9 @@ class AegisRouteUnitTest {
       AegisRoute.ROUTE_NOTE_EDITOR,
       AegisRoute.ROUTE_BACKUP_RECOVERY,
       AegisRoute.ROUTE_SECURITY_SETTINGS,
+      AegisRoute.ROUTE_RECOVERY_NEW_PASSPHRASE,
+      AegisRoute.ROUTE_CHANGE_PASSPHRASE,
     )
-    assertEquals(8, routes.toSet().size)
+    assertEquals(10, routes.toSet().size)
   }
 }

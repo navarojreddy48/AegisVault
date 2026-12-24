@@ -9,6 +9,8 @@ sealed class AegisRoute(val route: String) {
   data object NoteEditor : AegisRoute(ROUTE_NOTE_EDITOR)
   data object BackupRecovery : AegisRoute(ROUTE_BACKUP_RECOVERY)
   data object SecuritySettings : AegisRoute(ROUTE_SECURITY_SETTINGS)
+  data object RecoveryNewPassphrase : AegisRoute(ROUTE_RECOVERY_NEW_PASSPHRASE)
+  data object ChangePassphrase : AegisRoute(ROUTE_CHANGE_PASSPHRASE)
 
   companion object {
     const val ROUTE_WELCOME = "welcome"
@@ -19,5 +21,7 @@ sealed class AegisRoute(val route: String) {
     const val ROUTE_NOTE_EDITOR = "note_editor"
     const val ROUTE_BACKUP_RECOVERY = "backup_recovery"
     const val ROUTE_SECURITY_SETTINGS = "security_settings"
+    const val ROUTE_RECOVERY_NEW_PASSPHRASE = "recovery_new_passphrase"
+    const val ROUTE_CHANGE_PASSPHRASE = "change_passphrase"
   }
 }

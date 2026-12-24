@@ -155,3 +155,36 @@ segment_i = aesGcmCiphertext_i || gcmTag_i (16 bytes)
 ### Verified-End Decryption
 
 Decryption reads the stream completely through verified EOF **and** checks that the total ciphertext bytes consumed match the exact expected length for the decrypted plaintext (and that the underlying stream is at EOF with no trailing bytes). Plaintext is returned only inside `CryptoResult.Success` after verification completes; on any failure, the internal buffer is wiped (best effort) and `CryptoResult.Failure` is returned with no partial plaintext.
+
+## 9. Recovery Code and Recovery Envelope
+
+- **Secret**: `20` random bytes (`160` bits) from `java.security.SecureRandom`.
+- **Encoding**: Crockford Base32 (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`):
+  - `32` data characters encoding the `160` secret bits.
+  - `4` checksum characters encoding the first `20` bits of `SHA-256(secret)`.
+  - Displayed as `9` groups of `4` characters (`36` characters total).
+- **Input normalization**: strip whitespace/hyphens, uppercase ASCII, map `I`/`L` -> `1` and `O` -> `0`, reject all other characters.
+- **Recovery key derivation**: `HKDF-SHA-256(ikm = recoverySecret, salt = vaultId, info = "aegisvault/v1/recovery", outputLength = 32)`.
+- **Recovery envelope (`AEGR`)**: `magic (4B "AEGR") || formatVersion (4B BE) || vaultIdLen (4B BE) || vaultId || securityMode (1B) || ciphertextLen (4B BE) || XChaCha20Poly1305(VMK, AD)`.
+  - AD uses purpose `"recovery-envelope"`, `formatVersion`, `vaultId`, `securityMode`, empty `objectId`, and `hasArgon2 = 0x00`.
+
+## 10. Vault Header (`filesDir/vault/header`)
+
+Written atomically (temp file -> `fsync` -> rename). Contains **no** plaintext secrets, passphrases, or keys:
+
+- Magic: `"AVHD"` (`4B`)
+- `formatVersion`: `uint32_be` (`1`)
+- `vaultIdLen` (`4B`, must equal `16`) + `vaultId` (`16B`)
+- `securityMode`: `1B` (`0x01` = Standard)
+- `argon2Version` (`4B`), `memoryKiB` (`4B`), `iterations` (`4B`), `parallelism` (`4B`), `saltLen` (`4B`, must equal `16`), `salt` (`16B`)
+- `passphraseEnvelopeLen` (`4B`) + `PassphraseEnvelope.encode()`
+- `recoveryEnvelopeLen` (`4B`) + `RecoveryEnvelope.encode()`
+
+Strict parsing enforces `MAX_HEADER_FILE_BYTES = 8192`, rejects unknown versions/modes, rejects out-of-range Argon2 parameters before allocation, rejects trailing bytes, and verifies outer header fields match both inner envelopes.
+
+## 11. Encrypted Vault Index (`filesDir/vault/index`)
+
+Serialized with magic `"AVIX"` (`4B`), `formatVersion` (`4B`), monotonic `revision` (`8B BE`), `itemCount` (`4B BE`, max `100000`), and per-item records (`objectId` 16B, `wrappedDek`, `name` UTF-8, `type` 1B, `mimeType` UTF-8, `plaintextSize`, `createdAt`, `updatedAt`, `ciphertextLength`).
+
+Encrypted as one file with `XChaCha20Poly1305` using `indexKey` and length-prefixed AD (`purpose = "index"`, `vaultId`, `securityMode`). Written atomically (temp file -> `fsync` -> rename). Ciphertext object files live under `filesDir/vault/objects/<hex-object-id>`.
+

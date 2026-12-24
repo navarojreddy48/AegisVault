@@ -20,6 +20,7 @@ enum class SecurityMode(val wireValue: Byte, val adLabel: String) {
 
 enum class AdPurpose(val adLabel: String) {
   VMK_ENVELOPE("vmk-envelope"),
+  RECOVERY_ENVELOPE("recovery-envelope"),
   DEK_WRAP("dek-wrap"),
   FILE_STREAM("file-stream"),
   INDEX("index"),
@@ -214,6 +215,86 @@ class PassphraseEnvelope(
               vaultId = vaultId,
               securityMode = mode,
               argon2Parameters = params,
+              ciphertext = ciphertext,
+            ),
+          )
+        }
+      } catch (_: EOFException) {
+        CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+      } catch (_: IOException) {
+        CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+      } catch (_: IllegalArgumentException) {
+        CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+      }
+    }
+  }
+}
+
+class RecoveryEnvelope(
+  val formatVersion: Int,
+  vaultId: ByteArray,
+  val securityMode: SecurityMode,
+  ciphertext: ByteArray,
+) {
+  val vaultId: ByteArray = vaultId.copyOf()
+  val ciphertext: ByteArray = ciphertext.copyOf()
+
+  fun encode(): ByteArray {
+    val baos = ByteArrayOutputStream()
+    DataOutputStream(baos).use { out ->
+      out.write(CryptoConstants.RECOVERY_ENVELOPE_MAGIC)
+      out.writeInt(formatVersion)
+      out.writeInt(vaultId.size)
+      out.write(vaultId)
+      out.writeByte(securityMode.wireValue.toInt())
+      out.writeInt(ciphertext.size)
+      out.write(ciphertext)
+    }
+    return baos.toByteArray()
+  }
+
+  companion object {
+    fun decode(encoded: ByteArray): CryptoResult<RecoveryEnvelope> {
+      return try {
+        val stream = ByteArrayInputStream(encoded)
+        DataInputStream(stream).use { input ->
+          val magic = ByteArray(CryptoConstants.RECOVERY_ENVELOPE_MAGIC.size)
+          input.readFully(magic)
+          if (!magic.contentEquals(CryptoConstants.RECOVERY_ENVELOPE_MAGIC)) {
+            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          }
+
+          val formatVersion = input.readInt()
+          if (formatVersion != CryptoConstants.FORMAT_VERSION) {
+            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          }
+
+          val vaultIdLen = input.readInt()
+          if (vaultIdLen <= 0 || vaultIdLen > CryptoConstants.MAX_VAULT_ID_BYTES) {
+            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          }
+          val vaultId = ByteArray(vaultIdLen)
+          input.readFully(vaultId)
+
+          val mode = SecurityMode.fromWireValue(input.readByte())
+            ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+
+          val ciphertextLen = input.readInt()
+          if (ciphertextLen <= 0 || ciphertextLen > CryptoConstants.MAX_ENVELOPE_CIPHERTEXT_BYTES) {
+            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          }
+          val ciphertext = ByteArray(ciphertextLen)
+          input.readFully(ciphertext)
+
+          if (stream.available() != 0) {
+            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          }
+
+          CryptoResult.Success(
+            RecoveryEnvelope(
+              formatVersion = formatVersion,
+              vaultId = vaultId,
+              securityMode = mode,
               ciphertext = ciphertext,
             ),
           )

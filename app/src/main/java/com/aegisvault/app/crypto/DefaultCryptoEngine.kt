@@ -424,6 +424,119 @@ class DefaultCryptoEngine(
     decryptStream(dek, input, associatedData)
   }
 
+  override fun generateRecoveryCode(): CharArray {
+    val secret = generateRandomBytes(CryptoConstants.RECOVERY_SECRET_SIZE_BYTES)
+    return try {
+      RecoveryCodeCodec.encodeFromSecret(secret)
+    } finally {
+      MemoryWipe.zero(secret)
+    }
+  }
+
+  override fun decodeAndVerifyRecoveryCode(input: CharArray): CryptoResult<ByteArray> {
+    return RecoveryCodeCodec.decodeAndVerify(input)
+  }
+
+  override fun formatRecoveryCodeGroups(codeChars: CharArray): List<String> {
+    return RecoveryCodeCodec.formatGroups(codeChars)
+  }
+
+  override fun normalizeRecoveryGroup(groupInput: CharArray): CharArray? {
+    return RecoveryCodeCodec.normalizeGroupInput(groupInput)
+  }
+
+  override fun sealVmkWithRecoveryCode(
+    vmk: ByteArray,
+    recoverySecret: ByteArray,
+    vaultId: ByteArray,
+    securityMode: SecurityMode,
+  ): CryptoResult<RecoveryEnvelope> {
+    if (vmk.size != CryptoConstants.VMK_SIZE_BYTES ||
+      recoverySecret.size != CryptoConstants.RECOVERY_SECRET_SIZE_BYTES ||
+      vaultId.isEmpty()
+    ) {
+      return CryptoResult.Failure(CryptoErrorReason.INVALID_PARAMETERS)
+    }
+    var recoveryKey: ByteArray? = null
+    return try {
+      recoveryKey = deriveSubkey(
+        masterKey = recoverySecret,
+        infoLabel = CryptoConstants.INFO_RECOVERY,
+        salt = vaultId,
+        outputLength = CryptoConstants.SUBKEY_SIZE_BYTES,
+      )
+      val ad = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = CryptoConstants.FORMAT_VERSION,
+          purpose = AdPurpose.RECOVERY_ENVELOPE,
+          vaultId = vaultId,
+          securityMode = securityMode,
+        ),
+      )
+      val ciphertext = encryptSmall(recoveryKey, vmk, ad)
+      CryptoResult.Success(
+        RecoveryEnvelope(
+          formatVersion = CryptoConstants.FORMAT_VERSION,
+          vaultId = vaultId,
+          securityMode = securityMode,
+          ciphertext = ciphertext,
+        ),
+      )
+    } catch (_: IllegalArgumentException) {
+      CryptoResult.Failure(CryptoErrorReason.INVALID_PARAMETERS)
+    } catch (_: GeneralSecurityException) {
+      CryptoResult.Failure(CryptoErrorReason.CRYPTO_FAILURE)
+    } finally {
+      MemoryWipe.zero(recoveryKey)
+    }
+  }
+
+  override fun openVmkWithRecoveryCode(
+    envelope: RecoveryEnvelope,
+    recoverySecret: ByteArray,
+  ): CryptoResult<ByteArray> {
+    if (envelope.formatVersion != CryptoConstants.FORMAT_VERSION ||
+      recoverySecret.size != CryptoConstants.RECOVERY_SECRET_SIZE_BYTES ||
+      envelope.vaultId.isEmpty()
+    ) {
+      return CryptoResult.Failure(CryptoErrorReason.INVALID_PARAMETERS)
+    }
+    var recoveryKey: ByteArray? = null
+    return try {
+      recoveryKey = deriveSubkey(
+        masterKey = recoverySecret,
+        infoLabel = CryptoConstants.INFO_RECOVERY,
+        salt = envelope.vaultId,
+        outputLength = CryptoConstants.SUBKEY_SIZE_BYTES,
+      )
+      val ad = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = envelope.formatVersion,
+          purpose = AdPurpose.RECOVERY_ENVELOPE,
+          vaultId = envelope.vaultId,
+          securityMode = envelope.securityMode,
+        ),
+      )
+      when (val result = decryptSmall(recoveryKey, envelope.ciphertext, ad)) {
+        is CryptoResult.Success -> {
+          if (result.value.size != CryptoConstants.VMK_SIZE_BYTES) {
+            MemoryWipe.zero(result.value)
+            CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          } else {
+            result
+          }
+        }
+        is CryptoResult.Failure -> result
+      }
+    } catch (_: IllegalArgumentException) {
+      CryptoResult.Failure(CryptoErrorReason.INVALID_PARAMETERS)
+    } catch (_: GeneralSecurityException) {
+      CryptoResult.Failure(CryptoErrorReason.AUTHENTICATION_FAILED)
+    } finally {
+      MemoryWipe.zero(recoveryKey)
+    }
+  }
+
   private fun newStreamingAead(dek: ByteArray): AesGcmHkdfStreaming {
     return AesGcmHkdfStreaming(
       dek,

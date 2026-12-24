@@ -12,36 +12,52 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
 import com.aegisvault.app.ui.components.AegisBrandMark
 import com.aegisvault.app.ui.components.AegisTopAppBar
-import com.aegisvault.app.ui.components.DetailRow
 import com.aegisvault.app.ui.components.EyebrowLabel
-import com.aegisvault.app.ui.components.InterfaceScaffoldNotice
-import com.aegisvault.app.ui.components.SectionCard
+import com.aegisvault.app.ui.viewmodel.UnlockErrorType
+import com.aegisvault.app.ui.viewmodel.UnlockMode
+import com.aegisvault.app.ui.viewmodel.UnlockUiState
 
 @Composable
 fun UnlockScreen(
+  uiState: UnlockUiState,
   onNavigateBack: (() -> Unit)?,
+  onInputChange: (String) -> Unit,
+  onToggleShowInput: () -> Unit,
+  onSwitchMode: (UnlockMode) -> Unit,
+  onUnlockClick: () -> Unit,
   onGoToCreateVault: () -> Unit,
-  onOpenDashboardPlaceholder: () -> Unit,
 ) {
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -71,56 +87,147 @@ fun UnlockScreen(
 
         EyebrowLabel(text = stringResource(R.string.unlock_eyebrow))
 
+        val isRecovery = uiState.mode == UnlockMode.RECOVERY_CODE
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            text = stringResource(R.string.unlock_headline),
+            text = stringResource(
+              if (isRecovery) R.string.unlock_recovery_headline else R.string.unlock_headline,
+            ),
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
           )
           Text(
-            text = stringResource(R.string.unlock_description),
+            text = stringResource(
+              if (isRecovery) R.string.unlock_recovery_description else R.string.unlock_description,
+            ),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
 
-        SectionCard {
-          DetailRow(
-            icon = Icons.Outlined.Lock,
-            title = stringResource(R.string.unlock_status_label),
-            subtitle = stringResource(R.string.unlock_status_value),
-            showDivider = false,
+        val visualTransformation = if (isRecovery || uiState.showInput) {
+          VisualTransformation.None
+        } else {
+          PasswordVisualTransformation()
+        }
+
+        OutlinedTextField(
+          value = uiState.input,
+          onValueChange = onInputChange,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("unlock_input"),
+          enabled = !uiState.isWorking && uiState.cooldownSeconds == 0,
+          singleLine = !isRecovery,
+          maxLines = if (isRecovery) 2 else 1,
+          shape = MaterialTheme.shapes.medium,
+          label = {
+            Text(
+              stringResource(
+                if (isRecovery) R.string.unlock_recovery_label else R.string.unlock_passphrase_label,
+              ),
+            )
+          },
+          visualTransformation = visualTransformation,
+          keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            autoCorrectEnabled = false,
+          ),
+          trailingIcon = if (!isRecovery) {
+            {
+              IconButton(
+                onClick = onToggleShowInput,
+                modifier = Modifier.testTag("unlock_toggle_visibility"),
+              ) {
+                Icon(
+                  imageVector = if (uiState.showInput) {
+                    Icons.Outlined.VisibilityOff
+                  } else {
+                    Icons.Outlined.Visibility
+                  },
+                  contentDescription = stringResource(
+                    if (uiState.showInput) R.string.action_hide_passphrase else R.string.action_show_passphrase,
+                  ),
+                )
+              }
+            }
+          } else {
+            null
+          },
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedBorderColor = MaterialTheme.colorScheme.secondary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+          ),
+        )
+
+        uiState.errorType?.let { error ->
+          val msg = when (error) {
+            UnlockErrorType.CORRUPTED -> stringResource(R.string.unlock_error_corrupted)
+            UnlockErrorType.VAULT_MISSING -> stringResource(R.string.unlock_error_missing)
+            UnlockErrorType.GENERIC -> stringResource(R.string.unlock_error_generic)
+          }
+          Text(
+            text = msg,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
           )
         }
 
-        InterfaceScaffoldNotice()
+        if (uiState.cooldownSeconds > 0) {
+          Text(
+            text = stringResource(R.string.unlock_cooldown_message, uiState.cooldownSeconds),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         Button(
-          onClick = onOpenDashboardPlaceholder,
+          onClick = onUnlockClick,
+          enabled = !uiState.isWorking && uiState.cooldownSeconds == 0 && uiState.input.isNotEmpty(),
           modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .testTag("unlock_open_workspace_button"),
+            .testTag("unlock_submit_button"),
           shape = MaterialTheme.shapes.medium,
           colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
           ),
         ) {
-          Text(
-            text = stringResource(R.string.action_open_dashboard_placeholder),
-            style = MaterialTheme.typography.labelLarge,
-          )
+          if (uiState.isWorking) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(20.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(modifier = Modifier.size(10.dp))
+            Text(
+              text = stringResource(R.string.unlock_working),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          } else {
+            Text(
+              text = stringResource(
+                if (isRecovery) R.string.unlock_recovery_submit else R.string.unlock_submit,
+              ),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
         }
 
         OutlinedButton(
-          onClick = onGoToCreateVault,
+          onClick = {
+            onSwitchMode(if (isRecovery) UnlockMode.PASSPHRASE else UnlockMode.RECOVERY_CODE)
+          },
+          enabled = !uiState.isWorking,
           modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .testTag("unlock_create_vault_button"),
+            .heightIn(min = 52.dp)
+            .testTag("unlock_switch_mode_button"),
           shape = MaterialTheme.shapes.medium,
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
           colors = ButtonDefaults.outlinedButtonColors(
@@ -128,9 +235,26 @@ fun UnlockScreen(
           ),
         ) {
           Text(
-            text = stringResource(R.string.unlock_go_create),
+            text = stringResource(
+              if (isRecovery) R.string.unlock_use_passphrase else R.string.unlock_use_recovery,
+            ),
             style = MaterialTheme.typography.labelLarge,
           )
+        }
+
+        if (!uiState.vaultExists) {
+          TextButton(
+            onClick = onGoToCreateVault,
+            modifier = Modifier
+              .align(Alignment.CenterHorizontally)
+              .heightIn(min = 48.dp)
+              .testTag("unlock_create_vault_button"),
+          ) {
+            Text(
+              text = stringResource(R.string.unlock_go_create),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
         }
       }
     }

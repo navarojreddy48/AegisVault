@@ -8,7 +8,7 @@
     <string name="debug_self_test_run">Run self-test</string>
     <string name="debug_self_test_rerun">Run self-test again</string>
     <string name="debug_self_test_running">Running checks</string>
-    <string name="debug_self_test_summary_pass">All 8 checks passed</string>
+    <string name="debug_self_test_summary_pass">All 15 checks passed</string>
     <string name="debug_self_test_summary_fail">One or more checks failed</string>
     <string name="debug_self_test_argon2_time_label">Argon2id derivation time</string>
     <string name="debug_self_test_argon2_params">65536 KiB, 3 iterations, 4 lanes</string>
@@ -23,4 +23,11 @@
     <string name="debug_check_6_title">6. Key and AD context mismatch rejection</string>
     <string name="debug_check_7_title">7. Argon2id parameter bounds enforcement</string>
     <string name="debug_check_8_title">8. Randomized encryption output</string>
+    <string name="debug_check_9_title">9. Temp vault correct unlock</string>
+    <string name="debug_check_10_title">10. Temp vault wrong passphrase rejected</string>
+    <string name="debug_check_11_title">11. Temp vault recovery code unlock</string>
+    <string name="debug_check_12_title">12. Temp vault mistyped recovery rejected</string>
+    <string name="debug_check_13_title">13. Temp vault passphrase change</string>
+    <string name="debug_check_14_title">14. Temp vault modified header rejected</string>
+    <string name="debug_check_15_title">15. Temp vault modified index rejected</string>
 </resources>

@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -19,6 +20,7 @@ import com.aegisvault.app.ui.screens.BackupRecoveryScreen
 import com.aegisvault.app.ui.screens.CreateVaultScreen
 import com.aegisvault.app.ui.screens.ItemViewerScreen
 import com.aegisvault.app.ui.screens.NoteEditorScreen
+import com.aegisvault.app.ui.screens.PassphraseUpdateScreen
 import com.aegisvault.app.ui.screens.SecuritySettingsScreen
 import com.aegisvault.app.ui.screens.UnlockScreen
 import com.aegisvault.app.ui.screens.VaultDashboardScreen
@@ -27,39 +29,63 @@ import com.aegisvault.app.ui.viewmodel.BackupRecoveryViewModel
 import com.aegisvault.app.ui.viewmodel.CreateVaultViewModel
 import com.aegisvault.app.ui.viewmodel.ItemViewerViewModel
 import com.aegisvault.app.ui.viewmodel.NoteEditorViewModel
+import com.aegisvault.app.ui.viewmodel.PassphraseUpdateViewModel
 import com.aegisvault.app.ui.viewmodel.SecuritySettingsViewModel
 import com.aegisvault.app.ui.viewmodel.UnlockViewModel
 import com.aegisvault.app.ui.viewmodel.VaultDashboardViewModel
 import com.aegisvault.app.ui.viewmodel.WelcomeViewModel
+import com.aegisvault.app.vault.VaultRepository
+import com.aegisvault.app.vault.VaultSessionManager
 
 @Composable
-fun AegisVaultApp(windowSecurityState: WindowSecurityState) {
+fun AegisVaultApp(
+  windowSecurityState: WindowSecurityState,
+  vaultRepository: VaultRepository,
+  sessionManager: VaultSessionManager,
+) {
   val navController = rememberNavController()
   val dashboardViewModel: VaultDashboardViewModel = viewModel()
   val securitySettingsViewModel: SecuritySettingsViewModel = viewModel()
+  val sessionState by sessionManager.state.collectAsStateWithLifecycle()
+  val startRoute = remember(vaultRepository) {
+    if (vaultRepository.vaultExists()) AegisRoute.ROUTE_UNLOCK else AegisRoute.ROUTE_WELCOME
+  }
 
   LaunchedEffect(windowSecurityState) {
     securitySettingsViewModel.updateWindowSecurityState(windowSecurityState)
   }
 
-  fun lockVault() {
-    dashboardViewModel.resetTransientState()
-    navController.navigate(AegisRoute.ROUTE_UNLOCK) {
-      popUpTo(AegisRoute.ROUTE_WELCOME) { inclusive = false }
-      launchSingleTop = true
+  LaunchedEffect(sessionState.autoLockTimeout, sessionState.isUnlocked) {
+    securitySettingsViewModel.updateAutoLockTimeout(sessionState.autoLockTimeout)
+    securitySettingsViewModel.updateUnlocked(sessionState.isUnlocked)
+  }
+
+  // React to any lock trigger (button, background, screen off, inactivity, picker timeout).
+  LaunchedEffect(sessionManager) {
+    sessionManager.lockEvents.collect {
+      dashboardViewModel.resetTransientState()
+      navController.navigate(AegisRoute.ROUTE_UNLOCK) {
+        popUpTo(navController.graph.id) { inclusive = true }
+        launchSingleTop = true
+      }
     }
   }
 
-  fun openDashboard() {
+  fun lockVault() {
+    dashboardViewModel.resetTransientState()
+    sessionManager.lock()
+  }
+
+  fun navigateToDashboard() {
     navController.navigate(AegisRoute.ROUTE_DASHBOARD) {
-      popUpTo(AegisRoute.ROUTE_WELCOME) { inclusive = false }
+      popUpTo(navController.graph.id) { inclusive = true }
       launchSingleTop = true
     }
   }
 
   NavHost(
     navController = navController,
-    startDestination = AegisRoute.ROUTE_WELCOME,
+    startDestination = startRoute,
     enterTransition = { fadeIn(animationSpec = tween(180)) },
     exitTransition = { fadeOut(animationSpec = tween(140)) },
   ) {
@@ -78,30 +104,121 @@ fun AegisVaultApp(windowSecurityState: WindowSecurityState) {
 
     composable(AegisRoute.ROUTE_CREATE_VAULT) {
       val createVaultViewModel: CreateVaultViewModel = viewModel()
-      createVaultViewModel.uiState.collectAsStateWithLifecycle()
+      val uiState by createVaultViewModel.uiState.collectAsStateWithLifecycle()
       CreateVaultScreen(
-        onNavigateBack = { navController.popBackStack() },
+        uiState = uiState,
+        onNavigateBack = {
+          createVaultViewModel.clearSensitiveState(lockPendingSession = true)
+          navController.popBackStack()
+        },
+        onPassphraseChange = createVaultViewModel::updatePassphrase,
+        onConfirmPassphraseChange = createVaultViewModel::updateConfirmPassphrase,
+        onToggleShowPassphrase = createVaultViewModel::toggleShowPassphrase,
+        onSubmitCreateVault = { createVaultViewModel.createVault(vaultRepository) },
         onGoToUnlock = {
+          createVaultViewModel.clearSensitiveState(lockPendingSession = true)
           navController.navigate(AegisRoute.ROUTE_UNLOCK) { launchSingleTop = true }
         },
-        onOpenDashboardPlaceholder = { openDashboard() },
+        onProceedToVerification = createVaultViewModel::proceedToVerification,
+        onReturnToRecoveryDisplay = createVaultViewModel::returnToRecoveryDisplay,
+        onChallengeInputChange = createVaultViewModel::updateChallengeInput,
+        onVerifyRecoveryAndFinish = {
+          createVaultViewModel.verifyRecoveryAndFinish(vaultRepository) { session ->
+            sessionManager.startSession(session, requireNewPassphrase = false)
+            navigateToDashboard()
+          }
+        },
       )
     }
 
     composable(AegisRoute.ROUTE_UNLOCK) {
       val unlockViewModel: UnlockViewModel = viewModel()
-      unlockViewModel.uiState.collectAsStateWithLifecycle()
+      val uiState by unlockViewModel.uiState.collectAsStateWithLifecycle()
+      LaunchedEffect(vaultRepository) {
+        unlockViewModel.syncVaultExists(vaultRepository.vaultExists())
+      }
       val canGoBack = navController.previousBackStackEntry != null
       UnlockScreen(
+        uiState = uiState,
         onNavigateBack = if (canGoBack) {
-          { navController.popBackStack() }
+          {
+            unlockViewModel.clearInput()
+            navController.popBackStack()
+          }
         } else {
           null
         },
+        onInputChange = unlockViewModel::updateInput,
+        onToggleShowInput = unlockViewModel::toggleShowInput,
+        onSwitchMode = unlockViewModel::switchMode,
+        onUnlockClick = {
+          unlockViewModel.unlock(vaultRepository) { session, requireNewPassphrase ->
+            sessionManager.startSession(session, requireNewPassphrase = requireNewPassphrase)
+            if (requireNewPassphrase) {
+              navController.navigate(AegisRoute.ROUTE_RECOVERY_NEW_PASSPHRASE) {
+                popUpTo(navController.graph.id) { inclusive = true }
+                launchSingleTop = true
+              }
+            } else {
+              navigateToDashboard()
+            }
+          }
+        },
         onGoToCreateVault = {
+          unlockViewModel.clearInput()
           navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
         },
-        onOpenDashboardPlaceholder = { openDashboard() },
+      )
+    }
+
+    composable(AegisRoute.ROUTE_RECOVERY_NEW_PASSPHRASE) {
+      val vm: PassphraseUpdateViewModel = viewModel()
+      val uiState by vm.uiState.collectAsStateWithLifecycle()
+      PassphraseUpdateScreen(
+        isRecoveryReset = true,
+        uiState = uiState,
+        onNavigateBack = null,
+        onLockVault = {
+          vm.clear()
+          lockVault()
+        },
+        onCurrentPassphraseChange = vm::updateCurrentPassphrase,
+        onNewPassphraseChange = vm::updateNewPassphrase,
+        onConfirmPassphraseChange = vm::updateConfirmPassphrase,
+        onToggleShowPassphrase = vm::toggleShowPassphrase,
+        onSubmit = {
+          val session = sessionManager.currentSession()
+          if (session == null) {
+            lockVault()
+          } else {
+            vm.saveAfterRecovery(vaultRepository, session) {
+              sessionManager.completeRecoveryPassphraseReset()
+              navigateToDashboard()
+            }
+          }
+        },
+      )
+    }
+
+    composable(AegisRoute.ROUTE_CHANGE_PASSPHRASE) {
+      val vm: PassphraseUpdateViewModel = viewModel()
+      val uiState by vm.uiState.collectAsStateWithLifecycle()
+      PassphraseUpdateScreen(
+        isRecoveryReset = false,
+        uiState = uiState,
+        onNavigateBack = {
+          vm.clear()
+          navController.popBackStack()
+        },
+        onLockVault = {
+          vm.clear()
+          lockVault()
+        },
+        onCurrentPassphraseChange = vm::updateCurrentPassphrase,
+        onNewPassphraseChange = vm::updateNewPassphrase,
+        onConfirmPassphraseChange = vm::updateConfirmPassphrase,
+        onToggleShowPassphrase = vm::toggleShowPassphrase,
+        onSubmit = { vm.changePassphrase(vaultRepository) },
       )
     }
 
@@ -161,6 +278,10 @@ fun AegisVaultApp(windowSecurityState: WindowSecurityState) {
       SecuritySettingsScreen(
         uiState = uiState,
         onNavigateBack = { navController.popBackStack() },
+        onSelectAutoLockTimeout = sessionManager::setAutoLockTimeout,
+        onOpenChangePassphrase = {
+          navController.navigate(AegisRoute.ROUTE_CHANGE_PASSPHRASE) { launchSingleTop = true }
+        },
         onOpenBackupRecovery = {
           navController.navigate(AegisRoute.ROUTE_BACKUP_RECOVERY) { launchSingleTop = true }
         },

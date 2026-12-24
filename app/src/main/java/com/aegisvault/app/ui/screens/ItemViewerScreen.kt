@@ -116,7 +116,7 @@ fun ItemViewerScreen(
           DetailRow(
             icon = Icons.Outlined.Description,
             title = stringResource(R.string.item_viewer_detail_format),
-            subtitle = stringResource(R.string.category_documents) + ", " + stringResource(R.string.category_images),
+            subtitle = stringResource(R.string.item_viewer_detail_formats_value),
             showDivider = true,
           )
           DetailRow(

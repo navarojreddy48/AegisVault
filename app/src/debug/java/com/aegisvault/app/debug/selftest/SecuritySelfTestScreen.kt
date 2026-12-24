@@ -261,4 +261,11 @@ private fun titleForCheck(id: SelfTestId): Int = when (id) {
   SelfTestId.CONTEXT_AND_KEY_MISMATCH -> R.string.debug_check_6_title
   SelfTestId.ARGON2_BOUNDS -> R.string.debug_check_7_title
   SelfTestId.NON_DETERMINISM -> R.string.debug_check_8_title
+  SelfTestId.VAULT_CORRECT_UNLOCK -> R.string.debug_check_9_title
+  SelfTestId.VAULT_WRONG_PASSPHRASE -> R.string.debug_check_10_title
+  SelfTestId.VAULT_RECOVERY_UNLOCK -> R.string.debug_check_11_title
+  SelfTestId.VAULT_MISTYPED_RECOVERY -> R.string.debug_check_12_title
+  SelfTestId.VAULT_PASSPHRASE_CHANGE -> R.string.debug_check_13_title
+  SelfTestId.VAULT_MODIFIED_HEADER -> R.string.debug_check_14_title
+  SelfTestId.VAULT_MODIFIED_INDEX -> R.string.debug_check_15_title
 }

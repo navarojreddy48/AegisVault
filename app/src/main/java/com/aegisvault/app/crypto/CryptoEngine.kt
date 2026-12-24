@@ -130,4 +130,24 @@ interface CryptoEngine {
     input: InputStream,
     associatedData: ByteArray,
   ): CryptoResult<ByteArray>
+
+  fun generateRecoveryCode(): CharArray
+
+  fun decodeAndVerifyRecoveryCode(input: CharArray): CryptoResult<ByteArray>
+
+  fun formatRecoveryCodeGroups(codeChars: CharArray): List<String>
+
+  fun normalizeRecoveryGroup(groupInput: CharArray): CharArray?
+
+  fun sealVmkWithRecoveryCode(
+    vmk: ByteArray,
+    recoverySecret: ByteArray,
+    vaultId: ByteArray,
+    securityMode: SecurityMode,
+  ): CryptoResult<RecoveryEnvelope>
+
+  fun openVmkWithRecoveryCode(
+    envelope: RecoveryEnvelope,
+    recoverySecret: ByteArray,
+  ): CryptoResult<ByteArray>
 }

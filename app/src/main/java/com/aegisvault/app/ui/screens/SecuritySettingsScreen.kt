@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,9 +22,10 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Screenshot
-import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -41,11 +43,14 @@ import com.aegisvault.app.ui.components.DetailRow
 import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.components.SectionCard
 import com.aegisvault.app.ui.viewmodel.SecuritySettingsUiState
+import com.aegisvault.app.vault.AutoLockTimeout
 
 @Composable
 fun SecuritySettingsScreen(
   uiState: SecuritySettingsUiState,
   onNavigateBack: () -> Unit,
+  onSelectAutoLockTimeout: (AutoLockTimeout) -> Unit,
+  onOpenChangePassphrase: () -> Unit,
   onOpenBackupRecovery: () -> Unit,
   onOpenDebugSelfTest: () -> Unit = {},
   onLockVault: () -> Unit,
@@ -76,6 +81,58 @@ fun SecuritySettingsScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
       ) {
         EyebrowLabel(text = stringResource(R.string.settings_eyebrow))
+
+        Text(
+          text = stringResource(R.string.settings_section_autolock),
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onBackground,
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          AutoLockTimeout.entries.forEach { timeout ->
+            val selected = uiState.autoLockTimeout == timeout
+            val labelRes = when (timeout) {
+              AutoLockTimeout.ONE_MINUTE -> R.string.settings_autolock_1m
+              AutoLockTimeout.TWO_MINUTES -> R.string.settings_autolock_2m
+              AutoLockTimeout.FIVE_MINUTES -> R.string.settings_autolock_5m
+            }
+            FilterChip(
+              selected = selected,
+              onClick = { onSelectAutoLockTimeout(timeout) },
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("autolock_chip_${timeout.minutes}m"),
+              shape = MaterialTheme.shapes.small,
+              label = {
+                Text(
+                  text = stringResource(labelRes),
+                  style = MaterialTheme.typography.labelLarge,
+                )
+              },
+              border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = selected,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                selectedBorderColor = MaterialTheme.colorScheme.secondary,
+              ),
+              colors = FilterChipDefaults.filterChipColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              ),
+            )
+          }
+        }
+
+        Text(
+          text = stringResource(R.string.settings_autolock_note),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Text(
           text = stringResource(R.string.settings_section_runtime),
@@ -118,21 +175,9 @@ fun SecuritySettingsScreen(
 
         SectionCard {
           DetailRow(
-            icon = Icons.Outlined.Timer,
-            title = stringResource(R.string.settings_planned_autolock_title),
-            subtitle = stringResource(R.string.settings_planned_autolock_body),
-            showDivider = true,
-          )
-          DetailRow(
             icon = Icons.Outlined.Fingerprint,
             title = stringResource(R.string.settings_planned_biometric_title),
             subtitle = stringResource(R.string.settings_planned_biometric_body),
-            showDivider = true,
-          )
-          DetailRow(
-            icon = Icons.Outlined.Key,
-            title = stringResource(R.string.settings_planned_passphrase_title),
-            subtitle = stringResource(R.string.settings_planned_passphrase_body),
             showDivider = false,
           )
         }
@@ -144,10 +189,21 @@ fun SecuritySettingsScreen(
         )
 
         SectionCard {
+          if (uiState.isUnlocked) {
+            DetailRow(
+              icon = Icons.Outlined.Key,
+              title = stringResource(R.string.settings_change_passphrase_title),
+              subtitle = stringResource(R.string.settings_change_passphrase_sub),
+              showDivider = true,
+              onClick = onOpenChangePassphrase,
+              testTag = "settings_change_passphrase_row",
+            )
+          }
           DetailRow(
             icon = Icons.Outlined.Backup,
             title = stringResource(R.string.dashboard_nav_backup),
             subtitle = stringResource(R.string.dashboard_nav_backup_sub),
+            showDivider = false,
             onClick = onOpenBackupRecovery,
             testTag = "settings_open_backup_row",
           )
