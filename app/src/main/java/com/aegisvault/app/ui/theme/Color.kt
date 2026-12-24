@@ -2,76 +2,59 @@ package com.aegisvault.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light palette: Deep navy, calm off-white, single precision teal accent
-val NavyPrimary = Color(0xFF0F2038)
-val OffWhiteOnPrimary = Color(0xFFF4F6F9)
-val NavyPrimaryContainer = Color(0xFFDCE3EE)
-val NavyOnPrimaryContainer = Color(0xFF0C1A2E)
+// Liquid Glass Premium palette (always dark)
+val AegisBgTop = Color(0xFF020814)
+val AegisBgBottom = Color(0xFF061A2E)
+val AegisTopGlow = Color(0x2422D3EE) // Soft cyan glow near top; alpha keeps secondary text >= 4.5:1 even under 10% white glass
 
-val TealAccent = Color(0xFF0D7377)
-val WhiteOnTeal = Color(0xFFFFFFFF)
-val TealContainer = Color(0xFFD4ECEC)
-val TealOnContainer = Color(0xFF063A3C)
+val AegisGlassFillLow = Color(0x0FFFFFFF) // White 6%
+val AegisGlassFillMid = Color(0x14FFFFFF) // White 8%
+val AegisGlassFillHigh = Color(0x1AFFFFFF) // White 10%
+val AegisGlassBorderTop = Color(0x38FFFFFF) // White 22%
+val AegisGlassBorderBottom = Color(0x0FFFFFFF) // White 6%
 
-val SlateTertiary = Color(0xFF3A4F6A)
-val WhiteOnSlate = Color(0xFFFFFFFF)
-val SlateContainer = Color(0xFFE1E7F0)
-val SlateOnContainer = Color(0xFF14243A)
+val AegisDialogSurface = Color(0xFF0B1E33) // Opaque dark surface for dialogs, menus, sheets
+val AegisOpaqueSurface = Color(0xFF081829) // Opaque readable dark surface for text viewer & note editor
+val AegisPaperSurface = Color(0xFFFFFFFF) // Opaque paper surface for PDF pages
 
-val ErrorLight = Color(0xFF9E2A2B)
-val OnErrorLight = Color(0xFFFFFFFF)
-val ErrorContainerLight = Color(0xFFFBE9E9)
-val OnErrorContainerLight = Color(0xFF5A1415)
+val AegisAccent = Color(0xFF22D3EE)
+val AegisPrimaryGradientStart = Color(0xFF22D3EE)
+val AegisPrimaryGradientEnd = Color(0xFF0EA5E9)
+val AegisOnPrimary = Color(0xFF03121F)
 
-val LightBackground = Color(0xFFF4F6F8)
-val LightOnBackground = Color(0xFF0D192B)
-val LightSurface = Color(0xFFFFFFFF)
-val LightOnSurface = Color(0xFF0D192B)
-val LightSurfaceVariant = Color(0xFFE8ECF2)
-val LightOnSurfaceVariant = Color(0xFF425166)
+val AegisMainText = Color(0xFFEAF6FF)
+val AegisSecondaryText = Color(0xFFA9C1D6)
 
-val LightSurfaceContainerLowest = Color(0xFFFFFFFF)
-val LightSurfaceContainerLow = Color(0xFFF8F9FB)
-val LightSurfaceContainer = Color(0xFFEEF1F5)
-val LightSurfaceContainerHigh = Color(0xFFE5E9F0)
-val LightSurfaceContainerHighest = Color(0xFFDCE1EA)
+val AegisPrimaryContainer = Color(0xFF0E344D)
+val AegisOnPrimaryContainer = Color(0xFFEAF6FF)
 
-val LightOutline = Color(0xFF6B7B91)
-val LightOutlineVariant = Color(0xFFC8D1DF)
+val AegisSecondaryContainer = Color(0xFF0B3547)
+val AegisOnSecondaryContainer = Color(0xFFD5F6FC)
 
-// Dark palette: Midnight navy, soft off-white text, calm luminous teal accent
-val IcePrimaryDark = Color(0xFFE6ECF4)
-val NavyOnPrimaryDark = Color(0xFF0A1628)
-val NavyContainerDark = Color(0xFF1D3352)
-val IceOnContainerDark = Color(0xFFE6ECF4)
+val AegisTertiary = Color(0xFF7DD3FC)
+val AegisOnTertiary = Color(0xFF03121F)
+val AegisTertiaryContainer = Color(0xFF102A43)
+val AegisOnTertiaryContainer = Color(0xFFDFEEFF)
 
-val TealAccentDark = Color(0xFF4BB8B6)
-val TealOnAccentDark = Color(0xFF042627)
-val TealContainerDark = Color(0xFF0E4042)
-val TealOnContainerDark = Color(0xFFBCECEB)
+val AegisError = Color(0xFFFCA5A5)
+val AegisOnError = Color(0xFF3B0709)
+val AegisErrorContainer = Color(0xFF45141A)
+val AegisOnErrorContainer = Color(0xFFFFE4E6)
 
-val SlateTertiaryDark = Color(0xFF9FB2CC)
-val NavyOnTertiaryDark = Color(0xFF0F2038)
-val SlateContainerDark = Color(0xFF1A2D47)
-val SlateOnContainerDark = Color(0xFFD4DFEE)
+val AegisSurfaceVariant = Color(0xFF11263C)
+val AegisSurfaceContainerLowest = Color(0xFF020814)
+val AegisSurfaceContainerLow = Color(0xFF071626)
+val AegisSurfaceContainer = Color(0xFF0B1E33)
+val AegisSurfaceContainerHigh = Color(0xFF11273E)
+val AegisSurfaceContainerHighest = Color(0xFF17314C)
 
-val ErrorDark = Color(0xFFF29B9B)
-val OnErrorDark = Color(0xFF4D1112)
-val ErrorContainerDark = Color(0xFF5E1D1E)
-val OnErrorContainerDark = Color(0xFFFADADA)
+val AegisOutline = Color(0xFF5E7A94)
+val AegisOutlineVariant = Color(0xFF223C56)
 
-val DarkBackground = Color(0xFF08111F)
-val DarkOnBackground = Color(0xFFE8EDF5)
-val DarkSurface = Color(0xFF0D1829)
-val DarkOnSurface = Color(0xFFE8EDF5)
-val DarkSurfaceVariant = Color(0xFF16263D)
-val DarkOnSurfaceVariant = Color(0xFFA6B6CC)
-
-val DarkSurfaceContainerLowest = Color(0xFF060E1A)
-val DarkSurfaceContainerLow = Color(0xFF0F1D30)
-val DarkSurfaceContainer = Color(0xFF13243B)
-val DarkSurfaceContainerHigh = Color(0xFF192D48)
-val DarkSurfaceContainerHighest = Color(0xFF203857)
-
-val DarkOutline = Color(0xFF687B95)
-val DarkOutlineVariant = Color(0xFF263A57)
+// Category icon accents (decorative tint inside dark glass icon tiles)
+val AegisTypePdf = Color(0xFFF87171)
+val AegisTypeDocument = Color(0xFF60A5FA)
+val AegisTypeImage = Color(0xFF38BDF8)
+val AegisTypeNote = Color(0xFFFBBF24)
+val AegisTypeText = Color(0xFF34D399)
+val AegisTypeOther = Color(0xFFA9C1D6)

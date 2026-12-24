@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,7 +39,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,8 +64,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.ui.components.AegisBackground
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.ExportDialogsHost
+import com.aegisvault.app.ui.components.GlassButton
+import com.aegisvault.app.ui.components.GlassCard
+import com.aegisvault.app.ui.components.GlassDialogSurfaceModifier
+import com.aegisvault.app.ui.components.aegisGlassBorderStroke
+import com.aegisvault.app.ui.theme.AegisCardShape
+import com.aegisvault.app.ui.theme.AegisDialogSurface
+import com.aegisvault.app.ui.theme.AegisGlassFillMid
+import com.aegisvault.app.ui.theme.AegisOpaqueSurface
 import com.aegisvault.app.ui.viewmodel.ItemViewerUiState
 import com.aegisvault.app.ui.viewmodel.ViewerContent
 import com.aegisvault.app.vault.ByteSizeFormatter
@@ -94,364 +104,382 @@ fun ItemViewerScreen(
     else -> stringResource(R.string.item_viewer_title)
   }
 
-  Scaffold(
-    containerColor = MaterialTheme.colorScheme.background,
-    contentWindowInsets = WindowInsets.safeDrawing,
-    topBar = {
-      AegisTopAppBar(
-        title = topTitle,
-        onNavigateBack = onNavigateBack,
-        onLockClick = onLockVault,
-        extraActions = {
-          if (uiState.item != null) {
-            Box {
-              IconButton(
-                onClick = { menuExpanded = true },
-                modifier = Modifier.testTag("viewer_more_menu_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Outlined.MoreVert,
-                  contentDescription = stringResource(R.string.item_viewer_more_actions),
-                )
-              }
-              DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-              ) {
-                if (uiState.item.type == VaultItemType.NOTE) {
+  AegisBackground {
+    Scaffold(
+      containerColor = Color.Transparent,
+      contentWindowInsets = WindowInsets.safeDrawing,
+      topBar = {
+        AegisTopAppBar(
+          title = topTitle,
+          onNavigateBack = onNavigateBack,
+          onLockClick = onLockVault,
+          extraActions = {
+            if (uiState.item != null) {
+              Box {
+                IconButton(
+                  onClick = { menuExpanded = true },
+                  modifier = Modifier.testTag("viewer_more_menu_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = stringResource(R.string.item_viewer_more_actions),
+                  )
+                }
+                DropdownMenu(
+                  expanded = menuExpanded,
+                  onDismissRequest = { menuExpanded = false },
+                  containerColor = AegisDialogSurface,
+                  modifier = GlassDialogSurfaceModifier(MaterialTheme.shapes.medium),
+                ) {
+                  if (uiState.item.type == VaultItemType.NOTE) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.item_viewer_action_edit_note)) },
+                      leadingIcon = { Icon(Icons.Outlined.EditNote, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onEditNoteClick()
+                      },
+                    )
+                  }
                   DropdownMenuItem(
-                    text = { Text(stringResource(R.string.item_viewer_action_edit_note)) },
-                    leadingIcon = { Icon(Icons.Outlined.EditNote, contentDescription = null) },
+                    text = { Text(stringResource(R.string.export_action)) },
+                    leadingIcon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
                     onClick = {
                       menuExpanded = false
-                      onEditNoteClick()
+                      onRequestExport()
                     },
                   )
                 }
-                DropdownMenuItem(
-                  text = { Text(stringResource(R.string.export_action)) },
-                  leadingIcon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
-                  onClick = {
-                    menuExpanded = false
-                    onRequestExport()
-                  },
-                )
               }
             }
-          }
-        },
-      )
-    },
-  ) { innerPadding ->
-    DisableSelection {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(innerPadding),
-      ) {
-        uiState.export.statusMessageRes?.let { msgRes ->
-          val isError = uiState.export.statusIsError
-          Surface(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 10.dp),
-            shape = MaterialTheme.shapes.medium,
-            color = if (isError) {
-              MaterialTheme.colorScheme.errorContainer
-            } else {
-              MaterialTheme.colorScheme.secondaryContainer
-            },
-          ) {
-            Row(
+          },
+        )
+      },
+    ) { innerPadding ->
+      DisableSelection {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        ) {
+          uiState.export.statusMessageRes?.let { msgRes ->
+            val isError = uiState.export.statusIsError
+            Surface(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+              shape = MaterialTheme.shapes.medium,
+              color = if (isError) {
+                MaterialTheme.colorScheme.errorContainer
+              } else {
+                MaterialTheme.colorScheme.secondaryContainer
+              },
+              border = if (isError) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+              } else {
+                aegisGlassBorderStroke()
+              },
             ) {
-              Icon(
-                imageVector = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.Info,
-                contentDescription = null,
-                tint = if (isError) {
-                  MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                  MaterialTheme.colorScheme.onSecondaryContainer
-                },
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = stringResource(msgRes),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isError) {
-                  MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                  MaterialTheme.colorScheme.onSecondaryContainer
-                },
-                modifier = Modifier.weight(1f),
-              )
-              IconButton(onClick = onDismissExportStatus) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
                 Icon(
-                  imageVector = Icons.Outlined.Close,
-                  contentDescription = stringResource(R.string.dashboard_action_dismiss),
+                  imageVector = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.Info,
+                  contentDescription = null,
                   tint = if (isError) {
                     MaterialTheme.colorScheme.onErrorContainer
                   } else {
                     MaterialTheme.colorScheme.onSecondaryContainer
                   },
-                )
-              }
-            }
-          }
-        }
-
-        when (val content = uiState.content) {
-          ViewerContent.Loading -> {
-            Box(
-              modifier = Modifier.fillMaxSize(),
-              contentAlignment = Alignment.Center,
-            ) {
-              Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(28.dp),
-                  strokeWidth = 2.5.dp,
-                  color = MaterialTheme.colorScheme.secondary,
+                  modifier = Modifier.size(18.dp),
                 )
                 Text(
-                  text = stringResource(R.string.item_viewer_decrypting),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  text = stringResource(msgRes),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = if (isError) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                  } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                  },
+                  modifier = Modifier.weight(1f),
                 )
-              }
-            }
-          }
-
-          ViewerContent.Empty -> {
-            Box(
-              modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Column(
-                modifier = Modifier.widthIn(max = 420.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Outlined.Image,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(40.dp),
-                )
-                Text(
-                  text = stringResource(R.string.item_viewer_headline),
-                  style = MaterialTheme.typography.titleLarge,
-                  color = MaterialTheme.colorScheme.onBackground,
-                  textAlign = TextAlign.Center,
-                )
-                Text(
-                  text = stringResource(R.string.item_viewer_description),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  textAlign = TextAlign.Center,
-                )
-                OutlinedButton(
-                  onClick = onNavigateBack,
-                  modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("item_viewer_return_button"),
-                ) {
-                  Text(text = stringResource(R.string.item_viewer_return))
+                IconButton(onClick = onDismissExportStatus) {
+                  Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.dashboard_action_dismiss),
+                    tint = if (isError) {
+                      MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                      MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                  )
                 }
               }
             }
           }
 
-          is ViewerContent.Error -> {
-            Box(
-              modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Surface(
-                modifier = Modifier.widthIn(max = 460.dp),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+          when (val content = uiState.content) {
+            ViewerContent.Loading -> {
+              Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
               ) {
                 Column(
-                  modifier = Modifier.padding(24.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
                   verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(36.dp),
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    strokeWidth = 2.5.dp,
+                    color = MaterialTheme.colorScheme.secondary,
                   )
                   Text(
-                    text = stringResource(R.string.item_viewer_error_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                  )
-                  Text(
-                    text = stringResource(content.messageRes),
+                    text = stringResource(R.string.item_viewer_decrypting),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
                   )
-                  OutlinedButton(
-                    onClick = onNavigateBack,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                  ) {
-                    Text(text = stringResource(R.string.item_viewer_return))
-                  }
                 }
               }
             }
-          }
 
-          is ViewerContent.ImageContent -> {
-            ZoomableBitmapSurface(
-              bitmap = content.bitmap,
-              contentDescription = stringResource(R.string.item_viewer_image_cd),
-              modifier = Modifier.fillMaxSize(),
-            )
-          }
-
-          is ViewerContent.PdfContent -> {
-            Column(modifier = Modifier.fillMaxSize()) {
+            ViewerContent.Empty -> {
               Box(
                 modifier = Modifier
-                  .weight(1f)
-                  .fillMaxWidth()
-                  .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                  .fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(24.dp),
                 contentAlignment = Alignment.Center,
               ) {
-                val bmp = content.bitmap
-                if (bmp != null && !bmp.isRecycled) {
-                  ZoomableBitmapSurface(
-                    bitmap = bmp,
-                    contentDescription = stringResource(
-                      R.string.item_viewer_pdf_page_cd,
-                      content.currentPage + 1,
-                    ),
-                    modifier = Modifier.fillMaxSize(),
-                  )
-                } else {
-                  Text(
-                    text = stringResource(R.string.item_viewer_error_pdf_malformed),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                  )
-                }
-              }
-
-              Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              ) {
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween,
+                GlassCard(
+                  modifier = Modifier.widthIn(max = 420.dp),
+                  contentPadding = PaddingValues(24.dp),
                 ) {
-                  IconButton(
-                    onClick = { onSelectPdfPage(content.currentPage - 1) },
-                    enabled = content.currentPage > 0,
-                    modifier = Modifier.testTag("pdf_prev_page_button"),
+                  Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                   ) {
                     Icon(
-                      imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                      contentDescription = stringResource(R.string.item_viewer_pdf_prev),
+                      imageVector = Icons.Outlined.Image,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(40.dp),
                     )
-                  }
-                  Text(
-                    text = stringResource(
-                      R.string.item_viewer_pdf_page,
-                      content.currentPage + 1,
-                      content.pageCount.coerceAtLeast(1),
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-                  IconButton(
-                    onClick = { onSelectPdfPage(content.currentPage + 1) },
-                    enabled = content.currentPage < content.pageCount - 1,
-                    modifier = Modifier.testTag("pdf_next_page_button"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                      contentDescription = stringResource(R.string.item_viewer_pdf_next),
+                    Text(
+                      text = stringResource(R.string.item_viewer_headline),
+                      style = MaterialTheme.typography.titleLarge,
+                      color = MaterialTheme.colorScheme.onBackground,
+                      textAlign = TextAlign.Center,
+                    )
+                    Text(
+                      text = stringResource(R.string.item_viewer_description),
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      textAlign = TextAlign.Center,
+                    )
+                    GlassButton(
+                      text = stringResource(R.string.item_viewer_return),
+                      onClick = onNavigateBack,
+                      isPrimary = false,
+                      minHeight = 48.dp,
+                      testTag = "item_viewer_return_button",
                     )
                   }
                 }
               }
             }
-          }
 
-          is ViewerContent.TextContent -> {
-            Column(
-              modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              if (content.preview.isTruncated) {
+            is ViewerContent.Error -> {
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(24.dp),
+                contentAlignment = Alignment.Center,
+              ) {
                 Surface(
-                  modifier = Modifier.fillMaxWidth(),
-                  shape = MaterialTheme.shapes.medium,
-                  color = MaterialTheme.colorScheme.secondaryContainer,
+                  modifier = Modifier.widthIn(max = 460.dp),
+                  shape = AegisCardShape,
+                  color = AegisDialogSurface,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                 ) {
-                  Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top,
+                  Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                   ) {
                     Icon(
-                      imageVector = Icons.Outlined.Info,
+                      imageVector = Icons.Outlined.ErrorOutline,
                       contentDescription = null,
-                      tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                      modifier = Modifier.size(18.dp),
+                      tint = MaterialTheme.colorScheme.error,
+                      modifier = Modifier.size(36.dp),
                     )
                     Text(
-                      text = stringResource(
-                        R.string.item_viewer_text_truncated,
-                        ByteSizeFormatter.format(content.preview.text.toByteArray(Charsets.UTF_8).size.toLong()),
-                        ByteSizeFormatter.format(content.preview.totalBytes.toLong()),
-                      ),
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      text = stringResource(R.string.item_viewer_error_title),
+                      style = MaterialTheme.typography.titleLarge,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      textAlign = TextAlign.Center,
+                    )
+                    Text(
+                      text = stringResource(content.messageRes),
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      textAlign = TextAlign.Center,
+                    )
+                    GlassButton(
+                      text = stringResource(R.string.item_viewer_return),
+                      onClick = onNavigateBack,
+                      isPrimary = false,
+                      minHeight = 48.dp,
                     )
                   }
                 }
               }
+            }
 
-              Surface(
+            is ViewerContent.ImageContent -> {
+              ZoomableBitmapSurface(
+                bitmap = content.bitmap,
+                contentDescription = stringResource(R.string.item_viewer_image_cd),
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+
+            is ViewerContent.PdfContent -> {
+              Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                  modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  val bmp = content.bitmap
+                  if (bmp != null && !bmp.isRecycled) {
+                    ZoomableBitmapSurface(
+                      bitmap = bmp,
+                      contentDescription = stringResource(
+                        R.string.item_viewer_pdf_page_cd,
+                        content.currentPage + 1,
+                      ),
+                      modifier = Modifier.fillMaxSize(),
+                    )
+                  } else {
+                    Text(
+                      text = stringResource(R.string.item_viewer_error_pdf_malformed),
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.error,
+                    )
+                  }
+                }
+
+                // Glass bottom bar
+                Surface(
+                  modifier = Modifier.fillMaxWidth(),
+                  color = AegisGlassFillMid,
+                  border = aegisGlassBorderStroke(),
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    IconButton(
+                      onClick = { onSelectPdfPage(content.currentPage - 1) },
+                      enabled = content.currentPage > 0,
+                      modifier = Modifier.testTag("pdf_prev_page_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                        contentDescription = stringResource(R.string.item_viewer_pdf_prev),
+                      )
+                    }
+                    Text(
+                      text = stringResource(
+                        R.string.item_viewer_pdf_page,
+                        content.currentPage + 1,
+                        content.pageCount.coerceAtLeast(1),
+                      ),
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    IconButton(
+                      onClick = { onSelectPdfPage(content.currentPage + 1) },
+                      enabled = content.currentPage < content.pageCount - 1,
+                      modifier = Modifier.testTag("pdf_next_page_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = stringResource(R.string.item_viewer_pdf_next),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+
+            is ViewerContent.TextContent -> {
+              Column(
                 modifier = Modifier
-                  .widthIn(max = 760.dp)
-                  .fillMaxWidth()
-                  .align(Alignment.CenterHorizontally),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  .fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                Text(
-                  text = content.preview.text,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.padding(16.dp),
-                )
+                if (content.preview.isTruncated) {
+                  Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = aegisGlassBorderStroke(),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(12.dp),
+                      horizontalArrangement = Arrangement.spacedBy(10.dp),
+                      verticalAlignment = Alignment.Top,
+                    ) {
+                      Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Text(
+                        text = stringResource(
+                          R.string.item_viewer_text_truncated,
+                          ByteSizeFormatter.format(content.preview.text.toByteArray(Charsets.UTF_8).size.toLong()),
+                          ByteSizeFormatter.format(content.preview.totalBytes.toLong()),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      )
+                    }
+                  }
+                }
+
+                // Opaque readable surface for decrypted text content
+                Surface(
+                  modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally),
+                  shape = AegisCardShape,
+                  color = AegisOpaqueSurface,
+                  border = aegisGlassBorderStroke(),
+                ) {
+                  Text(
+                    text = content.preview.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(18.dp),
+                  )
+                }
               }
             }
           }
@@ -538,8 +566,8 @@ private fun ZoomableBitmapSurface(
           .align(Alignment.BottomEnd)
           .padding(16.dp),
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = AegisDialogSurface,
+        border = aegisGlassBorderStroke(),
       ) {
         IconButton(
           onClick = {

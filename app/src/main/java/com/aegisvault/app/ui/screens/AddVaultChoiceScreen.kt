@@ -20,10 +20,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.ui.components.AegisBackground
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DetailRow
 import com.aegisvault.app.ui.components.SectionCard
@@ -34,68 +36,70 @@ fun AddVaultChoiceScreen(
   onCreateNewVault: () -> Unit,
   onRestoreFromBackup: () -> Unit,
 ) {
-  Scaffold(
-    containerColor = MaterialTheme.colorScheme.background,
-    contentWindowInsets = WindowInsets.safeDrawing,
-    topBar = {
-      AegisTopAppBar(
-        title = stringResource(R.string.add_vault_choice_title),
-        onNavigateBack = onNavigateBack,
-      )
-    },
-  ) { innerPadding ->
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(innerPadding),
-      contentAlignment = Alignment.TopCenter,
-    ) {
-      Column(
+  AegisBackground {
+    Scaffold(
+      containerColor = Color.Transparent,
+      contentWindowInsets = WindowInsets.safeDrawing,
+      topBar = {
+        AegisTopAppBar(
+          title = stringResource(R.string.add_vault_choice_title),
+          onNavigateBack = onNavigateBack,
+        )
+      },
+    ) { innerPadding ->
+      Box(
         modifier = Modifier
-          .widthIn(max = 560.dp)
           .fillMaxSize()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 24.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+          .padding(innerPadding),
+        contentAlignment = Alignment.TopCenter,
       ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+          modifier = Modifier
+            .widthIn(max = 560.dp)
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 24.dp),
+          verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+              text = stringResource(R.string.add_vault_choice_headline),
+              style = MaterialTheme.typography.headlineSmall,
+              color = MaterialTheme.colorScheme.onBackground,
+              modifier = Modifier.testTag("add_vault_choice_headline"),
+            )
+            Text(
+              text = stringResource(R.string.create_vault_add_missing_hint),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+
+          SectionCard(modifier = Modifier.fillMaxWidth()) {
+            DetailRow(
+              icon = Icons.Outlined.Add,
+              title = stringResource(R.string.add_vault_choice_create),
+              subtitle = stringResource(R.string.add_vault_choice_create_sub),
+              showDivider = true,
+              onClick = onCreateNewVault,
+              testTag = "add_vault_choice_create",
+            )
+            DetailRow(
+              icon = Icons.Outlined.FileOpen,
+              title = stringResource(R.string.add_vault_choice_restore),
+              subtitle = stringResource(R.string.add_vault_choice_restore_sub),
+              showDivider = false,
+              onClick = onRestoreFromBackup,
+              testTag = "add_vault_choice_restore",
+            )
+          }
+
           Text(
-            text = stringResource(R.string.add_vault_choice_headline),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.testTag("add_vault_choice_headline"),
-          )
-          Text(
-            text = stringResource(R.string.create_vault_add_missing_hint),
-            style = MaterialTheme.typography.bodyMedium,
+            text = stringResource(R.string.vault_stay_separate_note),
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-
-        SectionCard(modifier = Modifier.fillMaxWidth()) {
-          DetailRow(
-            icon = Icons.Outlined.Add,
-            title = stringResource(R.string.add_vault_choice_create),
-            subtitle = stringResource(R.string.add_vault_choice_create_sub),
-            showDivider = true,
-            onClick = onCreateNewVault,
-            testTag = "add_vault_choice_create",
-          )
-          DetailRow(
-            icon = Icons.Outlined.FileOpen,
-            title = stringResource(R.string.add_vault_choice_restore),
-            subtitle = stringResource(R.string.add_vault_choice_restore_sub),
-            showDivider = false,
-            onClick = onRestoreFromBackup,
-            testTag = "add_vault_choice_restore",
-          )
-        }
-
-        Text(
-          text = stringResource(R.string.vault_stay_separate_note),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
       }
     }
   }

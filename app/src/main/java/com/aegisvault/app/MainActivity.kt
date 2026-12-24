@@ -4,9 +4,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -36,9 +38,12 @@ class MainActivity : ComponentActivity() {
       registerReceiver(screenOffReceiver, filter)
     }
 
-    enableEdgeToEdge()
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+    )
     setContent {
-      AegisVaultTheme {
+      AegisVaultTheme(darkTheme = true) {
         AegisVaultApp(
           windowSecurityState = windowSecurityState,
           sessionHolder = sessionHolder,

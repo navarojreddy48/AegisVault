@@ -36,6 +36,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.ui.theme.AegisCardShape
+import com.aegisvault.app.ui.theme.AegisDialogSurface
+import com.aegisvault.app.ui.theme.AegisGlassBorderBottom
 import com.aegisvault.app.ui.viewmodel.ImportBatchState
 import com.aegisvault.app.ui.viewmodel.ImportFileProgress
 import com.aegisvault.app.ui.viewmodel.ImportFileStatus
@@ -53,7 +56,9 @@ fun ImportBatchDialog(
     onDismissRequest = {
       if (!batch.isRunning) onDismiss()
     },
-    containerColor = MaterialTheme.colorScheme.surface,
+    modifier = GlassDialogSurfaceModifier(),
+    containerColor = AegisDialogSurface,
+    shape = AegisCardShape,
     titleContentColor = MaterialTheme.colorScheme.onSurface,
     textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     title = {
@@ -104,14 +109,14 @@ fun ImportBatchDialog(
             .heightIn(max = 260.dp),
           shape = MaterialTheme.shapes.medium,
           color = MaterialTheme.colorScheme.surfaceContainerLow,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = aegisGlassBorderStroke(),
         ) {
           LazyColumn {
             items(batch.files, key = { it.index }) { entry ->
               ImportFileProgressRow(entry = entry)
               if (entry.index < batch.files.lastIndex) {
                 HorizontalDivider(
-                  color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                  color = AegisGlassBorderBottom,
                 )
               }
             }
@@ -264,7 +269,9 @@ fun RenameItemDialog(
 ) {
   AlertDialog(
     onDismissRequest = { if (!isMutating) onDismiss() },
-    containerColor = MaterialTheme.colorScheme.surface,
+    modifier = GlassDialogSurfaceModifier(),
+    containerColor = AegisDialogSurface,
+    shape = AegisCardShape,
     title = {
       Text(
         text = stringResource(R.string.dashboard_rename_title),
@@ -273,7 +280,7 @@ fun RenameItemDialog(
     },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
+        GlassTextField(
           value = input,
           onValueChange = onInputChange,
           enabled = !isMutating,
@@ -283,7 +290,6 @@ fun RenameItemDialog(
           modifier = Modifier
             .fillMaxWidth()
             .testTag("rename_item_input"),
-          shape = MaterialTheme.shapes.medium,
         )
         if (hasError) {
           Text(
@@ -328,7 +334,9 @@ fun DeleteItemDialog(
 ) {
   AlertDialog(
     onDismissRequest = { if (!isMutating) onDismiss() },
-    containerColor = MaterialTheme.colorScheme.surface,
+    modifier = GlassDialogSurfaceModifier(),
+    containerColor = AegisDialogSurface,
+    shape = AegisCardShape,
     icon = {
       Icon(
         imageVector = Icons.Outlined.WarningAmber,
@@ -391,7 +399,9 @@ fun DamagedItemDialog(
   }
   AlertDialog(
     onDismissRequest = onDismiss,
-    containerColor = MaterialTheme.colorScheme.surface,
+    modifier = GlassDialogSurfaceModifier(),
+    containerColor = AegisDialogSurface,
+    shape = AegisCardShape,
     icon = {
       Icon(
         imageVector = Icons.Outlined.WarningAmber,

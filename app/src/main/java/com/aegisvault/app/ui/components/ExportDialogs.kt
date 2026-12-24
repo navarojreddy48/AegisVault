@@ -18,7 +18,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +30,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.ui.theme.AegisCardShape
+import com.aegisvault.app.ui.theme.AegisDialogSurface
 import com.aegisvault.app.ui.viewmodel.ExportDialogStep
 import com.aegisvault.app.ui.viewmodel.ExportUiState
 
@@ -50,7 +51,9 @@ fun ExportDialogsHost(
     ExportDialogStep.WARNING -> {
       AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = GlassDialogSurfaceModifier(),
+        containerColor = AegisDialogSurface,
+        shape = AegisCardShape,
         icon = {
           Icon(
             imageVector = Icons.Outlined.WarningAmber,
@@ -86,6 +89,7 @@ fun ExportDialogsHost(
             modifier = Modifier
               .heightIn(min = 48.dp)
               .testTag("export_warning_continue_button"),
+            shape = MaterialTheme.shapes.medium,
             colors = ButtonDefaults.buttonColors(
               containerColor = MaterialTheme.colorScheme.error,
               contentColor = MaterialTheme.colorScheme.onError,
@@ -108,7 +112,9 @@ fun ExportDialogsHost(
     ExportDialogStep.REAUTH -> {
       AlertDialog(
         onDismissRequest = { if (!exportState.isVerifying) onDismiss() },
-        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = GlassDialogSurfaceModifier(),
+        containerColor = AegisDialogSurface,
+        shape = AegisCardShape,
         title = {
           Text(
             text = stringResource(R.string.export_reauth_title),
@@ -129,7 +135,7 @@ fun ExportDialogsHost(
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedTextField(
+            GlassTextField(
               value = exportState.passphraseInput,
               onValueChange = onPassphraseChange,
               enabled = !exportState.isVerifying,
@@ -161,7 +167,6 @@ fun ExportDialogsHost(
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("export_reauth_passphrase_input"),
-              shape = MaterialTheme.shapes.medium,
             )
             exportState.errorRes?.let { errRes ->
               Text(
@@ -176,6 +181,7 @@ fun ExportDialogsHost(
           Button(
             onClick = onSubmitReauth,
             enabled = !exportState.isVerifying && exportState.passphraseInput.isNotEmpty(),
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier
               .heightIn(min = 48.dp)
               .testTag("export_reauth_submit_button"),
@@ -206,7 +212,9 @@ fun ExportDialogsHost(
     ExportDialogStep.EXPORTING -> {
       AlertDialog(
         onDismissRequest = {},
-        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = GlassDialogSurfaceModifier(),
+        containerColor = AegisDialogSurface,
+        shape = AegisCardShape,
         title = {
           Text(
             text = stringResource(R.string.export_action),

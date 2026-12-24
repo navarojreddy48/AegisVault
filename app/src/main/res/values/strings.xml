@@ -138,8 +138,10 @@
     <string name="dashboard_empty_category_body">No items in %1$s yet.</string>
     <string name="dashboard_empty_search_body">No items match your current filter in %1$s. Search is kept in memory only.</string>
     <string name="dashboard_action_import">Import files</string>
+    <string name="dashboard_action_import_encrypt">Import &amp; encrypt</string>
     <string name="dashboard_item_count_one">%1$d item</string>
     <string name="dashboard_item_count_many">%1$d items</string>
+    <string name="dashboard_summary_items_size">%1$s · %2$s</string>
     <string name="dashboard_item_menu_cd">Options for %1$s</string>
     <string name="dashboard_item_type_pdf">PDF</string>
     <string name="dashboard_item_type_jpeg">JPEG</string>
