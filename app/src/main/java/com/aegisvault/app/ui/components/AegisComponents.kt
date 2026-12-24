@@ -23,6 +23,8 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -32,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -449,3 +452,101 @@ fun AegisTopAppBar(
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
   }
 }
+
+@Composable
+fun UnfinishedSetupCard(
+  removeUnfinishedError: Boolean,
+  onRequestRemoveUnfinishedSetup: () -> Unit,
+  modifier: Modifier = Modifier,
+  cardTestTag: String = "unfinished_setup_card",
+  buttonTestTag: String = "remove_unfinished_button",
+) {
+  Surface(
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag(cardTestTag),
+    shape = MaterialTheme.shapes.medium,
+    color = MaterialTheme.colorScheme.errorContainer,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+  ) {
+    Column(
+      modifier = Modifier.padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.WarningAmber,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onErrorContainer,
+        )
+        Text(
+          text = stringResource(R.string.welcome_unfinished_title),
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+      }
+      Text(
+        text = stringResource(R.string.welcome_unfinished_body),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+      )
+      if (removeUnfinishedError) {
+        Text(
+          text = stringResource(R.string.welcome_unfinished_remove_failed),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+      OutlinedButton(
+        onClick = onRequestRemoveUnfinishedSetup,
+        modifier = Modifier
+          .heightIn(min = 48.dp)
+          .testTag(buttonTestTag),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
+      ) {
+        Text(
+          text = stringResource(R.string.welcome_unfinished_remove_action),
+          color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun RemoveUnfinishedSetupDialog(
+  onDismiss: () -> Unit,
+  onConfirm: () -> Unit,
+  confirmTestTag: String = "confirm_remove_unfinished_button",
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(text = stringResource(R.string.welcome_unfinished_dialog_title)) },
+    text = { Text(text = stringResource(R.string.welcome_unfinished_dialog_body)) },
+    confirmButton = {
+      TextButton(
+        onClick = onConfirm,
+        modifier = Modifier
+          .heightIn(min = 48.dp)
+          .testTag(confirmTestTag),
+      ) {
+        Text(
+          text = stringResource(R.string.welcome_unfinished_dialog_confirm),
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.heightIn(min = 48.dp),
+      ) {
+        Text(text = stringResource(R.string.action_cancel))
+      }
+    },
+  )
+}
+

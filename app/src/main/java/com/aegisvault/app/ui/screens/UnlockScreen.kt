@@ -48,6 +48,8 @@ import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.ui.components.AegisBrandMark
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.EyebrowLabel
+import com.aegisvault.app.ui.components.RemoveUnfinishedSetupDialog
+import com.aegisvault.app.ui.components.UnfinishedSetupCard
 import com.aegisvault.app.ui.viewmodel.UnlockErrorType
 import com.aegisvault.app.ui.viewmodel.UnlockMode
 import com.aegisvault.app.ui.viewmodel.UnlockUiState
@@ -58,6 +60,12 @@ fun UnlockScreen(
   vaultLabel: String? = null,
   showSwitchVault: Boolean = false,
   showAddAnotherVault: Boolean = false,
+  hasUnfinishedSetup: Boolean = false,
+  showRemoveUnfinishedDialog: Boolean = false,
+  removeUnfinishedError: Boolean = false,
+  onRequestRemoveUnfinishedSetup: () -> Unit = {},
+  onDismissRemoveUnfinishedSetup: () -> Unit = {},
+  onConfirmRemoveUnfinishedSetup: () -> Unit = {},
   onNavigateBack: (() -> Unit)?,
   onInputChange: (String) -> Unit,
   onToggleShowInput: () -> Unit,
@@ -103,6 +111,15 @@ fun UnlockScreen(
         AegisBrandMark(size = 64.dp)
 
         EyebrowLabel(text = stringResource(R.string.unlock_eyebrow))
+
+        if (hasUnfinishedSetup) {
+          UnfinishedSetupCard(
+            removeUnfinishedError = removeUnfinishedError,
+            onRequestRemoveUnfinishedSetup = onRequestRemoveUnfinishedSetup,
+            cardTestTag = "unlock_unfinished_setup_card",
+            buttonTestTag = "unlock_remove_unfinished_button",
+          )
+        }
 
         if (uiState.exportLockedWhilePickerOpen) {
           Surface(
@@ -402,5 +419,13 @@ fun UnlockScreen(
         }
       }
     }
+  }
+
+  if (showRemoveUnfinishedDialog) {
+    RemoveUnfinishedSetupDialog(
+      onDismiss = onDismissRemoveUnfinishedSetup,
+      onConfirm = onConfirmRemoveUnfinishedSetup,
+      confirmTestTag = "unlock_confirm_remove_unfinished_button",
+    )
   }
 }

@@ -459,6 +459,8 @@
     <string name="restore_fortress_downgrade_title">Hardware-backed protection unavailable</string>
     <string name="restore_fortress_downgrade_body">This backup uses Fortress mode, but this device cannot create a verified hardware-backed key (StrongBox or TEE). If you convert to Standard mode, all items will be re-encrypted in memory without the device hardware key layer, leaving protection bound to your passphrase and recovery code. Do you want to convert this backup to Standard mode?</string>
     <string name="restore_fortress_downgrade_temporary_body">This backup uses Fortress mode, but the phone\'s key storage had a temporary error. Try again, or restart the phone. You can also convert this backup to Standard mode, which re-encrypts all items in memory without the device hardware key layer.</string>
+    <string name="restore_fortress_temporary_title">Key storage temporary error</string>
+    <string name="restore_fortress_temporary_body_no_convert">This backup uses Fortress mode, but the phone\'s key storage had a temporary error. Try again, or restart the phone. Nothing was changed.</string>
     <string name="restore_fortress_downgrade_retry">Try again</string>
     <string name="restore_fortress_downgrade_confirm">Convert to Standard mode</string>
 
@@ -482,10 +484,10 @@
 
     <!-- Dual-vault labels, chooser, and notices -->
     <string name="vault_label_everyday">Everyday vault</string>
-    <string name="vault_label_private">Private vault</string>
+    <string name="vault_label_private">Fortress</string>
     <string name="vault_label_damaged">Damaged vault</string>
     <string name="vault_label_everyday_desc">Standard mode — passphrase plus optional fingerprint unlock.</string>
-    <string name="vault_label_private_desc">Fortress mode — passphrase plus device hardware key. No fingerprint unlock.</string>
+    <string name="vault_label_private_desc">Passphrase plus device hardware key. No fingerprint unlock.</string>
     <string name="vault_label_damaged_desc">Header could not be read or verified. Files are kept untouched and this slot is never overwritten.</string>
     <string name="vault_stay_separate_note">Files already in one vault stay in that vault. You cannot move or copy files between vaults.</string>
     <string name="vault_loading_local">Reading local vault headers…</string>
@@ -500,18 +502,24 @@
     <string name="chooser_damaged_action">Inspect</string>
 
     <string name="action_add_another_vault">Add another vault</string>
+    <string name="add_vault_choice_title">Add another vault</string>
+    <string name="add_vault_choice_headline">Choose how to add your second vault</string>
+    <string name="add_vault_choice_create">Create new vault</string>
+    <string name="add_vault_choice_create_sub">Set up a separate passphrase and recovery code for the missing vault type.</string>
+    <string name="add_vault_choice_restore">Restore from backup</string>
+    <string name="add_vault_choice_restore_sub">Restore a backup of the missing vault type into the free slot without touching your existing vault.</string>
     <string name="action_switch_vault">Switch vault</string>
     <string name="biometric_prompt_unlock_title_everyday">Unlock Everyday vault</string>
 
     <string name="create_vault_second_banner_title">Adding your second vault</string>
     <string name="create_vault_second_passphrase_advice">Use a different passphrase from your other vault so that if one passphrase is guessed or revealed, the other vault stays protected.</string>
     <string name="create_vault_second_recovery_advice">This vault has its own separate recovery code. Label it clearly (%1$s) when you write it down so you do not mix it up with your other vault\'s code.</string>
-    <string name="create_vault_type_already_exists">A vault of this type already exists on this phone. Each phone can hold at most one Everyday vault and one Private vault.</string>
-    <string name="create_vault_private_unavailable_standard_exists">The Private vault cannot be created on this phone because a verified hardware-backed key (StrongBox or TEE) is unavailable. Your Everyday vault already exists, so a Standard vault will not be created in its place.</string>
+    <string name="create_vault_type_already_exists">A vault of this type already exists on this phone. Each phone can hold at most one Everyday vault and one Fortress.</string>
+    <string name="create_vault_private_unavailable_standard_exists">Fortress cannot be created on this phone because a verified hardware-backed key (StrongBox or TEE) is unavailable. Your Everyday vault already exists, so a Standard vault will not be created in its place.</string>
     <string name="create_vault_private_temporary_standard_exists">The phone\'s key storage had a temporary error. Try again, or restart the phone. Your Everyday vault already exists, so a Standard vault will not be created in its place.</string>
     <string name="create_vault_everyday_title">Create Everyday vault</string>
-    <string name="create_vault_private_title">Create Private vault</string>
-    <string name="create_vault_add_missing_hint">Only the missing vault type is offered. Each phone holds at most one Everyday vault and one Private vault.</string>
+    <string name="create_vault_private_title">Create Fortress</string>
+    <string name="create_vault_add_missing_hint">Only the missing vault type is offered. Each phone holds at most one Everyday vault and one Fortress.</string>
 
     <string name="unlock_title_for_vault">Unlock %1$s</string>
     <string name="unlock_damaged_title">Damaged vault</string>
@@ -522,9 +530,9 @@
     <string name="restore_second_vault_note">Restoring this backup adds a separate %1$s in the free slot without touching your existing vault. Label its recovery code and choose a different passphrase.</string>
     <string name="restore_error_slots_full">Both vault slots on this phone are already in use. Restore stopped without modifying anything.</string>
     <string name="restore_error_vault_id_exists">This backup has the same vault ID as a vault already installed on this phone. Restore was refused before changing any keys or files.</string>
-    <string name="restore_error_vault_type_exists">A %1$s already exists on this phone. Each phone can hold at most one Everyday vault and one Private vault. Nothing was changed.</string>
-    <string name="restore_error_vault_type_exists_generic">A vault of this type already exists on this phone. Each phone can hold at most one Everyday vault and one Private vault. Nothing was changed.</string>
-    <string name="restore_error_conversion_blocked_standard_exists">This Private vault backup would have to be converted to Standard mode on this phone, but an Everyday vault already exists here. Restore was stopped and conversion is not offered.</string>
+    <string name="restore_error_vault_type_exists">A %1$s already exists on this phone. Each phone can hold at most one Everyday vault and one Fortress. Nothing was changed.</string>
+    <string name="restore_error_vault_type_exists_generic">A vault of this type already exists on this phone. Each phone can hold at most one Everyday vault and one Fortress. Nothing was changed.</string>
+    <string name="restore_error_conversion_blocked_standard_exists">This Fortress backup would have to be converted to Standard mode on this phone, but an Everyday vault already exists here. Restore was stopped and conversion is not offered.</string>
 
     <string name="dashboard_title_vault">%1$s</string>
     <string name="item_viewer_title_vault">Item viewer · %1$s</string>

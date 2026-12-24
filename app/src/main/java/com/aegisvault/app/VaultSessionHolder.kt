@@ -78,6 +78,21 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
   @Volatile
   var pendingNoteEditorSession: VaultSession? = null
 
+  // Intended post-lock route recorded only for explicit manual lock actions (never persisted).
+  // Automatic locks always discard this and route to the vault's Unlock screen.
+  @Volatile
+  var pendingPostLockRoute: String? = null
+
+  fun consumePendingPostLockRoute(): String? {
+    val route = pendingPostLockRoute
+    pendingPostLockRoute = null
+    return route
+  }
+
+  fun clearPendingPostLockRoute() {
+    pendingPostLockRoute = null
+  }
+
   init {
     val filesDir = application.filesDir
     viewModelScope.launch(Dispatchers.IO) {
@@ -159,6 +174,7 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
   }
 
   override fun onCleared() {
+    clearPendingPostLockRoute()
     clearInMemorySelection()
     sessionManager.lock()
     super.onCleared()

@@ -41,7 +41,9 @@ import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.ui.components.AegisBrandMark
 import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.components.OfflineBadge
+import com.aegisvault.app.ui.components.RemoveUnfinishedSetupDialog
 import com.aegisvault.app.ui.components.SectionCard
+import com.aegisvault.app.ui.components.UnfinishedSetupCard
 import com.aegisvault.app.vault.VaultRegistrySnapshot
 import com.aegisvault.app.vault.VaultSlot
 import com.aegisvault.app.vault.VaultSlotInfo
@@ -49,6 +51,12 @@ import com.aegisvault.app.vault.VaultSlotInfo
 @Composable
 fun VaultChooserScreen(
   snapshot: VaultRegistrySnapshot,
+  hasUnfinishedSetup: Boolean = false,
+  showRemoveUnfinishedDialog: Boolean = false,
+  removeUnfinishedError: Boolean = false,
+  onRequestRemoveUnfinishedSetup: () -> Unit = {},
+  onDismissRemoveUnfinishedSetup: () -> Unit = {},
+  onConfirmRemoveUnfinishedSetup: () -> Unit = {},
   onSelectVault: (VaultSlot) -> Unit,
   onAddAnotherVault: () -> Unit,
   onRestoreBackup: () -> Unit,
@@ -93,6 +101,15 @@ fun VaultChooserScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("chooser_visibility_note"),
+          )
+        }
+
+        if (hasUnfinishedSetup || snapshot.unfinishedSlots.isNotEmpty()) {
+          UnfinishedSetupCard(
+            removeUnfinishedError = removeUnfinishedError,
+            onRequestRemoveUnfinishedSetup = onRequestRemoveUnfinishedSetup,
+            cardTestTag = "chooser_unfinished_setup_card",
+            buttonTestTag = "chooser_remove_unfinished_button",
           )
         }
 
@@ -260,5 +277,13 @@ fun VaultChooserScreen(
         }
       }
     }
+  }
+
+  if (showRemoveUnfinishedDialog) {
+    RemoveUnfinishedSetupDialog(
+      onDismiss = onDismissRemoveUnfinishedSetup,
+      onConfirm = onConfirmRemoveUnfinishedSetup,
+      confirmTestTag = "chooser_confirm_remove_unfinished_button",
+    )
   }
 }

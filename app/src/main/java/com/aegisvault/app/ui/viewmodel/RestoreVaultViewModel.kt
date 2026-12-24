@@ -423,10 +423,22 @@ class RestoreVaultViewModel(
             onSuccess()
           }
           is BackupResult.Failure -> {
-            val isFortressError = result.error == BackupError.FORTRESS_HARDWARE_UNAVAILABLE ||
-              result.error == BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR
+            val isTempError = result.error == BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR
+            val isUnavailable = result.error == BackupError.FORTRESS_HARDWARE_UNAVAILABLE
             val standardAlreadyExists = registry?.snapshot()?.hasStandardVault() == true
-            if (isFortressError && standardAlreadyExists) {
+            if (isTempError) {
+              // Temporary Keystore errors must offer Try again (never claim conversion is required).
+              _uiState.update { current ->
+                current.copy(
+                  step = RestoreStep.SET_PASSPHRASE,
+                  restoreProgress = null,
+                  showFortressDowngradeDialog = true,
+                  fortressDialogIsTemporary = true,
+                  conversionBlockedStandardExists = false,
+                  errorRes = null,
+                )
+              }
+            } else if (isUnavailable && standardAlreadyExists) {
               // Never offer Standard conversion when an Everyday vault is already installed.
               _uiState.update { current ->
                 current.copy(
@@ -438,13 +450,14 @@ class RestoreVaultViewModel(
                   errorRes = R.string.restore_error_conversion_blocked_standard_exists,
                 )
               }
-            } else if (isFortressError && !allowFortressDowngradeToStandard) {
+            } else if (isUnavailable && !allowFortressDowngradeToStandard) {
               _uiState.update { current ->
                 current.copy(
                   step = RestoreStep.SET_PASSPHRASE,
                   restoreProgress = null,
                   showFortressDowngradeDialog = true,
-                  fortressDialogIsTemporary = result.error == BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR,
+                  fortressDialogIsTemporary = false,
+                  conversionBlockedStandardExists = false,
                   errorRes = null,
                 )
               }
@@ -475,7 +488,7 @@ class RestoreVaultViewModel(
   private fun mapBackupErrorToRes(error: BackupError): Int = when (error) {
     BackupError.VAULT_ALREADY_EXISTS -> R.string.restore_error_exists
     BackupError.VAULT_ID_ALREADY_INSTALLED -> R.string.restore_error_vault_id_exists
-    BackupError.VAULT_TYPE_ALREADY_EXISTS -> R.string.restore_error_vault_type_exists
+    BackupError.VAULT_TYPE_ALREADY_EXISTS -> R.string.restore_error_vault_type_exists_generic
     BackupError.CONVERSION_BLOCKED_STANDARD_EXISTS -> R.string.restore_error_conversion_blocked_standard_exists
     BackupError.WRONG_RECOVERY_CODE -> R.string.restore_error_wrong_code
     BackupError.LOW_STORAGE -> R.string.restore_error_low_storage

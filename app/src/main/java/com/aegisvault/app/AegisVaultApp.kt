@@ -41,6 +41,7 @@ import com.aegisvault.app.debug.ROUTE_DEBUG_SELF_TEST
 import com.aegisvault.app.debug.registerDebugDestinations
 import com.aegisvault.app.navigation.AegisRoute
 import com.aegisvault.app.platform.WindowSecurityState
+import com.aegisvault.app.ui.screens.AddVaultChoiceScreen
 import com.aegisvault.app.ui.screens.BackupRecoveryScreen
 import com.aegisvault.app.ui.screens.CreateVaultScreen
 import com.aegisvault.app.ui.screens.ItemViewerScreen
@@ -196,11 +197,17 @@ fun AegisVaultApp(
     startRouteForSnapshot(registrySnapshot)
   }
 
-  fun lockVault(isManual: Boolean = true) {
+  fun lockVault(isManual: Boolean = true, postLockRoute: String? = null) {
+    if (isManual && postLockRoute != null) {
+      sessionHolder.pendingPostLockRoute = postLockRoute
+    } else if (!isManual) {
+      sessionHolder.clearPendingPostLockRoute()
+    }
     backupRecoveryViewModel.cancelBackup()
     securitySettingsViewModel.cancelActivePrompt()
     // Call sessionManager.lock() FIRST so beforeLockHookWithRepository can save a dirty note
     // into the originating repository before session keys are wiped.
+    // Navigation is performed solely by the lockEvents collector below so there is no race.
     sessionManager.lock(isManual = isManual)
     clearDecryptedState()
   }
@@ -233,17 +240,16 @@ fun AegisVaultApp(
   }
 
   fun switchToVaultSlot(targetSlot: VaultSlot?) {
-    // Fully lock the currently open vault first (saves dirty note, wipes keys, clears state).
-    lockVault(isManual = true)
     sessionHolder.refreshRegistrySnapshot()
     if (targetSlot != null) {
       sessionHolder.selectVaultSlot(targetSlot)
-      navController.navigate(AegisRoute.ROUTE_UNLOCK) {
-        popUpTo(navController.graph.id) { inclusive = true }
-        launchSingleTop = true
-      }
+    }
+    val destination = if (targetSlot != null) AegisRoute.ROUTE_UNLOCK else AegisRoute.ROUTE_VAULT_CHOOSER
+    if (sessionManager.currentBinding() != null) {
+      // Fully lock first; lockEvents collector performs the single navigation to destination.
+      lockVault(isManual = true, postLockRoute = destination)
     } else {
-      navController.navigate(AegisRoute.ROUTE_VAULT_CHOOSER) {
+      navController.navigate(destination) {
         popUpTo(navController.graph.id) { inclusive = true }
         launchSingleTop = true
       }
@@ -381,6 +387,8 @@ fun AegisVaultApp(
     if (AegisRoute.isProtectedRoute(currentRoute) &&
       (!sessionState.isUnlocked || sessionManager.currentBinding() == null)
     ) {
+      // Wait for lockEvents collector if a manual post-lock route is pending.
+      if (sessionHolder.pendingPostLockRoute != null) return@LaunchedEffect
       clearDecryptedState()
       navigateToUnlockOrChooser()
     }
@@ -389,6 +397,7 @@ fun AegisVaultApp(
   // Clear typed passphrases and recovery codes on background / screen-off even when already locked.
   LaunchedEffect(sessionManager) {
     sessionManager.backgroundEvents.collect {
+      sessionHolder.clearPendingPostLockRoute()
       itemViewerViewModel.clearExportPassphraseInput()
       noteEditorViewModel.clearExportPassphraseInput()
       backupRecoveryViewModel.clearTypedSecrets()
@@ -397,9 +406,19 @@ fun AegisVaultApp(
   }
 
   // React to any lock trigger (button, background, screen off, inactivity, picker timeout).
+  // This is the single place that navigates after a lock so manual actions cannot race with it.
   LaunchedEffect(sessionManager) {
     sessionManager.lockEvents.collect {
       clearDecryptedState()
+      val wasManualLock = sessionManager.consumeLastLockWasManualForNavigation()
+      val intendedRoute = sessionHolder.consumePendingPostLockRoute()
+      if (wasManualLock && intendedRoute != null) {
+        navController.navigate(intendedRoute) {
+          popUpTo(navController.graph.id) { inclusive = true }
+          launchSingleTop = true
+        }
+        return@collect
+      }
       val existing = sessionHolder.registrySnapshot.value.existingVaults
       val currentSlot = sessionHolder.selectedVaultSlot.value
       if (existing.size == 1 && existing.first() is VaultSlotInfo.Valid) {
@@ -462,11 +481,24 @@ fun AegisVaultApp(
     }
 
     composable(AegisRoute.ROUTE_VAULT_CHOOSER) {
+      val cleanupViewModel: WelcomeViewModel = viewModel()
+      val cleanupState by cleanupViewModel.uiState.collectAsStateWithLifecycle()
       LaunchedEffect(vaultRegistry) {
         sessionHolder.refreshRegistrySnapshot()
+        cleanupViewModel.syncUnfinishedSetup(vaultRegistry)
       }
       VaultChooserScreen(
         snapshot = registrySnapshot,
+        hasUnfinishedSetup = cleanupState.hasUnfinishedSetup || registrySnapshot.unfinishedSlots.isNotEmpty(),
+        showRemoveUnfinishedDialog = cleanupState.showRemoveUnfinishedDialog,
+        removeUnfinishedError = cleanupState.removeUnfinishedError,
+        onRequestRemoveUnfinishedSetup = { cleanupViewModel.requestRemoveUnfinishedSetup() },
+        onDismissRemoveUnfinishedSetup = cleanupViewModel::dismissRemoveUnfinishedSetup,
+        onConfirmRemoveUnfinishedSetup = {
+          cleanupViewModel.confirmRemoveUnfinishedSetup(vaultRegistry) {
+            sessionHolder.refreshRegistrySnapshot()
+          }
+        },
         onSelectVault = { slot ->
           sessionHolder.selectVaultSlot(slot)
           navController.navigate(AegisRoute.ROUTE_UNLOCK) { launchSingleTop = true }
@@ -475,6 +507,22 @@ fun AegisVaultApp(
           navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
         },
         onRestoreBackup = {
+          navController.navigate(AegisRoute.ROUTE_RESTORE_VAULT) { launchSingleTop = true }
+        },
+      )
+    }
+
+    composable(AegisRoute.ROUTE_ADD_VAULT_CHOICE) {
+      AddVaultChoiceScreen(
+        onNavigateBack = {
+          if (!navController.popBackStack()) {
+            navigateToUnlockOrChooser()
+          }
+        },
+        onCreateNewVault = {
+          navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
+        },
+        onRestoreFromBackup = {
           navController.navigate(AegisRoute.ROUTE_RESTORE_VAULT) { launchSingleTop = true }
         },
       )
@@ -636,12 +684,18 @@ fun AegisVaultApp(
     composable(AegisRoute.ROUTE_UNLOCK) {
       val unlockViewModel: UnlockViewModel = viewModel()
       val uiState by unlockViewModel.uiState.collectAsStateWithLifecycle()
+      val cleanupViewModel: WelcomeViewModel = viewModel()
+      val cleanupState by cleanupViewModel.uiState.collectAsStateWithLifecycle()
       val resolvedSlot = selectedSlot ?: registrySnapshot.existingVaults.firstOrNull()?.slot
       val slotInfo = resolvedSlot?.let { registrySnapshot.infoFor(it) }
       val unlockRepository = resolvedSlot?.let { vaultRegistry.repositoryFor(it) }
       val unlockLabel = vaultLabelForSlotInfo(slotInfo)
       val showSwitchVault = registrySnapshot.existingVaults.size > 1
       val showAddAnotherVault = registrySnapshot.existingVaults.size == 1 && registrySnapshot.canAddAnotherVault
+
+      LaunchedEffect(vaultRegistry, registrySnapshot) {
+        cleanupViewModel.syncUnfinishedSetup(vaultRegistry)
+      }
 
       LaunchedEffect(sessionState.exportLockedWhilePickerOpen) {
         if (sessionState.exportLockedWhilePickerOpen) {
@@ -682,6 +736,16 @@ fun AegisVaultApp(
         vaultLabel = unlockLabel,
         showSwitchVault = showSwitchVault,
         showAddAnotherVault = showAddAnotherVault,
+        hasUnfinishedSetup = cleanupState.hasUnfinishedSetup || registrySnapshot.unfinishedSlots.isNotEmpty(),
+        showRemoveUnfinishedDialog = cleanupState.showRemoveUnfinishedDialog,
+        removeUnfinishedError = cleanupState.removeUnfinishedError,
+        onRequestRemoveUnfinishedSetup = { cleanupViewModel.requestRemoveUnfinishedSetup() },
+        onDismissRemoveUnfinishedSetup = cleanupViewModel::dismissRemoveUnfinishedSetup,
+        onConfirmRemoveUnfinishedSetup = {
+          cleanupViewModel.confirmRemoveUnfinishedSetup(vaultRegistry) {
+            sessionHolder.refreshRegistrySnapshot()
+          }
+        },
         onNavigateBack = if (canGoBack) {
           {
             unlockViewModel.clearInput()
@@ -719,7 +783,7 @@ fun AegisVaultApp(
         },
         onAddAnotherVaultClick = {
           unlockViewModel.clearInput()
-          navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
+          navController.navigate(AegisRoute.ROUTE_ADD_VAULT_CHOICE) { launchSingleTop = true }
         },
         onGoToCreateVault = {
           unlockViewModel.clearInput()
@@ -939,12 +1003,8 @@ fun AegisVaultApp(
         },
         onSwitchVaultClick = { switchToVaultSlot(null) },
         onAddAnotherVaultClick = {
-          // Lock the current vault before entering vault creation for the second vault.
-          lockVault(isManual = true)
-          navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) {
-            popUpTo(navController.graph.id) { inclusive = true }
-            launchSingleTop = true
-          }
+          // Record intended destination BEFORE locking so lockEvents navigates once.
+          lockVault(isManual = true, postLockRoute = AegisRoute.ROUTE_ADD_VAULT_CHOICE)
         },
         onLockVault = { lockVault() },
       )
@@ -1192,7 +1252,10 @@ fun AegisVaultApp(
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
           addCategory(Intent.CATEGORY_OPENABLE)
           type = VaultConstants.BACKUP_MIME_TYPE
-          putExtra(Intent.EXTRA_TITLE, "aegisvault-backup-$datePart${VaultConstants.BACKUP_FILE_EXTENSION}")
+          putExtra(
+            Intent.EXTRA_TITLE,
+            VaultBackupManager.suggestedBackupFileName(current.session.securityMode, datePart),
+          )
         }
         sessionManager.beginSystemFilePickerException(
           pickerKind = SystemPickerKind.BACKUP,

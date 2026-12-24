@@ -75,6 +75,7 @@ class VaultSessionManager(
   private var invokingBeforeLockHook: Boolean = false
   private var backupInProgress: Boolean = false
   private var hasPendingCreation: Boolean = false
+  private var lastLockWasManualForNav: Boolean = false
 
   private val _state = MutableStateFlow(VaultSessionState())
   val state: StateFlow<VaultSessionState> = _state.asStateFlow()
@@ -167,6 +168,12 @@ class VaultSessionManager(
     if (wasManual) {
       _state.update { it.copy(lastLockWasManual = false) }
     }
+    wasManual
+  }
+
+  fun consumeLastLockWasManualForNavigation(): Boolean = synchronized(lockObj) {
+    val wasManual = lastLockWasManualForNav
+    lastLockWasManualForNav = false
     wasManual
   }
 
@@ -494,6 +501,7 @@ class VaultSessionManager(
       inactivityJob = null
       pickerTimeoutJob?.cancel()
       pickerTimeoutJob = null
+      lastLockWasManualForNav = isManual
       _state.update {
         it.copy(
           isUnlocked = false,

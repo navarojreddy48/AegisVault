@@ -1303,8 +1303,16 @@ class VaultBackupManager(
     }
   }
 
-  private companion object {
-    const val STREAM_BUFFER_SIZE = 64 * 1024
-    const val HEX_CHARS = "0123456789abcdef"
+  companion object {
+    private const val STREAM_BUFFER_SIZE = 64 * 1024
+    private const val HEX_CHARS = "0123456789abcdef"
+
+    fun suggestedBackupFileName(securityMode: SecurityMode, datePart: String): String {
+      val typeSlug = when (securityMode) {
+        SecurityMode.HARDWARE_BOUND -> "fortress"
+        else -> "everyday"
+      }
+      return "aegisvault-$typeSlug-backup-$datePart${VaultConstants.BACKUP_FILE_EXTENSION}"
+    }
   }
 }

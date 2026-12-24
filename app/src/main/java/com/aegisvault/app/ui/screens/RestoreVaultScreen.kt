@@ -623,12 +623,19 @@ fun RestoreVaultScreen(
   }
 
   if (uiState.showFortressDowngradeDialog && !uiState.conversionBlockedStandardExists) {
+    val blockConversionInTempDialog = uiState.fortressDialogIsTemporary && uiState.existingStandardVault
     AlertDialog(
       onDismissRequest = onDismissFortressDowngrade,
       containerColor = MaterialTheme.colorScheme.surface,
       title = {
         Text(
-          text = stringResource(R.string.restore_fortress_downgrade_title),
+          text = stringResource(
+            if (uiState.fortressDialogIsTemporary) {
+              R.string.restore_fortress_temporary_title
+            } else {
+              R.string.restore_fortress_downgrade_title
+            },
+          ),
           style = MaterialTheme.typography.titleLarge,
         )
       },
@@ -636,10 +643,10 @@ fun RestoreVaultScreen(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
           Text(
             text = stringResource(
-              if (uiState.fortressDialogIsTemporary) {
-                R.string.restore_fortress_downgrade_temporary_body
-              } else {
-                R.string.restore_fortress_downgrade_body
+              when {
+                blockConversionInTempDialog -> R.string.restore_fortress_temporary_body_no_convert
+                uiState.fortressDialogIsTemporary -> R.string.restore_fortress_downgrade_temporary_body
+                else -> R.string.restore_fortress_downgrade_body
               },
             ),
             style = MaterialTheme.typography.bodyMedium,
@@ -657,13 +664,15 @@ fun RestoreVaultScreen(
         }
       },
       confirmButton = {
-        Button(
-          onClick = onConfirmFortressDowngrade,
-          modifier = Modifier
-            .heightIn(min = 48.dp)
-            .testTag("restore_fortress_downgrade_confirm"),
-        ) {
-          Text(text = stringResource(R.string.restore_fortress_downgrade_confirm))
+        if (!blockConversionInTempDialog) {
+          Button(
+            onClick = onConfirmFortressDowngrade,
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("restore_fortress_downgrade_confirm"),
+          ) {
+            Text(text = stringResource(R.string.restore_fortress_downgrade_confirm))
+          }
         }
       },
       dismissButton = {
