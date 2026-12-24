@@ -14,6 +14,7 @@ import com.aegisvault.app.vault.VaultOperationResult
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,14 +50,27 @@ class NoteEditorViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(NoteEditorUiState())
   val uiState: StateFlow<NoteEditorUiState> = _uiState.asStateFlow()
 
+  private val clearEpoch = AtomicInteger(0)
+  private val saveLock = Any()
   private var loadedForKey: String? = null
   private var exportAuthorizedItemId: String? = null
+  private var latestSavedObjectIdHex: String? = null
+  private var latestSavedTitle: String = ""
+  private var latestSavedBody: String = ""
+  private var hasSavedSnapshot: Boolean = false
 
   fun openNewNote() {
     if (loadedForKey == NEW_NOTE_KEY) return
-    loadedForKey = NEW_NOTE_KEY
-    exportAuthorizedItemId = null
-    _uiState.value = NoteEditorUiState()
+    clearEpoch.incrementAndGet()
+    synchronized(saveLock) {
+      loadedForKey = NEW_NOTE_KEY
+      exportAuthorizedItemId = null
+      latestSavedObjectIdHex = null
+      latestSavedTitle = ""
+      latestSavedBody = ""
+      hasSavedSnapshot = false
+      _uiState.value = NoteEditorUiState()
+    }
   }
 
   fun loadExistingNote(
@@ -65,6 +79,7 @@ class NoteEditorViewModel : ViewModel() {
     objectIdHex: String,
   ) {
     if (loadedForKey == objectIdHex && !_uiState.value.loadError) return
+    val epoch = clearEpoch.incrementAndGet()
     loadedForKey = objectIdHex
     exportAuthorizedItemId = null
     _uiState.value = NoteEditorUiState(isLoading = true, currentObjectIdHex = objectIdHex)
@@ -73,10 +88,7 @@ class NoteEditorViewModel : ViewModel() {
       val itemResult = withContext(Dispatchers.IO) {
         repository.findDashboardItemById(session, objectIdHex)
       }
-      if (!session.isActive) {
-        clearAll()
-        return@launch
-      }
+      if (!isStillValid(session, epoch)) return@launch
       val item = when (itemResult) {
         is VaultOperationResult.Success -> {
           if (itemResult.value.isDamaged) {
@@ -92,8 +104,10 @@ class NoteEditorViewModel : ViewModel() {
       }
 
       val decResult = repository.readDecryptedItemBytesAsync(session, item)
-      if (!session.isActive) {
-        clearAll()
+      if (!isStillValid(session, epoch)) {
+        if (decResult is VaultOperationResult.Success) {
+          MemoryWipe.zero(decResult.value)
+        }
         return@launch
       }
       when (decResult) {
@@ -101,21 +115,30 @@ class NoteEditorViewModel : ViewModel() {
           val plaintextBytes = decResult.value
           try {
             val text = String(plaintextBytes, Charsets.UTF_8)
-            _uiState.value = NoteEditorUiState(
-              isLoading = false,
-              currentObjectIdHex = item.objectFileName(),
-              savedMetadata = item,
-              title = item.name,
-              body = text,
-              savedTitle = item.name,
-              savedBody = text,
-            )
+            synchronized(saveLock) {
+              if (!isStillValid(session, epoch)) return@synchronized
+              latestSavedObjectIdHex = item.objectFileName()
+              latestSavedTitle = item.name
+              latestSavedBody = text
+              hasSavedSnapshot = true
+              _uiState.value = NoteEditorUiState(
+                isLoading = false,
+                currentObjectIdHex = item.objectFileName(),
+                savedMetadata = item,
+                title = item.name,
+                body = text,
+                savedTitle = item.name,
+                savedBody = text,
+              )
+            }
           } finally {
             MemoryWipe.zero(plaintextBytes)
           }
         }
         is VaultOperationResult.Failure -> {
-          _uiState.update { it.copy(isLoading = false, loadError = true) }
+          if (isStillValid(session, epoch)) {
+            _uiState.update { it.copy(isLoading = false, loadError = true) }
+          }
         }
       }
     }
@@ -150,49 +173,71 @@ class NoteEditorViewModel : ViewModel() {
       return
     }
 
+    val snapshotTitle = state.title
+    val snapshotBody = state.body
+    val epoch = clearEpoch.get()
     _uiState.update {
       it.copy(isSaving = true, showUnsavedDialog = false, statusMessageRes = null, statusIsError = false)
     }
 
     viewModelScope.launch {
       try {
-        val result = repository.saveNoteAsync(
-          session = session,
-          existingObjectIdHex = state.currentObjectIdHex,
-          title = state.title,
-          bodyBytes = bodyBytes,
-        )
-        if (!session.isActive) {
-          clearAll()
+        var didApply = false
+        var failureError: VaultError? = null
+        withContext(Dispatchers.IO) {
+          synchronized(saveLock) {
+            if (!isStillValid(session, epoch)) {
+              failureError = VaultError.UNLOCK_FAILED
+              return@synchronized
+            }
+            val existingId = latestSavedObjectIdHex ?: _uiState.value.currentObjectIdHex
+            val result = repository.saveNote(
+              session = session,
+              existingObjectIdHex = existingId,
+              title = snapshotTitle,
+              bodyBytes = bodyBytes,
+            )
+            when (result) {
+              is VaultOperationResult.Success -> {
+                val saved = result.value
+                latestSavedObjectIdHex = saved.objectFileName()
+                latestSavedTitle = saved.name
+                latestSavedBody = snapshotBody
+                hasSavedSnapshot = true
+                loadedForKey = saved.objectFileName()
+                // Do NOT overwrite title or body so text typed during the save is preserved.
+                _uiState.update {
+                  it.copy(
+                    isSaving = false,
+                    currentObjectIdHex = saved.objectFileName(),
+                    savedMetadata = saved,
+                    savedTitle = saved.name,
+                    savedBody = snapshotBody,
+                    statusMessageRes = R.string.note_editor_saved,
+                    statusIsError = false,
+                  )
+                }
+                didApply = true
+              }
+              is VaultOperationResult.Failure -> {
+                failureError = result.error
+              }
+            }
+          }
+        }
+        if (!isStillValid(session, epoch)) {
           return@launch
         }
-        when (result) {
-          is VaultOperationResult.Success -> {
-            val saved = result.value
-            loadedForKey = saved.objectFileName()
-            _uiState.update {
-              it.copy(
-                isSaving = false,
-                currentObjectIdHex = saved.objectFileName(),
-                savedMetadata = saved,
-                title = saved.name,
-                savedTitle = saved.name,
-                savedBody = state.body,
-                statusMessageRes = R.string.note_editor_saved,
-                statusIsError = false,
-              )
-            }
-            onSaved?.invoke()
+        if (didApply) {
+          onSaved?.invoke()
+        } else if (failureError != null) {
+          val msgRes = when (failureError) {
+            VaultError.FILE_TOO_LARGE -> R.string.note_editor_too_large
+            VaultError.VAULT_FULL -> R.string.vault_full_error
+            else -> R.string.note_editor_save_error
           }
-          is VaultOperationResult.Failure -> {
-            val msgRes = if (result.error == VaultError.FILE_TOO_LARGE) {
-              R.string.note_editor_too_large
-            } else {
-              R.string.note_editor_save_error
-            }
-            _uiState.update {
-              it.copy(isSaving = false, statusMessageRes = msgRes, statusIsError = true)
-            }
+          _uiState.update {
+            it.copy(isSaving = false, statusMessageRes = msgRes, statusIsError = true)
           }
         }
       } finally {
@@ -203,30 +248,43 @@ class NoteEditorViewModel : ViewModel() {
 
   /**
    * Called synchronously by VaultSessionManager's before-lock hook BEFORE session keys are wiped.
-   * Saves any dirty note encrypted with a new DEK; if saving fails, discards silently and NEVER
-   * writes plaintext to disk.
+   * Serialized with [saveLock] so an in-flight save finishes first and this hook saves any
+   * newer edits against the same note ID instead of creating a duplicate entry.
    */
   fun saveDirtyNoteSynchronouslyBeforeLock(
     repository: VaultRepository,
     session: VaultSession,
   ) {
-    val state = _uiState.value
-    if (!state.isDirty || !state.hasContent || state.loadError || !session.isActive) {
-      return
-    }
-    val bodyBytes = state.body.toByteArray(Charsets.UTF_8)
-    try {
-      if (bodyBytes.size <= VaultConstants.MAX_NOTE_BODY_BYTES) {
-        repository.saveNote(
-          session = session,
-          existingObjectIdHex = state.currentObjectIdHex,
-          title = state.title,
-          bodyBytes = bodyBytes,
-        )
+    synchronized(saveLock) {
+      val state = _uiState.value
+      val refTitle = if (hasSavedSnapshot) latestSavedTitle else state.savedTitle
+      val refBody = if (hasSavedSnapshot) latestSavedBody else state.savedBody
+      val isActuallyDirty = state.title != refTitle || state.body != refBody
+      if (!isActuallyDirty || !state.hasContent || state.loadError || !session.isActive) {
+        clearAll()
+        return
       }
-    } finally {
-      MemoryWipe.zero(bodyBytes)
-      clearAll()
+      val bodyBytes = state.body.toByteArray(Charsets.UTF_8)
+      try {
+        if (bodyBytes.size <= VaultConstants.MAX_NOTE_BODY_BYTES) {
+          val existingId = latestSavedObjectIdHex ?: state.currentObjectIdHex
+          val result = repository.saveNote(
+            session = session,
+            existingObjectIdHex = existingId,
+            title = state.title,
+            bodyBytes = bodyBytes,
+          )
+          if (result is VaultOperationResult.Success) {
+            latestSavedObjectIdHex = result.value.objectFileName()
+            latestSavedTitle = result.value.name
+            latestSavedBody = state.body
+            hasSavedSnapshot = true
+          }
+        }
+      } finally {
+        MemoryWipe.zero(bodyBytes)
+        clearAll()
+      }
     }
   }
 
@@ -366,11 +424,27 @@ class NoteEditorViewModel : ViewModel() {
     }
   }
 
-  fun clearAll() {
-    loadedForKey = null
-    exportAuthorizedItemId = null
-    _uiState.value = NoteEditorUiState()
+  fun clearExportPassphraseInput() {
+    _uiState.update {
+      it.copy(export = it.export.copy(passphraseInput = "", showPassphrase = false))
+    }
   }
+
+  fun clearAll() {
+    clearEpoch.incrementAndGet()
+    synchronized(saveLock) {
+      loadedForKey = null
+      exportAuthorizedItemId = null
+      latestSavedObjectIdHex = null
+      latestSavedTitle = ""
+      latestSavedBody = ""
+      hasSavedSnapshot = false
+      _uiState.value = NoteEditorUiState()
+    }
+  }
+
+  private fun isStillValid(session: VaultSession, epoch: Int): Boolean =
+    session.isActive && clearEpoch.get() == epoch
 
   override fun onCleared() {
     clearAll()

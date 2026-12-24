@@ -44,6 +44,11 @@ enum class SelfTestId(val index: Int) {
   VAULT_IMPORT_DECRYPT_ROUND_TRIP(16),
   VAULT_INTERRUPTED_IMPORT_CONSISTENT(17),
   VAULT_NO_PLAINTEXT_LEAK_SCAN(18),
+  VAULT_BACKUP_RESTORE_ROUND_TRIP(19),
+  VAULT_BACKUP_WRONG_RECOVERY(20),
+  VAULT_BACKUP_MODIFIED(21),
+  VAULT_BACKUP_TRUNCATED_EXTENDED(22),
+  VAULT_BACKUP_DUPLICATE_OBJECT_ID(23),
 }
 
 data class SelfTestCheckResult(
@@ -517,6 +522,11 @@ object CryptoSelfTestSuite {
           SelfTestId.VAULT_IMPORT_DECRYPT_ROUND_TRIP,
           SelfTestId.VAULT_INTERRUPTED_IMPORT_CONSISTENT,
           SelfTestId.VAULT_NO_PLAINTEXT_LEAK_SCAN,
+          SelfTestId.VAULT_BACKUP_RESTORE_ROUND_TRIP,
+          SelfTestId.VAULT_BACKUP_WRONG_RECOVERY,
+          SelfTestId.VAULT_BACKUP_MODIFIED,
+          SelfTestId.VAULT_BACKUP_TRUNCATED_EXTENDED,
+          SelfTestId.VAULT_BACKUP_DUPLICATE_OBJECT_ID,
         ).map { SelfTestCheckResult(it, passed = false, detail = "Failed to initialize temporary test vault.") }
       }
 
@@ -778,7 +788,10 @@ object CryptoSelfTestSuite {
         for (root in scanRoots) {
           if (!root.exists()) continue
           root.walkTopDown().forEach { file ->
-            if (!file.isFile || !file.canRead()) return@forEach
+            if (!file.isFile) return@forEach
+            check(file.canRead()) {
+              "Unreadable file encountered during leak scan: ${file.name}"
+            }
             filesScanned += 1
             check(!containsAnyMarker(file, needles)) {
               "Plaintext marker or file name found in app storage."
@@ -788,6 +801,13 @@ object CryptoSelfTestSuite {
         check(filesScanned > 0) { "No files scanned." }
         "Scanned $filesScanned files across storage roots; no marker strings or file names found."
       }
+
+      val backupChecks = BackupSelfTestChecks.runAll(
+        engine = engine,
+        sourceRepo = repo,
+        sourcePassphrase = passB,
+        recoveryCode = checkNotNull(recoveryCode),
+      )
 
       return listOf(
         correctUnlock,
@@ -800,7 +820,7 @@ object CryptoSelfTestSuite {
         importRoundTrip,
         interruptedImport,
         leakScan,
-      )
+      ) + backupChecks
     } finally {
       MemoryWipe.zero(passA)
       MemoryWipe.zero(passB)
@@ -812,32 +832,28 @@ object CryptoSelfTestSuite {
     }
   }
 
-  private fun containsAnyMarker(file: File, needles: List<ByteArray>): Boolean {
+  internal fun containsAnyMarker(file: File, needles: List<ByteArray>): Boolean {
     val maxNeedleLen = needles.maxOfOrNull { it.size } ?: return false
     val window = ByteArray(64 * 1024 + maxNeedleLen)
     var carry = 0
-    return try {
-      FileInputStream(file).use { fis ->
-        while (true) {
-          val read = fis.read(window, carry, window.size - carry)
-          if (read == -1) break
-          val total = carry + read
-          for (needle in needles) {
-            if (indexOfSubArray(window, total, needle) >= 0) return true
-          }
-          if (total >= maxNeedleLen) {
-            val keep = maxNeedleLen - 1
-            System.arraycopy(window, total - keep, window, 0, keep)
-            carry = keep
-          } else {
-            carry = total
-          }
+    FileInputStream(file).use { fis ->
+      while (true) {
+        val read = fis.read(window, carry, window.size - carry)
+        if (read == -1) break
+        val total = carry + read
+        for (needle in needles) {
+          if (indexOfSubArray(window, total, needle) >= 0) return true
+        }
+        if (total >= maxNeedleLen) {
+          val keep = maxNeedleLen - 1
+          System.arraycopy(window, total - keep, window, 0, keep)
+          carry = keep
+        } else {
+          carry = total
         }
       }
-      false
-    } catch (_: IOException) {
-      false
     }
+    return false
   }
 
   private fun indexOfSubArray(haystack: ByteArray, haystackLen: Int, needle: ByteArray): Int {

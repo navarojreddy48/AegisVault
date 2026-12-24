@@ -20,6 +20,7 @@ import com.aegisvault.app.vault.VaultOperationResult
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,6 +74,8 @@ class ItemViewerViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(ItemViewerUiState())
   val uiState: StateFlow<ItemViewerUiState> = _uiState.asStateFlow()
 
+  private val clearEpoch = AtomicInteger(0)
+  private val resourceLock = Any()
   private var pdfSession: InMemoryPdfSession? = null
   private var currentImageBitmap: Bitmap? = null
   private var loadedObjectIdHex: String? = null
@@ -89,6 +92,7 @@ class ItemViewerViewModel : ViewModel() {
     ) {
       return
     }
+    val epoch = clearEpoch.incrementAndGet()
     releaseResources()
     loadedObjectIdHex = objectIdHex
     _uiState.value = ItemViewerUiState(content = ViewerContent.Loading)
@@ -97,8 +101,7 @@ class ItemViewerViewModel : ViewModel() {
       val itemResult = withContext(Dispatchers.IO) {
         repository.findDashboardItemById(session, objectIdHex)
       }
-      if (!session.isActive) {
-        clearAll()
+      if (!isStillValid(session, epoch)) {
         return@launch
       }
       val dashboardItem = when (itemResult) {
@@ -119,8 +122,10 @@ class ItemViewerViewModel : ViewModel() {
 
       // Decrypt fully and verify end of stream BEFORE decoding or showing anything.
       val decryptResult = repository.readDecryptedItemBytesAsync(session, metadata)
-      if (!session.isActive) {
-        clearAll()
+      if (!isStillValid(session, epoch)) {
+        if (decryptResult is VaultOperationResult.Success) {
+          MemoryWipe.zero(decryptResult.value)
+        }
         return@launch
       }
       val plaintextBytes = when (decryptResult) {
@@ -140,31 +145,49 @@ class ItemViewerViewModel : ViewModel() {
             val openRes = withContext(Dispatchers.IO) {
               InMemoryPdfSession.open(plaintextBytes)
             }
-            if (!session.isActive) {
+            if (!isStillValid(session, epoch)) {
               if (openRes is PdfSessionResult.Success) openRes.session.close()
-              clearAll()
               return@launch
             }
             when (openRes) {
               is PdfSessionResult.Success -> {
-                pdfSession = openRes.session
+                val attached = synchronized(resourceLock) {
+                  if (isStillValid(session, epoch)) {
+                    pdfSession = openRes.session
+                    true
+                  } else {
+                    false
+                  }
+                }
+                if (!attached) {
+                  openRes.session.close()
+                  return@launch
+                }
                 val firstPage = withContext(Dispatchers.Default) {
                   openRes.session.renderPageAndEvictFar(0)
                 }
-                if (!session.isActive) {
-                  clearAll()
+                val committed = synchronized(resourceLock) {
+                  if (isStillValid(session, epoch) && pdfSession === openRes.session) {
+                    _uiState.value = ItemViewerUiState(
+                      item = metadata,
+                      content = ViewerContent.PdfContent(
+                        currentPage = 0,
+                        pageCount = openRes.session.pageCount,
+                        bitmap = firstPage,
+                      ),
+                    )
+                    true
+                  } else {
+                    false
+                  }
+                }
+                if (!committed) {
+                  openRes.session.close()
                   return@launch
                 }
-                _uiState.value = ItemViewerUiState(
-                  item = metadata,
-                  content = ViewerContent.PdfContent(
-                    currentPage = 0,
-                    pageCount = openRes.session.pageCount,
-                    bitmap = firstPage,
-                  ),
-                )
               }
               is PdfSessionResult.Failure -> {
+                if (!isStillValid(session, epoch)) return@launch
                 val errRes = when (openRes.error) {
                   PdfOpenError.ENCRYPTED_PDF -> R.string.item_viewer_error_pdf_encrypted
                   PdfOpenError.MALFORMED_PDF -> R.string.item_viewer_error_pdf_malformed
@@ -183,9 +206,8 @@ class ItemViewerViewModel : ViewModel() {
             val bitmap = withContext(Dispatchers.Default) {
               InMemoryImageDecoder.decodeSampled(plaintextBytes)
             }
-            if (!session.isActive) {
+            if (!isStillValid(session, epoch)) {
               bitmap?.recycle()
-              clearAll()
               return@launch
             }
             if (bitmap == null) {
@@ -194,11 +216,21 @@ class ItemViewerViewModel : ViewModel() {
                 content = ViewerContent.Error(R.string.item_viewer_error_image),
               )
             } else {
-              currentImageBitmap = bitmap
-              _uiState.value = ItemViewerUiState(
-                item = metadata,
-                content = ViewerContent.ImageContent(bitmap),
-              )
+              val attached = synchronized(resourceLock) {
+                if (isStillValid(session, epoch)) {
+                  currentImageBitmap = bitmap
+                  _uiState.value = ItemViewerUiState(
+                    item = metadata,
+                    content = ViewerContent.ImageContent(bitmap),
+                  )
+                  true
+                } else {
+                  false
+                }
+              }
+              if (!attached && !bitmap.isRecycled) {
+                bitmap.recycle()
+              }
             }
           }
 
@@ -206,8 +238,7 @@ class ItemViewerViewModel : ViewModel() {
             val preview = withContext(Dispatchers.Default) {
               BoundedUtf8TextDecoder.decode(plaintextBytes)
             }
-            if (!session.isActive) {
-              clearAll()
+            if (!isStillValid(session, epoch)) {
               return@launch
             }
             if (preview == null) {
@@ -231,23 +262,29 @@ class ItemViewerViewModel : ViewModel() {
   }
 
   fun goToPdfPage(pageIndex: Int) {
-    val activePdf = pdfSession ?: return
+    val epoch = clearEpoch.get()
+    val activePdf = synchronized(resourceLock) { pdfSession } ?: return
     val clamped = pageIndex.coerceIn(0, (activePdf.pageCount - 1).coerceAtLeast(0))
     viewModelScope.launch {
       val bitmap = withContext(Dispatchers.Default) {
         activePdf.renderPageAndEvictFar(clamped)
       }
-      _uiState.update { state ->
-        if (state.content is ViewerContent.PdfContent) {
-          state.copy(
-            content = ViewerContent.PdfContent(
-              currentPage = clamped,
-              pageCount = activePdf.pageCount,
-              bitmap = bitmap,
-            ),
-          )
-        } else {
-          state
+      synchronized(resourceLock) {
+        if (clearEpoch.get() != epoch || pdfSession !== activePdf) {
+          return@synchronized
+        }
+        _uiState.update { state ->
+          if (state.content is ViewerContent.PdfContent) {
+            state.copy(
+              content = ViewerContent.PdfContent(
+                currentPage = clamped,
+                pageCount = activePdf.pageCount,
+                bitmap = bitmap,
+              ),
+            )
+          } else {
+            state
+          }
         }
       }
     }
@@ -287,6 +324,12 @@ class ItemViewerViewModel : ViewModel() {
     exportAuthorizedItemId = null
     _uiState.update {
       it.copy(export = ExportUiState())
+    }
+  }
+
+  fun clearExportPassphraseInput() {
+    _uiState.update {
+      it.copy(export = it.export.copy(passphraseInput = "", showPassphrase = false))
     }
   }
 
@@ -410,19 +453,25 @@ class ItemViewerViewModel : ViewModel() {
   }
 
   fun clearAll() {
+    clearEpoch.incrementAndGet()
     releaseResources()
     loadedObjectIdHex = null
     exportAuthorizedItemId = null
     _uiState.value = ItemViewerUiState()
   }
 
+  private fun isStillValid(session: VaultSession, epoch: Int): Boolean =
+    session.isActive && clearEpoch.get() == epoch
+
   private fun releaseResources() {
-    pdfSession?.close()
-    pdfSession = null
-    currentImageBitmap?.let { bmp ->
-      if (!bmp.isRecycled) bmp.recycle()
+    synchronized(resourceLock) {
+      pdfSession?.close()
+      pdfSession = null
+      currentImageBitmap?.let { bmp ->
+        if (!bmp.isRecycled) bmp.recycle()
+      }
+      currentImageBitmap = null
     }
-    currentImageBitmap = null
   }
 
   private fun tryDeleteDocument(contentResolver: ContentResolver, uri: Uri): Boolean {

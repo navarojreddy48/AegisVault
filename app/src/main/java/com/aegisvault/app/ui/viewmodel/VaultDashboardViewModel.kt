@@ -17,6 +17,7 @@ import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -120,15 +121,19 @@ class VaultDashboardViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(VaultDashboardUiState())
   val uiState: StateFlow<VaultDashboardUiState> = _uiState.asStateFlow()
 
+  private val clearEpoch = AtomicInteger(0)
   private var importJob: Job? = null
   private var importCancelFlag: AtomicBoolean? = null
 
   fun loadItems(vaultRepository: VaultRepository, session: VaultSession) {
+    val epoch = clearEpoch.get()
+    if (!session.isActive) return
     _uiState.update { it.copy(contentState = DashboardContentState.Loading, transientBannerErrorRes = null) }
     viewModelScope.launch {
       val result = vaultRepository.listDashboardItemsAsync(session)
-      if (!session.isActive) return@launch
+      if (!isStillValid(session, epoch)) return@launch
       _uiState.update { state ->
+        if (!isStillValid(session, epoch)) return@update state
         when (result) {
           is VaultOperationResult.Success -> state.copy(contentState = DashboardContentState.Ready(result.value))
           is VaultOperationResult.Failure -> state.copy(contentState = DashboardContentState.Error)
@@ -190,10 +195,11 @@ class VaultDashboardViewModel : ViewModel() {
       _uiState.update { it.copy(renameError = true) }
       return
     }
+    val epoch = clearEpoch.get()
     _uiState.update { it.copy(isMutating = true, renameError = false) }
     viewModelScope.launch {
       val result = vaultRepository.renameItemAsync(session, target.id, newName)
-      if (!session.isActive) return@launch
+      if (!isStillValid(session, epoch)) return@launch
       when (result) {
         is VaultOperationResult.Success -> {
           _uiState.update {
@@ -204,14 +210,19 @@ class VaultDashboardViewModel : ViewModel() {
               renameError = false,
             )
           }
-          refreshItemsSilently(vaultRepository, session)
+          refreshItemsSilently(vaultRepository, session, epoch)
         }
         is VaultOperationResult.Failure -> {
           _uiState.update { state ->
-            if (result.error == VaultError.INVALID_NAME) {
-              state.copy(isMutating = false, renameError = true)
-            } else {
-              state.copy(
+            when (result.error) {
+              VaultError.INVALID_NAME -> state.copy(isMutating = false, renameError = true)
+              VaultError.VAULT_FULL -> state.copy(
+                isMutating = false,
+                renameTarget = null,
+                renameInput = "",
+                transientBannerErrorRes = R.string.vault_full_error,
+              )
+              else -> state.copy(
                 isMutating = false,
                 renameTarget = null,
                 renameInput = "",
@@ -234,10 +245,11 @@ class VaultDashboardViewModel : ViewModel() {
 
   fun confirmDelete(vaultRepository: VaultRepository, session: VaultSession) {
     val target = _uiState.value.deleteTarget ?: return
+    val epoch = clearEpoch.get()
     _uiState.update { it.copy(isMutating = true) }
     viewModelScope.launch {
       val result = vaultRepository.deleteItemAsync(session, target.id)
-      if (!session.isActive) return@launch
+      if (!isStillValid(session, epoch)) return@launch
       when (result) {
         is VaultOperationResult.Success -> {
           _uiState.update {
@@ -247,7 +259,7 @@ class VaultDashboardViewModel : ViewModel() {
               damagedTarget = if (it.damagedTarget?.id == target.id) null else it.damagedTarget,
             )
           }
-          refreshItemsSilently(vaultRepository, session)
+          refreshItemsSilently(vaultRepository, session, epoch)
         }
         is VaultOperationResult.Failure -> {
           _uiState.update {
@@ -281,6 +293,7 @@ class VaultDashboardViewModel : ViewModel() {
     if (uris.isEmpty() || !session.isActive) return
     if (importJob?.isActive == true) return
 
+    val epoch = clearEpoch.get()
     val cancelFlag = AtomicBoolean(false)
     importCancelFlag = cancelFlag
 
@@ -293,11 +306,13 @@ class VaultDashboardViewModel : ViewModel() {
           Triple(uri, displayName, mime)
         }
       }
+      if (!isStillValid(session, epoch)) return@launch
 
       val initialProgress = entries.mapIndexed { index, (_, name, _) ->
         ImportFileProgress(index = index, displayName = name, status = ImportFileStatus.QUEUED)
       }
       _uiState.update {
+        if (!isStillValid(session, epoch)) return@update it
         it.copy(
           importBatch = ImportBatchState(
             isRunning = true,
@@ -311,17 +326,19 @@ class VaultDashboardViewModel : ViewModel() {
 
       for (i in entries.indices) {
         val (uri, displayName, mime) = entries[i]
-        if (cancelFlag.get() || !session.isActive) {
-          updateFileProgress(i) { it.copy(status = ImportFileStatus.CANCELLED) }
+        if (!isStillValid(session, epoch)) return@launch
+        if (cancelFlag.get()) {
+          updateFileProgress(i, session, epoch) { it.copy(status = ImportFileStatus.CANCELLED) }
           continue
         }
 
         _uiState.update { state ->
+          if (!isStillValid(session, epoch)) return@update state
           state.copy(
             importBatch = state.importBatch?.copy(currentIndex = i),
           )
         }
-        updateFileProgress(i) { it.copy(status = ImportFileStatus.RUNNING, bytesRead = 0L) }
+        updateFileProgress(i, session, epoch) { it.copy(status = ImportFileStatus.RUNNING, bytesRead = 0L) }
 
         val status = withContext(Dispatchers.IO) {
           try {
@@ -333,9 +350,9 @@ class VaultDashboardViewModel : ViewModel() {
                 inputStream = input,
                 rawDisplayName = displayName,
                 reportedMimeType = mime,
-                isCancelled = { cancelFlag.get() },
+                isCancelled = { cancelFlag.get() || !isStillValid(session, epoch) },
                 onBytesRead = { read ->
-                  updateFileProgress(i) { it.copy(bytesRead = read) }
+                  updateFileProgress(i, session, epoch) { it.copy(bytesRead = read) }
                 },
               )
               when (res) {
@@ -344,6 +361,10 @@ class VaultDashboardViewModel : ViewModel() {
                   VaultError.UNSUPPORTED_FILE_TYPE -> ImportFileStatus.UNSUPPORTED_TYPE
                   VaultError.FILE_TOO_LARGE -> ImportFileStatus.TOO_LARGE
                   VaultError.LOW_STORAGE -> ImportFileStatus.LOW_STORAGE
+                  VaultError.VAULT_FULL -> {
+                    _uiState.update { it.copy(transientBannerErrorRes = R.string.vault_full_error) }
+                    ImportFileStatus.FAILED
+                  }
                   VaultError.IMPORT_CANCELLED,
                   VaultError.UNLOCK_FAILED,
                   -> ImportFileStatus.CANCELLED
@@ -358,16 +379,18 @@ class VaultDashboardViewModel : ViewModel() {
           }
         }
 
-        if (!session.isActive) return@launch
-        updateFileProgress(i) { it.copy(status = status) }
+        if (!isStillValid(session, epoch)) return@launch
+        updateFileProgress(i, session, epoch) { it.copy(status = status) }
       }
 
+      if (!isStillValid(session, epoch)) return@launch
       _uiState.update { state ->
+        if (!isStillValid(session, epoch)) return@update state
         state.copy(
           importBatch = state.importBatch?.copy(isRunning = false, isCompleted = true),
         )
       }
-      refreshItemsSilently(vaultRepository, session)
+      refreshItemsSilently(vaultRepository, session, epoch)
     }
   }
 
@@ -381,6 +404,7 @@ class VaultDashboardViewModel : ViewModel() {
   }
 
   fun resetTransientState() {
+    clearEpoch.incrementAndGet()
     importCancelFlag?.set(true)
     importJob?.cancel()
     importJob = null
@@ -388,11 +412,18 @@ class VaultDashboardViewModel : ViewModel() {
     _uiState.value = VaultDashboardUiState()
   }
 
+  private fun isStillValid(session: VaultSession, epoch: Int): Boolean =
+    session.isActive && clearEpoch.get() == epoch
+
   private fun updateFileProgress(
     index: Int,
+    session: VaultSession,
+    epoch: Int,
     transform: (ImportFileProgress) -> ImportFileProgress,
   ) {
+    if (!isStillValid(session, epoch)) return
     _uiState.update { state ->
+      if (!isStillValid(session, epoch)) return@update state
       val batch = state.importBatch ?: return@update state
       if (index !in batch.files.indices) return@update state
       val updatedFiles = batch.files.toMutableList()
@@ -401,10 +432,15 @@ class VaultDashboardViewModel : ViewModel() {
     }
   }
 
-  private suspend fun refreshItemsSilently(vaultRepository: VaultRepository, session: VaultSession) {
+  private suspend fun refreshItemsSilently(
+    vaultRepository: VaultRepository,
+    session: VaultSession,
+    epoch: Int,
+  ) {
     val result = vaultRepository.listDashboardItemsAsync(session)
-    if (!session.isActive) return
+    if (!isStillValid(session, epoch)) return
     _uiState.update { state ->
+      if (!isStillValid(session, epoch)) return@update state
       when (result) {
         is VaultOperationResult.Success -> state.copy(contentState = DashboardContentState.Ready(result.value))
         is VaultOperationResult.Failure -> state.copy(contentState = DashboardContentState.Error)

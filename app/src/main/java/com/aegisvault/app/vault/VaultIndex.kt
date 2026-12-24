@@ -8,6 +8,9 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 
 enum class VaultItemType(val wireValue: Byte) {
   DOCUMENT(0x01),
@@ -117,6 +120,10 @@ data class VaultIndex(
           if (itemCount < 0 || itemCount > VaultConstants.MAX_ITEM_COUNT) {
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
+          // Avoid large pre-allocations when declared count cannot fit in remaining bytes.
+          if (itemCount.toLong() * MIN_INDEX_ITEM_BYTES > stream.available().toLong()) {
+            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          }
 
           val seenIds = HashSet<String>(itemCount)
           val items = ArrayList<VaultItemMetadata>(itemCount)
@@ -141,6 +148,8 @@ data class VaultIndex(
             }
             val nameBytes = ByteArray(nameLen)
             input.readFully(nameBytes)
+            val name = decodeStrictUtf8(nameBytes)
+              ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
 
             val itemType = VaultItemType.fromWireValue(input.readByte())
               ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
@@ -151,21 +160,27 @@ data class VaultIndex(
             }
             val mimeBytes = ByteArray(mimeLen)
             input.readFully(mimeBytes)
+            val mimeType = decodeStrictUtf8(mimeBytes)
+              ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
 
             val plaintextSize = input.readLong()
             val createdAt = input.readLong()
             val updatedAt = input.readLong()
             val ciphertextLen = input.readLong()
-            if (plaintextSize < 0L || ciphertextLen < 0L) {
+            if (plaintextSize < 0L ||
+              plaintextSize > VaultConstants.MAX_IMPORT_FILE_BYTES ||
+              ciphertextLen < 0L ||
+              ciphertextLen > VaultConstants.MAX_BACKUP_OBJECT_BYTES
+            ) {
               return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
             }
 
             val item = VaultItemMetadata(
               objectId = objectId,
               wrappedDek = wrappedDek,
-              name = String(nameBytes, Charsets.UTF_8),
+              name = name,
               type = itemType,
-              mimeType = String(mimeBytes, Charsets.UTF_8),
+              mimeType = mimeType,
               plaintextSizeBytes = plaintextSize,
               createdAtEpochMs = createdAt,
               updatedAtEpochMs = updatedAt,
@@ -188,6 +203,19 @@ data class VaultIndex(
         CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
       } catch (_: IllegalArgumentException) {
         CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+      }
+    }
+
+    private const val MIN_INDEX_ITEM_BYTES = 66L
+
+    private fun decodeStrictUtf8(bytes: ByteArray): String? {
+      val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+      return try {
+        decoder.decode(ByteBuffer.wrap(bytes)).toString()
+      } catch (_: CharacterCodingException) {
+        null
       }
     }
   }

@@ -582,6 +582,7 @@ class DefaultCryptoEngine(
 
   internal companion object {
     fun expectedStreamCiphertextLength(plaintextLength: Long): Long {
+      require(plaintextLength >= 0L) { "Plaintext length must be non-negative." }
       val header = CryptoConstants.STREAM_HEADER_SIZE_BYTES.toLong()
       val segment = CryptoConstants.STREAM_CIPHERTEXT_SEGMENT_SIZE.toLong()
       val tag = CryptoConstants.STREAM_TAG_SIZE_BYTES.toLong()
@@ -589,15 +590,19 @@ class DefaultCryptoEngine(
       val subsequentSegmentPlaintext = segment - tag
 
       return if (plaintextLength <= firstSegmentPlaintext) {
-        header + plaintextLength + tag
+        Math.addExact(Math.addExact(header, plaintextLength), tag)
       } else {
         val remaining = plaintextLength - firstSegmentPlaintext
         val fullExtraSegments = remaining / subsequentSegmentPlaintext
         val tailPlaintext = remaining % subsequentSegmentPlaintext
+        val extraBytes = Math.multiplyExact(fullExtraSegments, segment)
         if (tailPlaintext == 0L) {
-          segment + fullExtraSegments * segment
+          Math.addExact(segment, extraBytes)
         } else {
-          segment + fullExtraSegments * segment + tailPlaintext + tag
+          Math.addExact(
+            Math.addExact(Math.addExact(segment, extraBytes), tailPlaintext),
+            tag,
+          )
         }
       }
     }

@@ -19,7 +19,7 @@ class CryptoSelfTestUnitTest {
       "Self-test failures: ${failures.joinToString { "${it.id}: ${it.detail}" }}",
       failures.isEmpty(),
     )
-    assertEquals(18, result.checks.size)
+    assertEquals(23, result.checks.size)
     assertTrue("Argon2 duration should be recorded", result.argon2DefaultDurationMs >= 0L)
   }
 
@@ -120,5 +120,12 @@ class CryptoSelfTestUnitTest {
     assertTrue(keys.indexKey.all { it == 0.toByte() })
     assertTrue(keys.dekWrapKey.all { it == 0.toByte() })
     assertTrue(keys.backupManifestKey.all { it == 0.toByte() })
+  }
+
+  @Test(expected = java.io.IOException::class)
+  fun containsAnyMarkerFailsClosedOnUnreadableFile() {
+    val missing = java.io.File(System.getProperty("java.io.tmpdir"), "aegis-missing-leak-scan-${System.nanoTime()}.bin")
+    assertFalse(missing.exists())
+    CryptoSelfTestSuite.containsAnyMarker(missing, listOf("secret".toByteArray(Charsets.UTF_8)))
   }
 }

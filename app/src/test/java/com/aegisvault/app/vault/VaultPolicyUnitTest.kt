@@ -88,8 +88,9 @@ class VaultPolicyUnitTest {
       assertFalse(s1.isActive)
 
       // 2. Active picker exception allows backgrounding within 2 minutes, then locks after expiry.
+      manager.onAppForegrounded()
       val s2 = newSession()
-      manager.startSession(s2)
+      assertTrue(manager.startSession(s2))
       manager.beginSystemFilePickerException()
       nowMs += 60_000L
       manager.onAppBackgrounded()
@@ -100,8 +101,9 @@ class VaultPolicyUnitTest {
       assertFalse(s2.isActive)
 
       // 3. Ending picker exception cancels it so subsequent backgrounding locks.
+      manager.onAppForegrounded()
       val s3 = newSession()
-      manager.startSession(s3)
+      assertTrue(manager.startSession(s3))
       manager.beginSystemFilePickerException()
       nowMs += 10_000L
       manager.endSystemFilePickerException()
@@ -111,16 +113,18 @@ class VaultPolicyUnitTest {
       assertFalse(s3.isActive)
 
       // 4. Screen off always locks even during an active picker exception.
+      manager.onAppForegrounded()
       val s4 = newSession()
-      manager.startSession(s4)
+      assertTrue(manager.startSession(s4))
       manager.beginSystemFilePickerException()
       manager.onScreenOff()
       assertNull(manager.currentSession())
       assertFalse(s4.isActive)
 
       // 5. Foreground check locks when inactivity timeout elapsed (default 2 minutes).
+      manager.onAppForegrounded()
       val s5 = newSession()
-      manager.startSession(s5)
+      assertTrue(manager.startSession(s5))
       assertEquals(AutoLockTimeout.TWO_MINUTES, manager.state.value.autoLockTimeout)
       nowMs += AutoLockTimeout.TWO_MINUTES.durationMs
       manager.onAppForegrounded()

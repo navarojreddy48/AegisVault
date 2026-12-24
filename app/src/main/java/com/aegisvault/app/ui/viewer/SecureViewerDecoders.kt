@@ -35,8 +35,9 @@ object InMemoryImageDecoder {
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
     var sampleSize = 1
-    while (bounds.outWidth / sampleSize > maxDimensionPx * 2 ||
-      bounds.outHeight / sampleSize > maxDimensionPx * 2
+    while (sampleSize < (1 shl 29) &&
+      (bounds.outWidth / sampleSize > maxDimensionPx * 2 ||
+        bounds.outHeight / sampleSize > maxDimensionPx * 2)
     ) {
       sampleSize *= 2
     }

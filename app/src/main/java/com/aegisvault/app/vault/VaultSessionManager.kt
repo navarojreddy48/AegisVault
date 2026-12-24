@@ -13,11 +13,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class SystemPickerKind {
+  NONE,
+  IMPORT,
+  EXPORT,
+  BACKUP,
+}
+
 data class VaultSessionState(
   val isUnlocked: Boolean = false,
   val requireNewPassphrase: Boolean = false,
   val autoLockTimeout: AutoLockTimeout = AutoLockTimeout.DEFAULT,
   val isPickerExceptionActive: Boolean = false,
+  val importLockedWhilePickerOpen: Boolean = false,
 )
 
 /**
@@ -25,6 +33,9 @@ data class VaultSessionState(
  *
  * Locking zeroes the VMK and derived keys, clears UI state, and emits a lock event so navigation
  * clears the back stack and returns to Unlock. Process death always starts locked.
+ *
+ * Also tracks foreground state and screen-off epochs so an async unlock or vault creation that
+ * finishes after backgrounding or screen-off is immediately locked and rejected.
  */
 class VaultSessionManager(
   private val scope: CoroutineScope,
@@ -32,18 +43,29 @@ class VaultSessionManager(
 ) {
   private val lockObj = Any()
   private var activeSession: VaultSession? = null
+  private var isForeground: Boolean = true
+  private var lifecycleEpoch: Long = 0L
   private var lastInteractionElapsedMs: Long = clockMs()
   private var pickerExceptionDeadlineMs: Long? = null
+  private var activePickerKind: SystemPickerKind = SystemPickerKind.NONE
   private var inactivityJob: Job? = null
   private var pickerTimeoutJob: Job? = null
   private var beforeLockHook: ((VaultSession) -> Unit)? = null
   private var invokingBeforeLockHook: Boolean = false
+  private var backupInProgress: Boolean = false
+  private var hasPendingCreation: Boolean = false
 
   private val _state = MutableStateFlow(VaultSessionState())
   val state: StateFlow<VaultSessionState> = _state.asStateFlow()
 
   private val _lockEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   val lockEvents: SharedFlow<Unit> = _lockEvents.asSharedFlow()
+
+  private val _backgroundEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+  val backgroundEvents: SharedFlow<Unit> = _backgroundEvents.asSharedFlow()
+
+  private val _creationInterruptedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+  val creationInterruptedEvents: SharedFlow<Unit> = _creationInterruptedEvents.asSharedFlow()
 
   fun setBeforeLockHook(hook: ((VaultSession) -> Unit)?) {
     synchronized(lockObj) {
@@ -55,30 +77,85 @@ class VaultSessionManager(
     activeSession?.takeIf { it.isActive }
   }
 
+  /**
+   * Captures the current foreground/screen-off epoch before launching an async unlock or
+   * vault creation. Returns `-1L` if the app is already in the background.
+   */
+  fun beginUnlockAttempt(): Long = synchronized(lockObj) {
+    if (!isForeground) -1L else lifecycleEpoch
+  }
+
+  /**
+   * Marks that an uncommitted vault creation is showing a recovery code / awaiting confirmation
+   * so backgrounding, screen off, and inactivity timeout wipe and reset setup.
+   */
+  fun beginPendingCreation() {
+    synchronized(lockObj) {
+      hasPendingCreation = true
+      lastInteractionElapsedMs = clockMs()
+      scheduleInactivityCheckLocked()
+    }
+  }
+
+  fun endPendingCreation() {
+    synchronized(lockObj) {
+      hasPendingCreation = false
+      if (activeSession?.isActive != true) {
+        inactivityJob?.cancel()
+        inactivityJob = null
+      }
+    }
+  }
+
+  fun consumeImportLockedNotice() {
+    synchronized(lockObj) {
+      _state.update { it.copy(importLockedWhilePickerOpen = false) }
+    }
+  }
+
+  /**
+   * Starts [session] ONLY if the app is currently in the foreground and (when [attemptEpoch] is
+   * provided) has not been backgrounded or had the screen turned off since the attempt began.
+   * Rejected sessions are locked and wiped immediately.
+   */
   fun startSession(
     session: VaultSession,
     requireNewPassphrase: Boolean = false,
-  ) {
+    attemptEpoch: Long? = null,
+  ): Boolean {
     val oldSession: VaultSession?
+    val rejected: Boolean
     synchronized(lockObj) {
-      oldSession = activeSession
-      activeSession = session
-      lastInteractionElapsedMs = clockMs()
-      pickerExceptionDeadlineMs = null
-      pickerTimeoutJob?.cancel()
-      pickerTimeoutJob = null
-      _state.update {
-        it.copy(
-          isUnlocked = true,
-          requireNewPassphrase = requireNewPassphrase,
-          isPickerExceptionActive = false,
-        )
+      rejected = !isForeground || (attemptEpoch != null && (attemptEpoch < 0L || attemptEpoch != lifecycleEpoch))
+      if (rejected) {
+        oldSession = null
+      } else {
+        oldSession = activeSession
+        activeSession = session
+        hasPendingCreation = false
+        lastInteractionElapsedMs = clockMs()
+        pickerExceptionDeadlineMs = null
+        activePickerKind = SystemPickerKind.NONE
+        pickerTimeoutJob?.cancel()
+        pickerTimeoutJob = null
+        _state.update {
+          it.copy(
+            isUnlocked = true,
+            requireNewPassphrase = requireNewPassphrase,
+            isPickerExceptionActive = false,
+          )
+        }
+        scheduleInactivityCheckLocked()
       }
-      scheduleInactivityCheckLocked()
+    }
+    if (rejected) {
+      session.lock()
+      return false
     }
     if (oldSession != null && oldSession !== session) {
       oldSession.lock()
     }
+    return true
   }
 
   fun completeRecoveryPassphraseReset() {
@@ -93,7 +170,25 @@ class VaultSessionManager(
   fun setAutoLockTimeout(timeout: AutoLockTimeout) {
     synchronized(lockObj) {
       _state.update { it.copy(autoLockTimeout = timeout) }
-      if (activeSession?.isActive == true) {
+      if (activeSession?.isActive == true || hasPendingCreation) {
+        scheduleInactivityCheckLocked()
+      }
+    }
+  }
+
+  /**
+   * Keeps the session open during an active foreground backup while progress is displayed.
+   * Does NOT extend the system file picker exception; backgrounding, screen off, and manual
+   * lock still lock immediately and cancel the backup.
+   */
+  fun setBackupInProgress(active: Boolean) {
+    synchronized(lockObj) {
+      backupInProgress = active
+      if (active) {
+        inactivityJob?.cancel()
+        inactivityJob = null
+      } else if (activeSession?.isActive == true || hasPendingCreation) {
+        lastInteractionElapsedMs = clockMs()
         scheduleInactivityCheckLocked()
       }
     }
@@ -101,7 +196,7 @@ class VaultSessionManager(
 
   fun recordUserInteraction() {
     synchronized(lockObj) {
-      if (activeSession?.isActive != true) return
+      if (activeSession?.isActive != true && !hasPendingCreation) return
       lastInteractionElapsedMs = clockMs()
       scheduleInactivityCheckLocked()
     }
@@ -111,11 +206,12 @@ class VaultSessionManager(
    * Called ONLY when this app launches the system file picker.
    * Allows the app to stay unlocked in the background for at most 2 minutes while the picker is open.
    */
-  fun beginSystemFilePickerException() {
+  fun beginSystemFilePickerException(pickerKind: SystemPickerKind = SystemPickerKind.IMPORT) {
     synchronized(lockObj) {
       if (activeSession?.isActive != true) return
       val deadline = clockMs() + VaultConstants.PICKER_EXCEPTION_MAX_MS
       pickerExceptionDeadlineMs = deadline
+      activePickerKind = pickerKind
       _state.update { it.copy(isPickerExceptionActive = true) }
       pickerTimeoutJob?.cancel()
       pickerTimeoutJob = scope.launch {
@@ -139,7 +235,12 @@ class VaultSessionManager(
     synchronized(lockObj) {
       val deadline = pickerExceptionDeadlineMs
       expired = deadline != null && clockMs() >= deadline
+      val wasImport = activePickerKind == SystemPickerKind.IMPORT
+      if (expired && wasImport) {
+        _state.update { it.copy(importLockedWhilePickerOpen = true) }
+      }
       pickerExceptionDeadlineMs = null
+      activePickerKind = SystemPickerKind.NONE
       pickerTimeoutJob?.cancel()
       pickerTimeoutJob = null
       _state.update { it.copy(isPickerExceptionActive = false) }
@@ -154,14 +255,30 @@ class VaultSessionManager(
   }
 
   fun onAppBackgrounded() {
-    val shouldLock = synchronized(lockObj) {
-      if (activeSession?.isActive != true) return
+    val shouldLock: Boolean
+    val shouldInterruptCreation: Boolean
+    val shouldEmitBackgroundClear: Boolean
+    synchronized(lockObj) {
+      isForeground = false
       val deadline = pickerExceptionDeadlineMs
-      if (deadline == null) {
-        true
+      val pickerActive = deadline != null && clockMs() < deadline
+      if (!pickerActive) {
+        lifecycleEpoch += 1L
+        shouldEmitBackgroundClear = true
+        shouldInterruptCreation = hasPendingCreation
+        hasPendingCreation = false
+        shouldLock = activeSession?.isActive == true
       } else {
-        clockMs() >= deadline
+        shouldEmitBackgroundClear = false
+        shouldInterruptCreation = false
+        shouldLock = false
       }
+    }
+    if (shouldEmitBackgroundClear) {
+      _backgroundEvents.tryEmit(Unit)
+    }
+    if (shouldInterruptCreation) {
+      _creationInterruptedEvents.tryEmit(Unit)
     }
     if (shouldLock) {
       lock()
@@ -169,18 +286,38 @@ class VaultSessionManager(
   }
 
   fun onScreenOff() {
+    val shouldInterruptCreation: Boolean
+    synchronized(lockObj) {
+      lifecycleEpoch += 1L
+      shouldInterruptCreation = hasPendingCreation
+      hasPendingCreation = false
+    }
+    _backgroundEvents.tryEmit(Unit)
+    if (shouldInterruptCreation) {
+      _creationInterruptedEvents.tryEmit(Unit)
+    }
     // Always lock immediately on screen off, even if a picker exception was active.
     lock()
   }
 
   fun onAppForegrounded() {
-    val shouldLock = synchronized(lockObj) {
-      if (activeSession?.isActive != true) return
+    val shouldLock: Boolean
+    val shouldInterruptCreation: Boolean
+    synchronized(lockObj) {
+      isForeground = true
       val now = clockMs()
       val deadline = pickerExceptionDeadlineMs
       val pickerExpired = deadline != null && now >= deadline
-      val inactivityExpired = now - lastInteractionElapsedMs >= _state.value.autoLockTimeout.durationMs
-      pickerExpired || inactivityExpired
+      val inactivityExpired =
+        !backupInProgress && (now - lastInteractionElapsedMs >= _state.value.autoLockTimeout.durationMs)
+      shouldInterruptCreation = hasPendingCreation && inactivityExpired
+      if (shouldInterruptCreation) {
+        hasPendingCreation = false
+      }
+      shouldLock = activeSession?.isActive == true && (pickerExpired || inactivityExpired)
+    }
+    if (shouldInterruptCreation) {
+      _creationInterruptedEvents.tryEmit(Unit)
     }
     if (shouldLock) {
       lock()
@@ -195,9 +332,13 @@ class VaultSessionManager(
     val sessionToLock: VaultSession?
     val wasUnlocked: Boolean
     val hookToRun: ((VaultSession) -> Unit)?
+    val interruptedCreation: Boolean
     synchronized(lockObj) {
       sessionToLock = activeSession
       wasUnlocked = activeSession != null || _state.value.isUnlocked
+      interruptedCreation = hasPendingCreation
+      hasPendingCreation = false
+      val wasImportPickerOpen = activePickerKind == SystemPickerKind.IMPORT
       hookToRun = if (!invokingBeforeLockHook && sessionToLock?.isActive == true) {
         invokingBeforeLockHook = true
         beforeLockHook
@@ -206,6 +347,8 @@ class VaultSessionManager(
       }
       activeSession = null
       pickerExceptionDeadlineMs = null
+      activePickerKind = SystemPickerKind.NONE
+      backupInProgress = false
       inactivityJob?.cancel()
       inactivityJob = null
       pickerTimeoutJob?.cancel()
@@ -215,6 +358,7 @@ class VaultSessionManager(
           isUnlocked = false,
           requireNewPassphrase = false,
           isPickerExceptionActive = false,
+          importLockedWhilePickerOpen = it.importLockedWhilePickerOpen || wasImportPickerOpen,
         )
       }
     }
@@ -233,6 +377,9 @@ class VaultSessionManager(
         invokingBeforeLockHook = false
       }
       sessionToLock?.lock()
+      if (interruptedCreation) {
+        _creationInterruptedEvents.tryEmit(Unit)
+      }
       if (wasUnlocked) {
         _lockEvents.tryEmit(Unit)
       }
@@ -241,17 +388,27 @@ class VaultSessionManager(
 
   private fun scheduleInactivityCheckLocked() {
     inactivityJob?.cancel()
-    if (activeSession?.isActive != true) return
+    if ((activeSession?.isActive != true && !hasPendingCreation) || backupInProgress) return
     val timeoutMs = _state.value.autoLockTimeout.durationMs
     val elapsedSinceInteraction = (clockMs() - lastInteractionElapsedMs).coerceAtLeast(0L)
     val remainingMs = (timeoutMs - elapsedSinceInteraction).coerceAtLeast(0L)
     inactivityJob = scope.launch {
       delay(remainingMs)
-      val shouldLock = synchronized(lockObj) {
-        activeSession?.isActive == true &&
+      val lockVaultNow: Boolean
+      val interruptCreationNow: Boolean
+      synchronized(lockObj) {
+        val timedOut = !backupInProgress &&
           (clockMs() - lastInteractionElapsedMs) >= _state.value.autoLockTimeout.durationMs
+        lockVaultNow = activeSession?.isActive == true && timedOut
+        interruptCreationNow = hasPendingCreation && timedOut
+        if (interruptCreationNow) {
+          hasPendingCreation = false
+        }
       }
-      if (shouldLock) {
+      if (interruptCreationNow) {
+        _creationInterruptedEvents.tryEmit(Unit)
+      }
+      if (lockVaultNow) {
         lock()
       }
     }

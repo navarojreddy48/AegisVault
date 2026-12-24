@@ -98,6 +98,7 @@ When field 7 is `0x01` (mandatory for `vmk-envelope`), five additional length-pr
 ### Purpose Labels
 
 - `"vmk-envelope"`
+- `"recovery-envelope"`
 - `"dek-wrap"`
 - `"file-stream"`
 - `"index"`
@@ -188,3 +189,61 @@ Serialized with magic `"AVIX"` (`4B`), `formatVersion` (`4B`), monotonic `revisi
 
 Encrypted as one file with `XChaCha20Poly1305` using `indexKey` and length-prefixed AD (`purpose = "index"`, `vaultId`, `securityMode`). Written atomically (temp file -> `fsync` -> rename). Ciphertext object files live under `filesDir/vault/objects/<hex-object-id>`.
 
+## 12. Portable Encrypted Backup Format (`.aegisbackup`)
+
+A `.aegisbackup` file is a self-contained, single-stream portable archive that **never** includes the passphrase envelope. A backup can only be opened, verified, or restored using the **recovery code**.
+
+### Top-Level File Layout
+
+| Offset / Size | Field | Description |
+| --- | --- | --- |
+| `4` bytes | Magic | ASCII `"AVBK"` (`0x41 0x56 0x42 0x4B`) |
+| `4` bytes | Format version | `uint32_be` (`1`) |
+| `4` bytes | `vaultIdLen` | `uint32_be` length of `vaultId` (must equal `16`) |
+| `16` bytes | `vaultId` | Raw vault identifier bytes |
+| `1` byte | `securityMode` | `0x01` (`standard`), `0x02` (`passphrase_only`), `0x03` (`hardware_bound`) |
+| `4` bytes | `recoveryEnvelopeLen` | `uint32_be` length (`1..2048`) |
+| `recoveryEnvelopeLen` bytes | `recoveryEnvelope` | `RecoveryEnvelope.encode()` (`AEGR`). Outer version, vault ID, and security mode must match inner envelope. |
+| `4` bytes | `manifestCiphertextLen` | `uint32_be` length (`1..33554432`) |
+| `manifestCiphertextLen` bytes | `manifestCiphertext` | `XChaCha20Poly1305` ciphertext encrypted under `backupManifestKey` with length-prefixed AD (`purpose = "backup-manifest"`, `formatVersion`, `vaultId`, `securityMode`, empty `objectId`, `hasArgon2 = 0x00`). |
+| Variable | `objectCiphertexts` | Raw ciphertext bytes for each manifest entry, concatenated in exact manifest order without re-encryption or decryption. Each entry length equals `ciphertextLengthBytes` from the authenticated manifest. |
+
+No bytes may follow the final object ciphertext. Any trailing data causes parsing and verification to fail closed.
+
+### Encrypted Manifest Plaintext (`AVBM`)
+
+| Offset / Size | Field | Description |
+| --- | --- | --- |
+| `4` bytes | Magic | ASCII `"AVBM"` (`0x41 0x56 0x42 0x4D`) |
+| `4` bytes | Format version | `uint32_be` (`1`) |
+| `8` bytes | `createdAtEpochMs` | `int64_be` UTC epoch milliseconds when the backup was created |
+| `8` bytes | `indexRevision` | `int64_be` monotonic vault index counter at backup time (`>= 0`) |
+| `4` bytes | `itemCount` | `uint32_be` (`0..100000`) |
+
+Followed by `itemCount` consecutive item records:
+
+| Size | Field | Description |
+| --- | --- | --- |
+| `4` bytes + `16` bytes | `objectId` | Length-prefixed raw 16-byte object ID (duplicates rejected) |
+| `4` bytes + `1..256` bytes | `wrappedDek` | Length-prefixed wrapped DEK (`XChaCha20Poly1305`) |
+| `4` bytes + `0..1024` bytes | `name` | Length-prefixed strict UTF-8 display name (never used as a filesystem path) |
+| `1` byte | `type` | `0x01` document, `0x02` image, `0x03` note |
+| `4` bytes + `0..256` bytes | `mimeType` | Length-prefixed strict UTF-8 MIME type |
+| `8` bytes | `plaintextSizeBytes` | `int64_be` (`>= 0`) |
+| `8` bytes | `createdAtEpochMs` | `int64_be` |
+| `8` bytes | `updatedAtEpochMs` | `int64_be` |
+| `8` bytes | `ciphertextLengthBytes` | `int64_be` (`0..67108864`), must match `expectedStreamCiphertextLength(plaintextSizeBytes)` |
+| `4` bytes + `32` bytes | `ciphertextSha256` | Length-prefixed SHA-256 digest of the raw object ciphertext bytes |
+
+### Strict Verification & Restore Rules
+
+1. **Hostile-input limits**: header `<= 8192` bytes, recovery envelope `<= 2048` bytes, encrypted manifest `<= 33554432` bytes (32 MiB), per-object ciphertext `<= 67108864` bytes (64 MiB), `itemCount <= 100000`.
+2. **Path safety**: object files are named exclusively by lowercase hex of the raw 16-byte `objectId`; `name` and `mimeType` are never used as paths.
+3. **Uniqueness & completeness**: duplicate `objectId`s, malformed UTF-8, length mismatches, SHA-256 mismatches, failed streaming decryption, and trailing EOF bytes all fail closed.
+4. **Post-write backup verification**: after writing a backup via `ACTION_CREATE_DOCUMENT`, the app reopens the URI, validates the header, decrypts the manifest with `backupManifestKey`, checks every object's exact length and SHA-256 hash, and checks EOF before reporting success.
+5. **Staged restore**: restore decrypts every object to its verified end and checks every SHA-256 hash inside a sibling staging folder (`vault.staging-<hex>`), writes the new header (new passphrase envelope + backup recovery envelope) and encrypted index atomically, and renames the staging folder into `filesDir/vault` only as the final step. Existing vaults are never overwritten. On any failure, the staging folder is deleted.
+6. **Freshness disclaimer**: `createdAtEpochMs` records when the backup was created; the app cannot know whether a newer backup exists elsewhere.
+
+## 13. Last Successful Test-Restore Timestamp (`filesDir/vault/backup_test`)
+
+Stores an 8-byte big-endian UTC epoch millisecond timestamp of the most recent successful **Test restore**, encrypted with `XChaCha20Poly1305` under `backupManifestKey` using length-prefixed AD (`purpose = "small-data"`, `formatVersion`, `vaultId`, `securityMode`, empty `objectId`, `hasArgon2 = 0x00`). Written atomically without using `SharedPreferences`.

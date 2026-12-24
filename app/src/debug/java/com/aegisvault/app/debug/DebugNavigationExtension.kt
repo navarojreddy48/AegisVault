@@ -47,8 +47,10 @@ fun DebugSettingsSection(onNavigateToSelfTest: () -> Unit) {
 fun NavGraphBuilder.registerDebugDestinations(
   navController: NavController,
   onLockVault: () -> Unit,
+  canRenderProtectedContent: () -> Boolean = { true },
 ) {
   composable(ROUTE_DEBUG_SELF_TEST) {
+    if (!canRenderProtectedContent()) return@composable
     val context = LocalContext.current
     val selfTestViewModel: SecuritySelfTestViewModel = viewModel()
     val uiState by selfTestViewModel.uiState.collectAsStateWithLifecycle()

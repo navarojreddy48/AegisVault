@@ -234,6 +234,8 @@ private fun EnterPassphraseStep(
       CreateVaultError.TOO_SHORT -> stringResource(R.string.create_vault_strength_short)
       CreateVaultError.COMMON_PASSWORD -> stringResource(R.string.create_vault_strength_common)
       CreateVaultError.MISMATCH -> stringResource(R.string.create_vault_mismatch)
+      CreateVaultError.VAULT_ALREADY_EXISTS -> stringResource(R.string.create_vault_already_exists)
+      CreateVaultError.INTERRUPTED_RESTART -> stringResource(R.string.create_vault_interrupted_restart)
       else -> stringResource(R.string.create_vault_error_generic)
     }
     Text(
@@ -313,6 +315,11 @@ private fun ShowRecoveryCodeStep(
     Text(
       text = stringResource(R.string.recovery_display_body),
       style = MaterialTheme.typography.bodyLarge,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+      text = stringResource(R.string.recovery_leave_restarts_warning),
+      style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
   }

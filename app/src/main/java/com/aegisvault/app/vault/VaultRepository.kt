@@ -36,6 +36,8 @@ enum class VaultError {
   INVALID_NAME,
   ITEM_NOT_FOUND,
   DAMAGED_ITEM,
+  VAULT_ALREADY_EXISTS,
+  VAULT_FULL,
 }
 
 enum class VaultItemIntegrity {
@@ -67,23 +69,46 @@ class VaultRepository(
   private val engine: CryptoEngine = DefaultCryptoEngine(),
 ) {
   private val indexLock = Any()
+  private val headerLock = Any()
   private val headerFile: File get() = File(vaultDir, VaultConstants.HEADER_FILE_NAME)
   private val indexFile: File get() = File(vaultDir, VaultConstants.INDEX_FILE_NAME)
   private val objectsDir: File get() = File(vaultDir, VaultConstants.OBJECTS_DIR_NAME)
 
   fun vaultExists(): Boolean = headerFile.exists() && headerFile.isFile
 
-  suspend fun createStandardVaultAsync(passphrase: CharArray): VaultOperationResult<CreatedVaultResult> =
+  /**
+   * In-memory prepared vault that has NOT written anything to disk yet.
+   * Must be either committed via [commitPreparedVault] after the recovery code is verified,
+   * or wiped via [wipe].
+   */
+  class PreparedVault internal constructor(
+    internal val header: VaultHeader,
+    val session: VaultSession,
+    val recoveryCodeChars: CharArray,
+  ) {
+    fun wipe(lockSession: Boolean = true) {
+      MemoryWipe.zero(recoveryCodeChars)
+      header.argon2Parameters.wipeSalt()
+      if (lockSession) {
+        session.lock()
+      }
+    }
+  }
+
+  suspend fun prepareStandardVaultAsync(passphrase: CharArray): VaultOperationResult<PreparedVault> =
     withContext(Dispatchers.Default) {
-      createStandardVault(passphrase)
+      prepareStandardVault(passphrase)
     }
 
-  fun createStandardVault(passphrase: CharArray): VaultOperationResult<CreatedVaultResult> {
+  fun prepareStandardVault(passphrase: CharArray): VaultOperationResult<PreparedVault> {
     val validation = PassphraseValidator.validate(CharBuffer.wrap(passphrase))
     when (validation) {
       PassphraseValidationResult.TooShort -> return VaultOperationResult.Failure(VaultError.INVALID_PASSPHRASE)
       PassphraseValidationResult.CommonPassword -> return VaultOperationResult.Failure(VaultError.COMMON_PASSPHRASE)
       is PassphraseValidationResult.Valid -> Unit
+    }
+    if (hasExistingVaultArtifacts()) {
+      return VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
     }
 
     val vaultId = engine.generateVaultId()
@@ -91,7 +116,7 @@ class VaultRepository(
     val argon2Params = engine.generateArgon2Parameters()
     val recoveryCode = engine.generateRecoveryCode()
     var recoverySecret: ByteArray? = null
-    var session: VaultSession? = null
+    var succeeded = false
 
     return try {
       val decodedRecovery = engine.decodeAndVerifyRecoveryCode(recoveryCode)
@@ -99,8 +124,6 @@ class VaultRepository(
         is CryptoResult.Success -> decodedRecovery.value
         is CryptoResult.Failure -> {
           MemoryWipe.zero(recoveryCode)
-          MemoryWipe.zero(vmk)
-          argon2Params.wipeSalt()
           return VaultOperationResult.Failure(VaultError.IO_ERROR)
         }
       }
@@ -117,8 +140,6 @@ class VaultRepository(
         is CryptoResult.Success -> res.value
         is CryptoResult.Failure -> {
           MemoryWipe.zero(recoveryCode)
-          MemoryWipe.zero(vmk)
-          argon2Params.wipeSalt()
           return VaultOperationResult.Failure(VaultError.IO_ERROR)
         }
       }
@@ -134,8 +155,6 @@ class VaultRepository(
         is CryptoResult.Success -> res.value
         is CryptoResult.Failure -> {
           MemoryWipe.zero(recoveryCode)
-          MemoryWipe.zero(vmk)
-          argon2Params.wipeSalt()
           return VaultOperationResult.Failure(VaultError.IO_ERROR)
         }
       }
@@ -150,50 +169,134 @@ class VaultRepository(
       )
 
       val derivedKeys = engine.deriveVaultKeys(vmk)
-      session = VaultSession(
+      val session = VaultSession(
         vaultId = vaultId,
         securityMode = SecurityMode.STANDARD,
         vmk = vmk,
         derivedKeys = derivedKeys,
       )
-
-      if (!vaultDir.exists() && !vaultDir.mkdirs()) {
-        session.lock()
-        MemoryWipe.zero(recoveryCode)
-        return VaultOperationResult.Failure(VaultError.IO_ERROR)
-      }
-      if (!objectsDir.exists() && !objectsDir.mkdirs()) {
-        session.lock()
-        MemoryWipe.zero(recoveryCode)
-        return VaultOperationResult.Failure(VaultError.IO_ERROR)
-      }
-
-      AtomicFileWriter.writeAtomically(headerFile, header.encode())
-      val initialIndex = VaultIndex(revision = 0L, items = emptyList())
-      when (writeEncryptedIndex(session, initialIndex, revision = 1L)) {
-        is VaultOperationResult.Success -> {
-          VaultOperationResult.Success(
-            CreatedVaultResult(
-              session = session,
-              recoveryCodeChars = recoveryCode,
-            ),
-          )
-        }
-        is VaultOperationResult.Failure -> {
-          session.lock()
-          MemoryWipe.zero(recoveryCode)
-          VaultOperationResult.Failure(VaultError.IO_ERROR)
-        }
-      }
-    } catch (_: IOException) {
-      session?.lock()
-      MemoryWipe.zero(recoveryCode)
-      VaultOperationResult.Failure(VaultError.IO_ERROR)
+      succeeded = true
+      VaultOperationResult.Success(
+        PreparedVault(
+          header = header,
+          session = session,
+          recoveryCodeChars = recoveryCode,
+        ),
+      )
     } finally {
       MemoryWipe.zero(vmk)
       MemoryWipe.zero(recoverySecret)
-      argon2Params.wipeSalt()
+      if (!succeeded) {
+        argon2Params.wipeSalt()
+      }
     }
+  }
+
+  suspend fun commitPreparedVaultAsync(prepared: PreparedVault): VaultOperationResult<VaultSession> =
+    withContext(Dispatchers.IO) {
+      commitPreparedVault(prepared)
+    }
+
+  /**
+   * Commits a previously prepared vault to disk. Refuses to overwrite if a header, index, or any
+   * object file already exists. Writes `index` FIRST and `header` LAST so an interrupted creation
+   * is never mistaken for a usable vault. Deletes only files/directories created by this call.
+   */
+  fun commitPreparedVault(prepared: PreparedVault): VaultOperationResult<VaultSession> =
+    synchronized(headerLock) {
+      synchronized(indexLock) {
+        if (!prepared.session.isActive) {
+          return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        }
+        if (hasExistingVaultArtifacts()) {
+          return@synchronized VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
+        }
+
+        var createdVaultDir = false
+        var createdObjectsDir = false
+        var wroteIndex = false
+        var wroteHeader = false
+        var succeeded = false
+        try {
+          if (!vaultDir.exists()) {
+            if (!vaultDir.mkdirs()) {
+              return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+            }
+            createdVaultDir = true
+          }
+          if (!objectsDir.exists()) {
+            if (!objectsDir.mkdirs()) {
+              return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+            }
+            createdObjectsDir = true
+          }
+
+          // Re-check inside lock before creating any files.
+          if (hasExistingVaultArtifacts()) {
+            return@synchronized VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
+          }
+
+          // Write index FIRST so a partial creation has no header and is not treated as a vault.
+          val initialIndex = VaultIndex(revision = 0L, items = emptyList())
+          val indexRes = writeEncryptedIndex(prepared.session, initialIndex, revision = 1L)
+          if (indexRes is VaultOperationResult.Failure) {
+            return@synchronized indexRes
+          }
+          wroteIndex = true
+
+          // Write header LAST as the commit point.
+          AtomicFileWriter.writeAtomically(headerFile, prepared.header.encode())
+          wroteHeader = true
+          succeeded = true
+          VaultOperationResult.Success(prepared.session)
+        } catch (_: IOException) {
+          VaultOperationResult.Failure(VaultError.IO_ERROR)
+        } finally {
+          if (!succeeded) {
+            if (wroteHeader && headerFile.exists()) headerFile.delete()
+            if (wroteIndex && indexFile.exists()) indexFile.delete()
+            if (createdObjectsDir && objectsDir.exists()) objectsDir.delete()
+            if (createdVaultDir && vaultDir.exists()) vaultDir.delete()
+          }
+        }
+      }
+    }
+
+  suspend fun createStandardVaultAsync(passphrase: CharArray): VaultOperationResult<CreatedVaultResult> =
+    withContext(Dispatchers.Default) {
+      createStandardVault(passphrase)
+    }
+
+  fun createStandardVault(passphrase: CharArray): VaultOperationResult<CreatedVaultResult> {
+    val prepared = when (val prepRes = prepareStandardVault(passphrase)) {
+      is VaultOperationResult.Success -> prepRes.value
+      is VaultOperationResult.Failure -> return prepRes
+    }
+    return when (val commitRes = commitPreparedVault(prepared)) {
+      is VaultOperationResult.Success -> {
+        val codeCopy = prepared.recoveryCodeChars.copyOf()
+        prepared.wipe(lockSession = false)
+        VaultOperationResult.Success(
+          CreatedVaultResult(
+            session = commitRes.value,
+            recoveryCodeChars = codeCopy,
+          ),
+        )
+      }
+      is VaultOperationResult.Failure -> {
+        prepared.wipe(lockSession = true)
+        commitRes
+      }
+    }
+  }
+
+  internal fun hasExistingVaultArtifacts(): Boolean {
+    if (headerFile.exists() || indexFile.exists()) return true
+    if (objectsDir.exists() && objectsDir.isDirectory) {
+      val children = objectsDir.listFiles()
+      if (children != null && children.isNotEmpty()) return true
+    }
+    return false
   }
 
   suspend fun unlockWithPassphraseAsync(passphrase: CharArray): VaultOperationResult<VaultSession> =
@@ -205,6 +308,10 @@ class VaultRepository(
     val header = when (val res = readAndParseHeader()) {
       is VaultOperationResult.Success -> res.value
       is VaultOperationResult.Failure -> return res
+    }
+    if (header.securityMode != SecurityMode.STANDARD) {
+      header.argon2Parameters.wipeSalt()
+      return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
     }
 
     val vmk = when (val openRes = engine.openVmkWithPassphrase(header.passphraseEnvelope, passphrase)) {
@@ -249,6 +356,10 @@ class VaultRepository(
     val header = when (val res = readAndParseHeader()) {
       is VaultOperationResult.Success -> res.value
       is VaultOperationResult.Failure -> return res
+    }
+    if (header.securityMode != SecurityMode.STANDARD) {
+      header.argon2Parameters.wipeSalt()
+      return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
     }
 
     val recoverySecret = when (val decoded = engine.decodeAndVerifyRecoveryCode(recoveryCodeInput)) {
@@ -307,46 +418,51 @@ class VaultRepository(
       is PassphraseValidationResult.Valid -> Unit
     }
 
-    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    return synchronized(headerLock) {
+      if (!session.isActive) return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+      val existingHeader = when (val res = readAndParseHeader()) {
+        is VaultOperationResult.Success -> res.value
+        is VaultOperationResult.Failure -> return@synchronized res
+      }
+      if (existingHeader.securityMode != SecurityMode.STANDARD) {
+        existingHeader.argon2Parameters.wipeSalt()
+        return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+      }
+      val newParams = engine.generateArgon2Parameters()
+      try {
+        val vaultId = session.copyVaultId()
+        val newEnvelope = session.useVmk { vmk ->
+          engine.sealVmkWithPassphrase(
+            vmk = vmk,
+            passphrase = newPassphrase,
+            vaultId = vaultId,
+            securityMode = existingHeader.securityMode,
+            parameters = newParams,
+          )
+        }
+        val sealedEnvelope = when (newEnvelope) {
+          is CryptoResult.Success -> newEnvelope.value
+          is CryptoResult.Failure -> return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+        }
 
-    val existingHeader = when (val res = readAndParseHeader()) {
-      is VaultOperationResult.Success -> res.value
-      is VaultOperationResult.Failure -> return res
-    }
-    val newParams = engine.generateArgon2Parameters()
-    return try {
-      val vaultId = session.copyVaultId()
-      val newEnvelope = session.useVmk { vmk ->
-        engine.sealVmkWithPassphrase(
-          vmk = vmk,
-          passphrase = newPassphrase,
-          vaultId = vaultId,
+        val updatedHeader = VaultHeader(
+          formatVersion = existingHeader.formatVersion,
+          vaultId = existingHeader.vaultId,
           securityMode = existingHeader.securityMode,
-          parameters = newParams,
+          argon2Parameters = newParams,
+          passphraseEnvelope = sealedEnvelope,
+          recoveryEnvelope = existingHeader.recoveryEnvelope,
         )
+        AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+        VaultOperationResult.Success(Unit)
+      } catch (_: IOException) {
+        VaultOperationResult.Failure(VaultError.IO_ERROR)
+      } catch (_: IllegalStateException) {
+        VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+      } finally {
+        newParams.wipeSalt()
+        existingHeader.argon2Parameters.wipeSalt()
       }
-      val sealedEnvelope = when (newEnvelope) {
-        is CryptoResult.Success -> newEnvelope.value
-        is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.IO_ERROR)
-      }
-
-      val updatedHeader = VaultHeader(
-        formatVersion = existingHeader.formatVersion,
-        vaultId = existingHeader.vaultId,
-        securityMode = existingHeader.securityMode,
-        argon2Parameters = newParams,
-        passphraseEnvelope = sealedEnvelope,
-        recoveryEnvelope = existingHeader.recoveryEnvelope,
-      )
-      AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
-      VaultOperationResult.Success(Unit)
-    } catch (_: IOException) {
-      VaultOperationResult.Failure(VaultError.IO_ERROR)
-    } catch (_: IllegalStateException) {
-      VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
-    } finally {
-      newParams.wipeSalt()
-      existingHeader.argon2Parameters.wipeSalt()
     }
   }
 
@@ -368,47 +484,53 @@ class VaultRepository(
       is PassphraseValidationResult.Valid -> Unit
     }
 
-    val existingHeader = when (val res = readAndParseHeader()) {
-      is VaultOperationResult.Success -> res.value
-      is VaultOperationResult.Failure -> return res
-    }
-    var vmk: ByteArray? = null
-    val newParams = engine.generateArgon2Parameters()
-    return try {
-      vmk = when (val openRes = engine.openVmkWithPassphrase(existingHeader.passphraseEnvelope, currentPassphrase)) {
-        is CryptoResult.Success -> openRes.value
-        is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    return synchronized(headerLock) {
+      val existingHeader = when (val res = readAndParseHeader()) {
+        is VaultOperationResult.Success -> res.value
+        is VaultOperationResult.Failure -> return@synchronized res
       }
+      if (existingHeader.securityMode != SecurityMode.STANDARD) {
+        existingHeader.argon2Parameters.wipeSalt()
+        return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+      }
+      var vmk: ByteArray? = null
+      val newParams = engine.generateArgon2Parameters()
+      try {
+        vmk = when (val openRes = engine.openVmkWithPassphrase(existingHeader.passphraseEnvelope, currentPassphrase)) {
+          is CryptoResult.Success -> openRes.value
+          is CryptoResult.Failure -> return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        }
 
-      val newEnvelope = when (
-        val sealRes = engine.sealVmkWithPassphrase(
-          vmk = vmk,
-          passphrase = newPassphrase,
+        val newEnvelope = when (
+          val sealRes = engine.sealVmkWithPassphrase(
+            vmk = vmk,
+            passphrase = newPassphrase,
+            vaultId = existingHeader.vaultId,
+            securityMode = existingHeader.securityMode,
+            parameters = newParams,
+          )
+        ) {
+          is CryptoResult.Success -> sealRes.value
+          is CryptoResult.Failure -> return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+        }
+
+        val updatedHeader = VaultHeader(
+          formatVersion = existingHeader.formatVersion,
           vaultId = existingHeader.vaultId,
           securityMode = existingHeader.securityMode,
-          parameters = newParams,
+          argon2Parameters = newParams,
+          passphraseEnvelope = newEnvelope,
+          recoveryEnvelope = existingHeader.recoveryEnvelope,
         )
-      ) {
-        is CryptoResult.Success -> sealRes.value
-        is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.IO_ERROR)
+        AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+        VaultOperationResult.Success(Unit)
+      } catch (_: IOException) {
+        VaultOperationResult.Failure(VaultError.IO_ERROR)
+      } finally {
+        MemoryWipe.zero(vmk)
+        newParams.wipeSalt()
+        existingHeader.argon2Parameters.wipeSalt()
       }
-
-      val updatedHeader = VaultHeader(
-        formatVersion = existingHeader.formatVersion,
-        vaultId = existingHeader.vaultId,
-        securityMode = existingHeader.securityMode,
-        argon2Parameters = newParams,
-        passphraseEnvelope = newEnvelope,
-        recoveryEnvelope = existingHeader.recoveryEnvelope,
-      )
-      AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
-      VaultOperationResult.Success(Unit)
-    } catch (_: IOException) {
-      VaultOperationResult.Failure(VaultError.IO_ERROR)
-    } finally {
-      MemoryWipe.zero(vmk)
-      newParams.wipeSalt()
-      existingHeader.argon2Parameters.wipeSalt()
     }
   }
 
@@ -1105,6 +1227,198 @@ class VaultRepository(
   fun normalizeRecoveryGroup(groupInput: CharArray): CharArray? =
     engine.normalizeRecoveryGroup(groupInput)
 
+  fun vaultDirForBackup(): File = vaultDir
+
+  class PendingRecoveryRotation internal constructor(
+    val recoveryCodeChars: CharArray,
+    internal val newRecoveryEnvelope: com.aegisvault.app.crypto.RecoveryEnvelope,
+  ) {
+    fun wipe() {
+      MemoryWipe.zero(recoveryCodeChars)
+    }
+  }
+
+  suspend fun prepareRecoveryCodeRotationAsync(
+    currentPassphrase: CharArray,
+  ): VaultOperationResult<PendingRecoveryRotation> = withContext(Dispatchers.Default) {
+    prepareRecoveryCodeRotation(currentPassphrase)
+  }
+
+  /**
+   * Verifies [currentPassphrase] and generates a staged recovery envelope in memory WITHOUT
+   * modifying `filesDir/vault/header`. Commit only after the user confirms the new code.
+   */
+  fun prepareRecoveryCodeRotation(
+    currentPassphrase: CharArray,
+  ): VaultOperationResult<PendingRecoveryRotation> {
+    val existingHeader = when (val res = readAndParseHeader()) {
+      is VaultOperationResult.Success -> res.value
+      is VaultOperationResult.Failure -> return res
+    }
+    if (existingHeader.securityMode != SecurityMode.STANDARD) {
+      existingHeader.argon2Parameters.wipeSalt()
+      return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
+    var vmk: ByteArray? = null
+    val newCode = engine.generateRecoveryCode()
+    var newSecret: ByteArray? = null
+    return try {
+      vmk = when (val openRes = engine.openVmkWithPassphrase(existingHeader.passphraseEnvelope, currentPassphrase)) {
+        is CryptoResult.Success -> openRes.value
+        is CryptoResult.Failure -> {
+          MemoryWipe.zero(newCode)
+          return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        }
+      }
+      newSecret = when (val dec = engine.decodeAndVerifyRecoveryCode(newCode)) {
+        is CryptoResult.Success -> dec.value
+        is CryptoResult.Failure -> {
+          MemoryWipe.zero(newCode)
+          return VaultOperationResult.Failure(VaultError.IO_ERROR)
+        }
+      }
+      val newRecoveryEnvelope = when (
+        val sealRes = engine.sealVmkWithRecoveryCode(
+          vmk = vmk,
+          recoverySecret = newSecret,
+          vaultId = existingHeader.vaultId,
+          securityMode = existingHeader.securityMode,
+        )
+      ) {
+        is CryptoResult.Success -> sealRes.value
+        is CryptoResult.Failure -> {
+          MemoryWipe.zero(newCode)
+          return VaultOperationResult.Failure(VaultError.IO_ERROR)
+        }
+      }
+      VaultOperationResult.Success(
+        PendingRecoveryRotation(
+          recoveryCodeChars = newCode,
+          newRecoveryEnvelope = newRecoveryEnvelope,
+        ),
+      )
+    } finally {
+      MemoryWipe.zero(vmk)
+      MemoryWipe.zero(newSecret)
+      existingHeader.argon2Parameters.wipeSalt()
+    }
+  }
+
+  suspend fun commitRecoveryCodeRotationAsync(
+    session: VaultSession,
+    pending: PendingRecoveryRotation,
+  ): VaultOperationResult<Unit> = withContext(Dispatchers.IO) {
+    commitRecoveryCodeRotation(session, pending)
+  }
+
+  /**
+   * Atomically replaces only the recovery envelope in `filesDir/vault/header`, preserving any
+   * concurrent passphrase updates via [headerLock]. Fails closed if [session] is locked.
+   */
+  fun commitRecoveryCodeRotation(
+    session: VaultSession,
+    pending: PendingRecoveryRotation,
+  ): VaultOperationResult<Unit> = synchronized(headerLock) {
+    if (!session.isActive) return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    val existingHeader = when (val res = readAndParseHeader()) {
+      is VaultOperationResult.Success -> res.value
+      is VaultOperationResult.Failure -> return@synchronized res
+    }
+    try {
+      if (existingHeader.securityMode != SecurityMode.STANDARD ||
+        !pending.newRecoveryEnvelope.vaultId.contentEquals(existingHeader.vaultId) ||
+        pending.newRecoveryEnvelope.securityMode != existingHeader.securityMode
+      ) {
+        return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+      }
+      val updatedHeader = VaultHeader(
+        formatVersion = existingHeader.formatVersion,
+        vaultId = existingHeader.vaultId,
+        securityMode = existingHeader.securityMode,
+        argon2Parameters = existingHeader.argon2Parameters,
+        passphraseEnvelope = existingHeader.passphraseEnvelope,
+        recoveryEnvelope = pending.newRecoveryEnvelope,
+      )
+      AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+      VaultOperationResult.Success(Unit)
+    } catch (_: IOException) {
+      VaultOperationResult.Failure(VaultError.IO_ERROR)
+    } finally {
+      existingHeader.argon2Parameters.wipeSalt()
+    }
+  }
+
+  suspend fun rotateRecoveryCodeAsync(currentPassphrase: CharArray): VaultOperationResult<CharArray> =
+    withContext(Dispatchers.Default) {
+      rotateRecoveryCode(currentPassphrase)
+    }
+
+  /**
+   * Requires the current vault passphrase, generates a brand-new recovery code and envelope for
+   * the SAME VMK, and atomically updates `filesDir/vault/header`.
+   * Old backups continue to open with the previous recovery code.
+   */
+  fun rotateRecoveryCode(currentPassphrase: CharArray): VaultOperationResult<CharArray> = synchronized(headerLock) {
+    val existingHeader = when (val res = readAndParseHeader()) {
+      is VaultOperationResult.Success -> res.value
+      is VaultOperationResult.Failure -> return@synchronized res
+    }
+    if (existingHeader.securityMode != SecurityMode.STANDARD) {
+      existingHeader.argon2Parameters.wipeSalt()
+      return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
+    var vmk: ByteArray? = null
+    val newCode = engine.generateRecoveryCode()
+    var newSecret: ByteArray? = null
+    try {
+      vmk = when (val openRes = engine.openVmkWithPassphrase(existingHeader.passphraseEnvelope, currentPassphrase)) {
+        is CryptoResult.Success -> openRes.value
+        is CryptoResult.Failure -> {
+          MemoryWipe.zero(newCode)
+          return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        }
+      }
+      newSecret = when (val dec = engine.decodeAndVerifyRecoveryCode(newCode)) {
+        is CryptoResult.Success -> dec.value
+        is CryptoResult.Failure -> {
+          MemoryWipe.zero(newCode)
+          return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+        }
+      }
+      val newRecoveryEnvelope = when (
+        val sealRes = engine.sealVmkWithRecoveryCode(
+          vmk = vmk,
+          recoverySecret = newSecret,
+          vaultId = existingHeader.vaultId,
+          securityMode = existingHeader.securityMode,
+        )
+      ) {
+        is CryptoResult.Success -> sealRes.value
+        is CryptoResult.Failure -> {
+          MemoryWipe.zero(newCode)
+          return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+        }
+      }
+      val updatedHeader = VaultHeader(
+        formatVersion = existingHeader.formatVersion,
+        vaultId = existingHeader.vaultId,
+        securityMode = existingHeader.securityMode,
+        argon2Parameters = existingHeader.argon2Parameters,
+        passphraseEnvelope = existingHeader.passphraseEnvelope,
+        recoveryEnvelope = newRecoveryEnvelope,
+      )
+      AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+      VaultOperationResult.Success(newCode)
+    } catch (_: IOException) {
+      MemoryWipe.zero(newCode)
+      VaultOperationResult.Failure(VaultError.IO_ERROR)
+    } finally {
+      MemoryWipe.zero(vmk)
+      MemoryWipe.zero(newSecret)
+      existingHeader.argon2Parameters.wipeSalt()
+    }
+  }
+
   fun readHeaderForInspection(): VaultOperationResult<VaultHeader> = readAndParseHeader()
 
   fun headerFileForTest(): File = headerFile
@@ -1163,13 +1477,17 @@ class VaultRepository(
     const val MIN_FREE_BYTES_GUARD = 64L * 1024L
   }
 
-  private fun writeEncryptedIndex(
+  internal fun writeEncryptedIndex(
     session: VaultSession,
     index: VaultIndex,
     revision: Long,
   ): VaultOperationResult<VaultIndex> {
     val updated = index.copy(revision = revision)
-    val encoded = updated.encode()
+    val encoded = try {
+      updated.encode()
+    } catch (_: IllegalArgumentException) {
+      return VaultOperationResult.Failure(VaultError.VAULT_FULL)
+    }
     val indexAd = AssociatedDataBuilder.build(
       AssociatedDataContext(
         formatVersion = VaultConstants.FORMAT_VERSION,
@@ -1181,6 +1499,10 @@ class VaultRepository(
     return try {
       val encrypted = session.useIndexKey { key ->
         engine.encryptSmall(key, encoded, indexAd)
+      }
+      // Refuse to write an index that loadIndex() would reject on next unlock.
+      if (encrypted.size > VaultConstants.MAX_INDEX_FILE_BYTES) {
+        return VaultOperationResult.Failure(VaultError.VAULT_FULL)
       }
       AtomicFileWriter.writeAtomically(indexFile, encrypted)
       VaultOperationResult.Success(updated)

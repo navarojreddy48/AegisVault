@@ -9,22 +9,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.lifecycle.lifecycleScope
+import androidx.activity.viewModels
 import com.aegisvault.app.platform.WindowSecurityPolicy
 import com.aegisvault.app.ui.theme.AegisVaultTheme
-import com.aegisvault.app.vault.VaultConstants
-import com.aegisvault.app.vault.VaultRepository
-import com.aegisvault.app.vault.VaultSessionManager
-import java.io.File
 
 class MainActivity : ComponentActivity() {
-  private lateinit var vaultRepository: VaultRepository
-  private lateinit var sessionManager: VaultSessionManager
+  private val sessionHolder: VaultSessionHolder by viewModels()
 
   private val screenOffReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-        sessionManager.onScreenOff()
+        sessionHolder.sessionManager.onScreenOff()
       }
     }
   }
@@ -32,10 +27,6 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val windowSecurityState = WindowSecurityPolicy.apply(this)
-
-    // Process death always starts locked; no secrets are read from savedInstanceState.
-    vaultRepository = VaultRepository(File(filesDir, VaultConstants.VAULT_DIR_NAME))
-    sessionManager = VaultSessionManager(scope = lifecycleScope)
 
     val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -50,8 +41,7 @@ class MainActivity : ComponentActivity() {
       AegisVaultTheme {
         AegisVaultApp(
           windowSecurityState = windowSecurityState,
-          vaultRepository = vaultRepository,
-          sessionManager = sessionManager,
+          sessionHolder = sessionHolder,
         )
       }
     }
@@ -59,19 +49,19 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
-    sessionManager.onAppForegrounded()
+    sessionHolder.sessionManager.onAppForegrounded()
   }
 
   override fun onStop() {
     super.onStop()
     if (!isChangingConfigurations) {
-      sessionManager.onAppBackgrounded()
+      sessionHolder.sessionManager.onAppBackgrounded()
     }
   }
 
   override fun onUserInteraction() {
     super.onUserInteraction()
-    sessionManager.recordUserInteraction()
+    sessionHolder.sessionManager.recordUserInteraction()
   }
 
   override fun onDestroy() {
@@ -80,7 +70,10 @@ class MainActivity : ComponentActivity() {
     } catch (_: IllegalArgumentException) {
       // Receiver was not registered.
     }
-    sessionManager.lock()
+    if (!isChangingConfigurations) {
+      sessionHolder.clearInMemorySelection()
+      sessionHolder.sessionManager.lock()
+    }
     super.onDestroy()
   }
 }

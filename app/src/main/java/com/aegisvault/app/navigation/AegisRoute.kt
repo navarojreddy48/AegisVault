@@ -11,6 +11,7 @@ sealed class AegisRoute(val route: String) {
   data object SecuritySettings : AegisRoute(ROUTE_SECURITY_SETTINGS)
   data object RecoveryNewPassphrase : AegisRoute(ROUTE_RECOVERY_NEW_PASSPHRASE)
   data object ChangePassphrase : AegisRoute(ROUTE_CHANGE_PASSPHRASE)
+  data object RestoreVault : AegisRoute(ROUTE_RESTORE_VAULT)
 
   companion object {
     const val ROUTE_WELCOME = "welcome"
@@ -23,5 +24,15 @@ sealed class AegisRoute(val route: String) {
     const val ROUTE_SECURITY_SETTINGS = "security_settings"
     const val ROUTE_RECOVERY_NEW_PASSPHRASE = "recovery_new_passphrase"
     const val ROUTE_CHANGE_PASSPHRASE = "change_passphrase"
+    const val ROUTE_RESTORE_VAULT = "restore_vault"
+
+    private val UNPROTECTED_ROUTES = setOf(
+      ROUTE_WELCOME,
+      ROUTE_CREATE_VAULT,
+      ROUTE_UNLOCK,
+      ROUTE_RESTORE_VAULT,
+    )
+
+    fun isProtectedRoute(route: String?): Boolean = route != null && route !in UNPROTECTED_ROUTES
   }
 }

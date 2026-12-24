@@ -98,6 +98,8 @@ import java.util.Locale
 @Composable
 fun VaultDashboardScreen(
   uiState: VaultDashboardUiState,
+  importLockedNotice: Boolean = false,
+  onDismissImportLockedNotice: () -> Unit = {},
   onSearchQueryChange: (String) -> Unit,
   onClearSearch: () -> Unit,
   onSelectCategory: (VaultCategory) -> Unit,
@@ -233,6 +235,50 @@ fun VaultDashboardScreen(
               unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
             ),
           )
+        }
+
+        if (importLockedNotice) {
+          item(key = "import_locked_notice") {
+            Surface(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dashboard_import_locked_notice"),
+              shape = MaterialTheme.shapes.medium,
+              color = MaterialTheme.colorScheme.secondaryContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.WarningAmber,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.size(20.dp),
+                )
+                Text(
+                  text = stringResource(R.string.import_locked_while_picker_open),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = onDismissImportLockedNotice,
+                  modifier = Modifier.testTag("dashboard_import_locked_dismiss"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.dashboard_action_dismiss),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                  )
+                }
+              }
+            }
+          }
         }
 
         uiState.transientBannerErrorRes?.let { errorRes ->

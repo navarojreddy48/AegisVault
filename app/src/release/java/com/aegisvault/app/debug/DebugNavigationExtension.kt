@@ -14,6 +14,7 @@ fun DebugSettingsSection(onNavigateToSelfTest: () -> Unit) {
 fun NavGraphBuilder.registerDebugDestinations(
   navController: NavController,
   onLockVault: () -> Unit,
+  canRenderProtectedContent: () -> Boolean = { true },
 ) {
   // Intentionally empty in release builds.
 }

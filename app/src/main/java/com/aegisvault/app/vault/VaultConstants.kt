@@ -40,4 +40,15 @@ object VaultConstants {
   const val MAX_NOTE_BODY_BYTES: Int = 2 * 1024 * 1024 // 2 MiB max per note
   const val MAX_IMAGE_DECODE_DIMENSION_PX: Int = 2048
   const val MAX_PDF_RENDER_DIMENSION_PX: Int = 1600
+
+  val BACKUP_MAGIC: ByteArray = byteArrayOf(0x41, 0x56, 0x42, 0x4B) // "AVBK"
+  val BACKUP_MANIFEST_MAGIC: ByteArray = byteArrayOf(0x41, 0x56, 0x42, 0x4D) // "AVBM"
+  const val BACKUP_SHA256_BYTES: Int = 32
+  const val MAX_BACKUP_HEADER_BYTES: Int = 8 * 1024
+  const val MAX_BACKUP_MANIFEST_BYTES: Int = 32 * 1024 * 1024 // 32 MiB
+  const val MAX_BACKUP_OBJECT_BYTES: Long = 64L * 1024L * 1024L // 64 MiB (50 MiB plaintext + overhead)
+  const val BACKUP_STAGING_PREFIX: String = "vault.staging-"
+  const val BACKUP_TEST_TS_FILE_NAME: String = "backup_test"
+  const val BACKUP_MIME_TYPE: String = "application/octet-stream"
+  const val BACKUP_FILE_EXTENSION: String = ".aegisbackup"
 }

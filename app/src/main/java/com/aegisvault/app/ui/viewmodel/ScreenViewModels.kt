@@ -44,14 +44,18 @@ enum class CreateVaultError {
   MISMATCH,
   CREATE_FAILED,
   RECOVERY_VERIFY_MISMATCH,
+  VAULT_ALREADY_EXISTS,
+  INTERRUPTED_RESTART,
 }
 
 class CreateVaultViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(CreateVaultUiState())
   val uiState: StateFlow<CreateVaultUiState> = _uiState.asStateFlow()
 
-  private var pendingSession: VaultSession? = null
+  private var preparedVault: VaultRepository.PreparedVault? = null
   private var recoveryCodeChars: CharArray? = null
+  private var createAttemptEpoch: Long? = null
+  private var sessionManagerRef: com.aegisvault.app.vault.VaultSessionManager? = null
 
   fun updatePassphrase(value: String) {
     _uiState.update {
@@ -76,7 +80,10 @@ class CreateVaultViewModel : ViewModel() {
     _uiState.update { it.copy(showPassphrase = !it.showPassphrase) }
   }
 
-  fun createVault(repository: VaultRepository) {
+  fun createVault(
+    repository: VaultRepository,
+    sessionManager: com.aegisvault.app.vault.VaultSessionManager? = null,
+  ) {
     val state = _uiState.value
     if (state.isWorking) return
 
@@ -97,20 +104,34 @@ class CreateVaultViewModel : ViewModel() {
       return
     }
 
+    sessionManagerRef = sessionManager
+    val attemptEpoch = sessionManager?.beginUnlockAttempt()
+    createAttemptEpoch = attemptEpoch
+    if (attemptEpoch != null && attemptEpoch < 0L) {
+      onSetupInterrupted()
+      return
+    }
+
     val passChars = state.passphrase.toCharArray()
     _uiState.update { it.copy(isWorking = true, errorType = null) }
 
     viewModelScope.launch {
       try {
-        when (val result = repository.createStandardVaultAsync(passChars)) {
+        when (val result = repository.prepareStandardVaultAsync(passChars)) {
           is VaultOperationResult.Success -> {
-            val created = result.value
-            pendingSession?.lock()
-            pendingSession = created.session
+            val prepared = result.value
+            if (sessionManager != null && attemptEpoch != null && sessionManager.beginUnlockAttempt() != attemptEpoch) {
+              prepared.wipe(lockSession = true)
+              onSetupInterrupted()
+              return@launch
+            }
+            preparedVault?.wipe(lockSession = true)
+            preparedVault = prepared
             MemoryWipe.zero(recoveryCodeChars)
-            recoveryCodeChars = created.recoveryCodeChars
-            val groups = repository.formatRecoveryGroups(created.recoveryCodeChars)
+            recoveryCodeChars = prepared.recoveryCodeChars.copyOf()
+            val groups = repository.formatRecoveryGroups(prepared.recoveryCodeChars)
             val chosen = (0 until groups.size).shuffled().take(3).sorted()
+            sessionManager?.beginPendingCreation()
             _uiState.value = CreateVaultUiState(
               step = CreateVaultStep.SHOW_RECOVERY_CODE,
               recoveryGroups = groups,
@@ -122,6 +143,7 @@ class CreateVaultViewModel : ViewModel() {
             val err = when (result.error) {
               VaultError.INVALID_PASSPHRASE -> CreateVaultError.TOO_SHORT
               VaultError.COMMON_PASSPHRASE -> CreateVaultError.COMMON_PASSWORD
+              VaultError.VAULT_ALREADY_EXISTS -> CreateVaultError.VAULT_ALREADY_EXISTS
               else -> CreateVaultError.CREATE_FAILED
             }
             _uiState.update { it.copy(isWorking = false, errorType = err) }
@@ -153,13 +175,15 @@ class CreateVaultViewModel : ViewModel() {
 
   fun verifyRecoveryAndFinish(
     repository: VaultRepository,
+    sessionManager: com.aegisvault.app.vault.VaultSessionManager? = null,
     onCompleted: (VaultSession) -> Unit,
   ) {
     val state = _uiState.value
+    if (state.isWorking) return
     val expectedGroups = state.recoveryGroups
     val indices = state.challengeGroupIndices
     val inputs = state.challengeInputs
-    val session = pendingSession ?: return
+    val prepared = preparedVault ?: return
 
     if (indices.size != 3 || inputs.size != 3) {
       _uiState.update { it.copy(errorType = CreateVaultError.RECOVERY_VERIFY_MISMATCH) }
@@ -195,17 +219,95 @@ class CreateVaultViewModel : ViewModel() {
       return
     }
 
-    // Clear recovery code from memory once verified.
-    clearSensitiveState(lockPendingSession = false)
-    pendingSession = null
-    onCompleted(session)
+    val manager = sessionManager ?: sessionManagerRef
+    val epoch = createAttemptEpoch
+    if (manager != null && epoch != null && manager.beginUnlockAttempt() != epoch) {
+      onSetupInterrupted()
+      return
+    }
+
+    _uiState.update { it.copy(isWorking = true, errorType = null) }
+    viewModelScope.launch {
+      val commitResult = repository.commitPreparedVaultAsync(prepared)
+      when (commitResult) {
+        is VaultOperationResult.Success -> {
+          val session = commitResult.value
+          if (manager != null) {
+            val started = manager.startSession(
+              session = session,
+              requireNewPassphrase = false,
+              attemptEpoch = epoch,
+            )
+            if (!started) {
+              // startSession already locked the session.
+              prepared.wipe(lockSession = false)
+              preparedVault = null
+              MemoryWipe.zero(recoveryCodeChars)
+              recoveryCodeChars = null
+              createAttemptEpoch = null
+              _uiState.value = CreateVaultUiState(errorType = CreateVaultError.INTERRUPTED_RESTART)
+              return@launch
+            }
+          }
+          prepared.wipe(lockSession = false)
+          preparedVault = null
+          clearSensitiveState(lockPendingSession = false)
+          onCompleted(session)
+        }
+        is VaultOperationResult.Failure -> {
+          val err = if (commitResult.error == VaultError.VAULT_ALREADY_EXISTS) {
+            CreateVaultError.VAULT_ALREADY_EXISTS
+          } else {
+            CreateVaultError.CREATE_FAILED
+          }
+          clearSensitiveState(lockPendingSession = true)
+          _uiState.update { it.copy(isWorking = false, errorType = err) }
+        }
+      }
+    }
+  }
+
+  /**
+   * Called when the app leaves the foreground, screen turns off, or inactivity timeout fires
+   * while vault creation is active. Wipes all pending keys, recovery code, and passphrases
+   * without writing anything to disk, and returns to ENTER_PASSPHRASE.
+   */
+  fun onSetupInterrupted() {
+    sessionManagerRef?.endPendingCreation()
+    preparedVault?.wipe(lockSession = true)
+    preparedVault = null
+    MemoryWipe.zero(recoveryCodeChars)
+    recoveryCodeChars = null
+    createAttemptEpoch = null
+    _uiState.value = CreateVaultUiState(errorType = CreateVaultError.INTERRUPTED_RESTART)
+  }
+
+  /**
+   * Clears typed passphrases when backgrounded during ENTER_PASSPHRASE, or interrupts and wipes
+   * the full pending vault if the recovery code had already been generated.
+   */
+  fun onAppBackgrounded() {
+    if (preparedVault != null || _uiState.value.step != CreateVaultStep.ENTER_PASSPHRASE) {
+      onSetupInterrupted()
+    } else {
+      _uiState.update {
+        it.copy(
+          passphrase = "",
+          confirmPassphrase = "",
+          showPassphrase = false,
+          strength = PassphraseStrength.TOO_SHORT,
+        )
+      }
+    }
   }
 
   fun clearSensitiveState(lockPendingSession: Boolean = true) {
+    sessionManagerRef?.endPendingCreation()
     if (lockPendingSession) {
-      pendingSession?.lock()
-      pendingSession = null
+      preparedVault?.wipe(lockSession = true)
+      preparedVault = null
     }
+    createAttemptEpoch = null
     MemoryWipe.zero(recoveryCodeChars)
     recoveryCodeChars = null
     _uiState.value = CreateVaultUiState()
@@ -274,10 +376,17 @@ class UnlockViewModel : ViewModel() {
 
   fun unlock(
     repository: VaultRepository,
+    sessionManager: com.aegisvault.app.vault.VaultSessionManager? = null,
     onUnlocked: (VaultSession, Boolean) -> Unit,
   ) {
     val state = _uiState.value
     if (state.isWorking || backoffTracker.isCoolingDown()) return
+
+    val attemptEpoch = sessionManager?.beginUnlockAttempt()
+    if (attemptEpoch != null && attemptEpoch < 0L) {
+      clearInput()
+      return
+    }
 
     val chars = state.input.toCharArray()
     _uiState.update { it.copy(isWorking = true, errorType = null) }
@@ -293,6 +402,19 @@ class UnlockViewModel : ViewModel() {
         when (result) {
           is VaultOperationResult.Success -> {
             val requireReset = state.mode == UnlockMode.RECOVERY_CODE
+            if (sessionManager != null) {
+              val started = sessionManager.startSession(
+                session = result.value,
+                requireNewPassphrase = requireReset,
+                attemptEpoch = attemptEpoch,
+              )
+              if (!started) {
+                // startSession already wiped and locked result.value.
+                clearInput()
+                _uiState.update { it.copy(isWorking = false) }
+                return@launch
+              }
+            }
             backoffTracker.reset()
             cooldownJob?.cancel()
             _uiState.update {
@@ -349,6 +471,7 @@ class UnlockViewModel : ViewModel() {
 
   override fun onCleared() {
     cooldownJob?.cancel()
+    clearInput()
     super.onCleared()
   }
 }
@@ -470,6 +593,11 @@ class PassphraseUpdateViewModel : ViewModel() {
       }
     }
   }
+
+  override fun onCleared() {
+    clear()
+    super.onCleared()
+  }
 }
 
 data class PlaceholderScreenUiState(
@@ -478,10 +606,5 @@ data class PlaceholderScreenUiState(
 
 class WelcomeViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(PlaceholderScreenUiState())
-  val uiState: StateFlow<PlaceholderScreenUiState> = _uiState.asStateFlow()
-}
-
-class BackupRecoveryViewModel : ViewModel() {
-  private val _uiState = MutableStateFlow(PlaceholderScreenUiState(isLocked = false))
   val uiState: StateFlow<PlaceholderScreenUiState> = _uiState.asStateFlow()
 }

@@ -22,7 +22,7 @@
     <!-- Status labels (factual only) -->
     <string name="label_offline_only">Offline only</string>
     <string name="label_phase_notice_title">Standard vault mode</string>
-    <string name="label_phase_notice_body">Keys remain in memory only while unlocked and are cleared when locked or closed.</string>
+    <string name="label_phase_notice_body">Keys remain in memory only while unlocked and are overwritten on a best-effort basis when locked or closed.</string>
 
     <!-- Brand mark accessibility -->
     <string name="cd_brand_mark">AegisVault geometric emblem</string>
@@ -54,11 +54,14 @@
     <string name="create_vault_strength_strong">Long multi-word passphrase.</string>
     <string name="create_vault_mismatch">Passphrases do not match.</string>
     <string name="create_vault_error_generic">Could not create the vault. Please try again.</string>
+    <string name="create_vault_already_exists">A vault already exists on this device. Unlock it instead of creating a new one.</string>
+    <string name="create_vault_interrupted_restart">Setup was cleared because you left the app or timed out. No vault was saved; please start again.</string>
 
     <!-- Recovery code display and verification -->
     <string name="recovery_display_eyebrow">RECOVERY CODE</string>
     <string name="recovery_display_headline">Write down your recovery code</string>
     <string name="recovery_display_body">This code is shown once and cannot be copied to the clipboard. Store it separately from your device.</string>
+    <string name="recovery_leave_restarts_warning">Leaving the app, turning off the screen, or timing out before you finish verification wipes this setup and restarts from the beginning.</string>
     <string name="recovery_loss_warning">If both your passphrase and this recovery code are lost, the data cannot be recovered by anyone.</string>
     <string name="recovery_display_confirm">I have written it down</string>
     <string name="recovery_verify_eyebrow">CONFIRM BACKUP</string>
@@ -156,11 +159,11 @@
     <string name="dashboard_picker_unavailable">No document picker is available on this device.</string>
     <string name="dashboard_nav_section">Tools</string>
     <string name="dashboard_nav_note_editor">Note editor</string>
-    <string name="dashboard_nav_note_editor_sub">Placeholder screen for authoring notes</string>
+    <string name="dashboard_nav_note_editor_sub">Write and save encrypted notes in memory</string>
     <string name="dashboard_nav_item_viewer">Item viewer</string>
-    <string name="dashboard_nav_item_viewer_sub">Placeholder screen for viewing documents and images</string>
+    <string name="dashboard_nav_item_viewer_sub">View decrypted documents, images, and text in memory</string>
     <string name="dashboard_nav_backup">Backup and recovery</string>
-    <string name="dashboard_nav_backup_sub">Placeholder screen for offline backup workflows</string>
+    <string name="dashboard_nav_backup_sub">Create, verify, and manage recovery-only backups</string>
     <string name="dashboard_nav_settings">Security settings</string>
     <string name="dashboard_nav_settings_sub">Auto-lock, passphrase, and runtime status</string>
 
@@ -180,6 +183,8 @@
     <string name="import_summary_title">Import complete</string>
     <string name="import_summary_counts">Imported %1$d · Skipped or failed %2$d</string>
     <string name="import_original_warning">The original file still exists outside the vault and may be in cloud backups. AegisVault does not delete originals automatically.</string>
+    <string name="import_locked_while_picker_open">The vault locked while the file picker was open. Nothing was imported.</string>
+    <string name="vault_full_error">This vault is full. Delete unused items before adding or renaming entries.</string>
 
     <!-- Add bottom sheet -->
     <string name="add_sheet_title">Add to vault</string>
@@ -253,14 +258,86 @@
     <!-- Backup and recovery screen -->
     <string name="backup_title">Backup and recovery</string>
     <string name="backup_eyebrow">PORTABILITY</string>
-    <string name="backup_headline">Offline backup workflows</string>
-    <string name="backup_description">Android cloud backup and device-to-device transfer are disabled at the manifest level. Manual encrypted export and restore workflows will be implemented in a later step.</string>
-    <string name="backup_item_export_title">Export archive</string>
-    <string name="backup_item_export_body">Not yet implemented. Will produce an offline encrypted package chosen by the user.</string>
-    <string name="backup_item_restore_title">Restore from archive</string>
-    <string name="backup_item_restore_body">Not yet implemented. Verification failures will abort without partial state.</string>
+    <string name="backup_headline">Portable encrypted backup</string>
+    <string name="backup_description">Backups contain your vault ciphertexts and recovery envelope only. They do not include your passphrase envelope, so a backup can only be opened with your recovery code. Android cloud backup and device transfer remain disabled.</string>
     <string name="backup_item_autobackup_title">System backup exclusion</string>
     <string name="backup_item_autobackup_body">Active: allowBackup is false and extraction rules exclude all app domains.</string>
+    <string name="backup_create_title">Create encrypted backup</string>
+    <string name="backup_create_sub">Save a .aegisbackup file, then verify it completely before reporting success.</string>
+    <string name="backup_create_action">Create backup</string>
+    <string name="backup_create_progress_writing">Writing backup (%1$d of %2$d items)</string>
+    <string name="backup_create_progress_verifying">Verifying backup (%1$d of %2$d items)</string>
+    <string name="backup_create_success">Backup created and verified (%1$d items, %2$s).</string>
+    <string name="backup_create_cancelled">Backup cancelled. Any partial file was removed where supported.</string>
+    <string name="backup_create_failed_deleted">Backup failed and the partial file was deleted.</string>
+    <string name="backup_create_failed_manual_delete">Backup failed. Delete the incomplete .aegisbackup file from the location you chose.</string>
+    <string name="backup_create_failed_damaged">Backup stopped because one or more vault items are missing or damaged.</string>
+    <string name="backup_create_warning_note">Keep the app open while a backup runs. Locking the vault cancels the backup and deletes the partial file where supported.</string>
+
+    <string name="backup_test_title">Test restore</string>
+    <string name="backup_test_sub">Verify a .aegisbackup file with your recovery code without writing anything to this device.</string>
+    <string name="backup_test_action">Test a backup file</string>
+    <string name="backup_test_last_never">Last successful test: Not yet tested</string>
+    <string name="backup_test_last_date">Last successful test: %1$s</string>
+    <string name="backup_test_dialog_title">Verify backup with recovery code</string>
+    <string name="backup_test_dialog_body">Enter the recovery code for this backup. All hashes and encrypted files will be verified in memory. Nothing will be written to disk.</string>
+    <string name="backup_test_dialog_action">Run verification</string>
+    <string name="backup_test_progress">Verifying backup (%1$d of %2$d items)</string>
+    <string name="backup_test_success">Backup verified (%1$d items, created %2$s). Nothing was written.</string>
+    <string name="backup_test_wrong_code">Could not open the backup with that recovery code.</string>
+    <string name="backup_test_failed">Backup verification failed. Do not rely on this backup file.</string>
+
+    <string name="backup_rotate_title">New recovery code</string>
+    <string name="backup_rotate_sub">Requires your passphrase. Generates a new code and envelope for the same vault key.</string>
+    <string name="backup_rotate_action">Generate new code</string>
+    <string name="backup_rotate_warning">Old backups still open with the old recovery code. Keep older codes if you still need older backups, or create a new backup afterward.</string>
+    <string name="backup_rotate_reauth_title">Confirm passphrase</string>
+    <string name="backup_rotate_reauth_body">Enter your current vault passphrase to generate a new recovery code. Old backups will still open with the old code.</string>
+    <string name="backup_rotate_reauth_error">Incorrect passphrase. No recovery code was changed.</string>
+    <string name="backup_rotate_display_title">Save your new recovery code</string>
+    <string name="backup_rotate_display_body">Write down these 9 groups in order. This code will not be shown again, and there is no copy button.</string>
+    <string name="backup_rotate_verify_title">Confirm 3 groups</string>
+    <string name="backup_rotate_verify_body">Type back the requested groups from your new recovery code to finish.</string>
+    <string name="backup_rotate_verify_error">One or more groups did not match. Check what you wrote down and try again.</string>
+    <string name="backup_rotate_success">Recovery code replaced. Create a new backup if you want future backups to use the new code.</string>
+    <string name="backup_picker_unavailable">No system file picker is available on this device.</string>
+    <string name="backup_freshness_note">The backup date shows how old this backup is. This app cannot know whether a newer backup exists.</string>
+
+    <!-- Welcome restore button and Restore screen -->
+    <string name="welcome_restore_backup">Restore from backup</string>
+    <string name="restore_title">Restore vault</string>
+    <string name="restore_eyebrow">RECOVERY</string>
+    <string name="restore_headline">Restore from encrypted backup</string>
+    <string name="restore_description">Pick a .aegisbackup file and unlock it with its recovery code. Every hash and file is verified before the vault is moved into place.</string>
+    <string name="restore_exists_title">Existing vault detected</string>
+    <string name="restore_exists_body">A vault already exists on this device. AegisVault never overwrites an existing vault during restore. Remove or replace the existing vault outside this screen only after verifying you have what you need.</string>
+    <string name="restore_pick_file">Choose backup file</string>
+    <string name="restore_change_file">Choose a different file</string>
+    <string name="restore_file_selected">Backup file selected</string>
+    <string name="restore_recovery_label">Recovery code (9 groups of 4)</string>
+    <string name="restore_inspect_action">Open backup details</string>
+    <string name="restore_review_title">Review backup before restoring</string>
+    <string name="restore_review_date">Backup created: %1$s</string>
+    <string name="restore_review_items_one">Contains 1 item</string>
+    <string name="restore_review_items_many">Contains %1$d items</string>
+    <string name="restore_continue_passphrase">Continue to set passphrase</string>
+    <string name="restore_passphrase_title">Set a new passphrase</string>
+    <string name="restore_passphrase_body">Backups do not contain your old passphrase. Choose a new passphrase of at least 12 characters (5 or more random words recommended).</string>
+    <string name="restore_start_action">Verify and restore vault</string>
+    <string name="restore_in_progress">Verifying and restoring (%1$d of %2$d items)</string>
+    <string name="restore_success_title">Vault restored</string>
+    <string name="restore_success_body">All items passed hash and full decryption verification. Unlock the vault with your new passphrase.</string>
+    <string name="restore_go_unlock">Go to unlock</string>
+    <string name="restore_error_wrong_code">Could not open the backup with that recovery code.</string>
+    <string name="restore_error_corrupt">The backup file is invalid, tampered, truncated, has extra trailing data, or contains duplicate entries. Nothing was restored.</string>
+    <string name="restore_error_exists">A vault already exists on this device. Restore stopped without modifying anything.</string>
+    <string name="restore_error_low_storage">Not enough storage space to stage and verify this backup. Nothing was restored.</string>
+    <string name="restore_error_passphrase_short">Passphrase must be at least 12 characters.</string>
+    <string name="restore_error_passphrase_common">This passphrase is too common. Choose a longer unique passphrase.</string>
+    <string name="restore_error_passphrase_mismatch">Passphrases do not match.</string>
+    <string name="restore_error_io">Could not complete restore. Any temporary staging files were deleted.</string>
+    <string name="restore_back">Back</string>
+    <string name="backup_generic_error">Operation failed. No incomplete data was kept.</string>
 
     <!-- Security settings screen -->
     <string name="settings_title">Security settings</string>

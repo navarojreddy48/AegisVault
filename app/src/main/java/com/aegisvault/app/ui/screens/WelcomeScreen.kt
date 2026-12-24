@@ -39,6 +39,7 @@ import com.aegisvault.app.ui.components.OfflineBadge
 fun WelcomeScreen(
   onCreateVaultClick: () -> Unit,
   onUnlockClick: () -> Unit,
+  onRestoreBackupClick: () -> Unit,
 ) {
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -126,6 +127,24 @@ fun WelcomeScreen(
           ) {
             Text(
               text = stringResource(R.string.welcome_unlock_vault),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
+
+          OutlinedButton(
+            onClick = onRestoreBackupClick,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 52.dp)
+              .testTag("welcome_restore_backup_button"),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(
+              contentColor = MaterialTheme.colorScheme.secondary,
+            ),
+          ) {
+            Text(
+              text = stringResource(R.string.welcome_restore_backup),
               style = MaterialTheme.typography.labelLarge,
             )
           }

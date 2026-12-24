@@ -1,46 +1,111 @@
 package com.aegisvault.app.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DetailRow
 import com.aegisvault.app.ui.components.EyebrowLabel
-import com.aegisvault.app.ui.components.InterfaceScaffoldNotice
 import com.aegisvault.app.ui.components.SectionCard
+import com.aegisvault.app.ui.viewmodel.BackupRecoveryUiState
+import com.aegisvault.app.ui.viewmodel.RotateRecoveryStep
+import com.aegisvault.app.ui.viewmodel.TestRestoreStep
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun BackupRecoveryScreen(
+  uiState: BackupRecoveryUiState,
   onNavigateBack: () -> Unit,
   onLockVault: () -> Unit,
+  onCreateBackupClick: () -> Unit,
+  onCancelBackupClick: () -> Unit,
+  onTestRestoreClick: () -> Unit,
+  onTestRecoveryInputChange: (String) -> Unit,
+  onToggleShowTestRecovery: () -> Unit,
+  onSubmitTestRestore: () -> Unit,
+  onDismissTestRestoreDialog: () -> Unit,
+  onRotateRecoveryClick: () -> Unit,
+  onRotatePassphraseChange: (String) -> Unit,
+  onToggleShowRotatePassphrase: () -> Unit,
+  onSubmitRotateReauth: () -> Unit,
+  onProceedToRotateVerify: () -> Unit,
+  onReturnToRotateDisplay: () -> Unit,
+  onRotateChallengeChange: (Int, String) -> Unit,
+  onVerifyRotateAndFinish: () -> Unit,
+  onDismissRotateDialog: () -> Unit,
 ) {
+  val dateFormatter = remember {
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
+  }
+  val blockBack = uiState.rotateStep == RotateRecoveryStep.DISPLAY_CODE ||
+    uiState.rotateStep == RotateRecoveryStep.VERIFY_GROUPS
+
+  BackHandler(enabled = blockBack) { /* User must confirm 3 groups before dismissing new recovery code. */ }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
         title = stringResource(R.string.backup_title),
-        onNavigateBack = onNavigateBack,
+        onNavigateBack = if (blockBack || uiState.isCreatingBackup) null else onNavigateBack,
         onLockClick = onLockVault,
       )
     },
@@ -53,7 +118,7 @@ fun BackupRecoveryScreen(
     ) {
       Column(
         modifier = Modifier
-          .widthIn(max = 600.dp)
+          .widthIn(max = 640.dp)
           .fillMaxSize()
           .verticalScroll(rememberScrollState())
           .padding(horizontal = 24.dp, vertical = 24.dp),
@@ -74,28 +139,633 @@ fun BackupRecoveryScreen(
           )
         }
 
+        // 1. Create encrypted backup
+        SectionCard {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Backup,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = stringResource(R.string.backup_create_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.backup_create_sub),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            if (uiState.isCreatingBackup) {
+              val progress = uiState.backupProgress
+              val total = progress?.totalObjects ?: 0
+              val done = progress?.completedObjects ?: 0
+              val label = if (progress?.isVerifying == true) {
+                stringResource(R.string.backup_create_progress_verifying, done, total)
+              } else {
+                stringResource(R.string.backup_create_progress_writing, done, total)
+              }
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (total > 0) {
+                  LinearProgressIndicator(
+                    progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.secondary,
+                  )
+                } else {
+                  LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.secondary,
+                  )
+                }
+                Text(
+                  text = stringResource(R.string.backup_create_warning_note),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                  onClick = onCancelBackupClick,
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("backup_cancel_button"),
+                ) {
+                  Text(text = stringResource(R.string.action_cancel))
+                }
+              }
+            } else {
+              uiState.backupStatusRes?.let { statusRes ->
+                val text = if (!uiState.backupStatusIsError && uiState.backupPreview != null) {
+                  stringResource(
+                    statusRes,
+                    uiState.backupPreview.itemCount,
+                    dateFormatter.format(Date(uiState.backupPreview.createdAtEpochMs)),
+                  )
+                } else {
+                  stringResource(statusRes)
+                }
+                StatusBanner(text = text, isError = uiState.backupStatusIsError)
+              }
+
+              Button(
+                onClick = onCreateBackupClick,
+                enabled = uiState.testRestoreStep == TestRestoreStep.NONE,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .testTag("backup_create_button"),
+                shape = MaterialTheme.shapes.medium,
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.Backup,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = stringResource(R.string.backup_create_action))
+              }
+            }
+          }
+        }
+
+        // 2. Test restore (writes nothing)
+        SectionCard {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Outlined.FactCheck,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = stringResource(R.string.backup_test_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.backup_test_sub),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            val lastDateText = uiState.lastTestRestoreEpochMs?.let { ts ->
+              stringResource(R.string.backup_test_last_date, dateFormatter.format(Date(ts)))
+            } ?: stringResource(R.string.backup_test_last_never)
+            Text(
+              text = lastDateText,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.testTag("backup_last_test_date"),
+            )
+
+            if (uiState.testRestoreSucceeded && uiState.testRestorePreview != null) {
+              StatusBanner(
+                text = stringResource(
+                  R.string.backup_test_success,
+                  uiState.testRestorePreview.itemCount,
+                  dateFormatter.format(Date(uiState.testRestorePreview.createdAtEpochMs)),
+                ),
+                isError = false,
+              )
+              Text(
+                text = stringResource(R.string.backup_freshness_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            OutlinedButton(
+              onClick = onTestRestoreClick,
+              enabled = !uiState.isCreatingBackup,
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("backup_test_restore_button"),
+              shape = MaterialTheme.shapes.medium,
+            ) {
+              Text(text = stringResource(R.string.backup_test_action))
+            }
+          }
+        }
+
+        // 3. New recovery code (passphrase required)
+        SectionCard {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Key,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = stringResource(R.string.backup_rotate_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.backup_rotate_sub),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            Surface(
+              modifier = Modifier.fillMaxWidth(),
+              shape = MaterialTheme.shapes.small,
+              color = MaterialTheme.colorScheme.errorContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+            ) {
+              Row(
+                modifier = Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.WarningAmber,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onErrorContainer,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = stringResource(R.string.backup_rotate_warning),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+              }
+            }
+
+            if (uiState.rotateSuccessMessage) {
+              StatusBanner(
+                text = stringResource(R.string.backup_rotate_success),
+                isError = false,
+              )
+            }
+
+            OutlinedButton(
+              onClick = onRotateRecoveryClick,
+              enabled = !uiState.isCreatingBackup,
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("backup_rotate_recovery_button"),
+              shape = MaterialTheme.shapes.medium,
+            ) {
+              Text(text = stringResource(R.string.backup_rotate_action))
+            }
+          }
+        }
+
         SectionCard {
           DetailRow(
             icon = Icons.Outlined.CloudOff,
             title = stringResource(R.string.backup_item_autobackup_title),
             subtitle = stringResource(R.string.backup_item_autobackup_body),
-            showDivider = true,
-          )
-          DetailRow(
-            icon = Icons.Outlined.FileUpload,
-            title = stringResource(R.string.backup_item_export_title),
-            subtitle = stringResource(R.string.backup_item_export_body),
-            showDivider = true,
-          )
-          DetailRow(
-            icon = Icons.Outlined.FileDownload,
-            title = stringResource(R.string.backup_item_restore_title),
-            subtitle = stringResource(R.string.backup_item_restore_body),
             showDivider = false,
           )
         }
+      }
+    }
+  }
 
-        InterfaceScaffoldNotice()
+  // Test restore dialog
+  if (uiState.testRestoreStep != TestRestoreStep.NONE) {
+    val isVerifying = uiState.testRestoreStep == TestRestoreStep.VERIFYING
+    AlertDialog(
+      onDismissRequest = onDismissTestRestoreDialog,
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = {
+        Text(
+          text = stringResource(R.string.backup_test_dialog_title),
+          style = MaterialTheme.typography.titleLarge,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          if (isVerifying) {
+            val progress = uiState.testRestoreProgress
+            Text(
+              text = stringResource(
+                R.string.backup_test_progress,
+                progress?.completedObjects ?: 0,
+                progress?.totalObjects ?: 0,
+              ),
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+          } else {
+            Text(
+              text = stringResource(R.string.backup_test_dialog_body),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+              value = uiState.testRecoveryInput,
+              onValueChange = onTestRecoveryInputChange,
+              singleLine = false,
+              maxLines = 2,
+              label = { Text(stringResource(R.string.restore_recovery_label)) },
+              visualTransformation = if (uiState.showTestRecoveryInput) {
+                VisualTransformation.None
+              } else {
+                PasswordVisualTransformation()
+              },
+              keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+                capitalization = KeyboardCapitalization.Characters,
+              ),
+              trailingIcon = {
+                IconButton(onClick = onToggleShowTestRecovery) {
+                  Icon(
+                    imageVector = if (uiState.showTestRecoveryInput) {
+                      Icons.Outlined.VisibilityOff
+                    } else {
+                      Icons.Outlined.Visibility
+                    },
+                    contentDescription = stringResource(
+                      if (uiState.showTestRecoveryInput) R.string.action_hide_passphrase else R.string.action_show_passphrase,
+                    ),
+                  )
+                }
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("test_restore_recovery_input"),
+            )
+            uiState.testRestoreErrorRes?.let { errRes ->
+              Text(
+                text = stringResource(errRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+              )
+            }
+          }
+        }
+      },
+      confirmButton = {
+        if (!isVerifying) {
+          Button(
+            onClick = onSubmitTestRestore,
+            enabled = uiState.testRecoveryInput.isNotBlank(),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("test_restore_submit_button"),
+          ) {
+            Text(text = stringResource(R.string.backup_test_dialog_action))
+          }
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = onDismissTestRestoreDialog,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(text = stringResource(R.string.action_cancel))
+        }
+      },
+    )
+  }
+
+  // Rotate recovery code dialogs
+  when (uiState.rotateStep) {
+    RotateRecoveryStep.NONE -> Unit
+
+    RotateRecoveryStep.REAUTH -> {
+      AlertDialog(
+        onDismissRequest = onDismissRotateDialog,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.backup_rotate_reauth_title)) },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              text = stringResource(R.string.backup_rotate_reauth_body),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+              value = uiState.rotatePassphraseInput,
+              onValueChange = onRotatePassphraseChange,
+              enabled = !uiState.isRotating,
+              singleLine = true,
+              label = { Text(stringResource(R.string.unlock_passphrase_label)) },
+              visualTransformation = if (uiState.showRotatePassphrase) {
+                VisualTransformation.None
+              } else {
+                PasswordVisualTransformation()
+              },
+              keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+              ),
+              trailingIcon = {
+                IconButton(onClick = onToggleShowRotatePassphrase) {
+                  Icon(
+                    imageVector = if (uiState.showRotatePassphrase) {
+                      Icons.Outlined.VisibilityOff
+                    } else {
+                      Icons.Outlined.Visibility
+                    },
+                    contentDescription = stringResource(
+                      if (uiState.showRotatePassphrase) R.string.action_hide_passphrase else R.string.action_show_passphrase,
+                    ),
+                  )
+                }
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rotate_recovery_passphrase_input"),
+            )
+            uiState.rotateErrorRes?.let { errRes ->
+              Text(
+                text = stringResource(errRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+              )
+            }
+          }
+        },
+        confirmButton = {
+          Button(
+            onClick = onSubmitRotateReauth,
+            enabled = !uiState.isRotating && uiState.rotatePassphraseInput.isNotEmpty(),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("rotate_recovery_reauth_submit"),
+          ) {
+            if (uiState.isRotating) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimary,
+              )
+            } else {
+              Text(text = stringResource(R.string.backup_rotate_action))
+            }
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = onDismissRotateDialog,
+            enabled = !uiState.isRotating,
+            modifier = Modifier.heightIn(min = 48.dp),
+          ) {
+            Text(text = stringResource(R.string.action_cancel))
+          }
+        },
+      )
+    }
+
+    RotateRecoveryStep.DISPLAY_CODE -> {
+      AlertDialog(
+        onDismissRequest = {},
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.backup_rotate_display_title)) },
+        text = {
+          DisableSelection {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+              Text(
+                text = stringResource(R.string.backup_rotate_display_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              // 9 groups of 4 displayed without SelectionContainer or Copy button.
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                uiState.newRecoveryGroups.chunked(3).forEachIndexed { rowIdx, row ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    row.forEachIndexed { colIdx, group ->
+                      val num = rowIdx * 3 + colIdx + 1
+                      Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                      ) {
+                        Column(
+                          modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                          horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                          Text(
+                            text = num.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                          Text(
+                            text = group,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                              fontFamily = MaterialTheme.typography.labelMedium.fontFamily,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              Text(
+                text = stringResource(R.string.backup_rotate_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+              )
+            }
+          }
+        },
+        confirmButton = {
+          Button(
+            onClick = onProceedToRotateVerify,
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("rotate_recovery_written_down_button"),
+          ) {
+            Text(text = stringResource(R.string.recovery_display_confirm))
+          }
+        },
+      )
+    }
+
+    RotateRecoveryStep.VERIFY_GROUPS -> {
+      AlertDialog(
+        onDismissRequest = {},
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.backup_rotate_verify_title)) },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              text = stringResource(R.string.backup_rotate_verify_body),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            uiState.challengeGroupIndices.forEachIndexed { pos, groupIdx ->
+              OutlinedTextField(
+                value = uiState.challengeInputs.getOrElse(pos) { "" },
+                onValueChange = { onRotateChallengeChange(pos, it) },
+                singleLine = true,
+                label = { Text(stringResource(R.string.recovery_verify_group_label, groupIdx + 1)) },
+                keyboardOptions = KeyboardOptions(
+                  keyboardType = KeyboardType.Password,
+                  autoCorrectEnabled = false,
+                  capitalization = KeyboardCapitalization.Characters,
+                ),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("rotate_recovery_verify_input_$pos"),
+              )
+            }
+            uiState.rotateErrorRes?.let { errRes ->
+              Text(
+                text = stringResource(errRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+              )
+            }
+          }
+        },
+        confirmButton = {
+          Button(
+            onClick = onVerifyRotateAndFinish,
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("rotate_recovery_verify_submit"),
+          ) {
+            Text(text = stringResource(R.string.unlock_recovery_submit))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = onReturnToRotateDisplay,
+            modifier = Modifier.heightIn(min = 48.dp),
+          ) {
+            Text(text = stringResource(R.string.recovery_verify_show_again))
+          }
+        },
+      )
+    }
+  }
+}
+
+@Composable
+private fun StatusBanner(text: String, isError: Boolean) {
+  Surface(
+    modifier = Modifier.fillMaxWidth(),
+    shape = MaterialTheme.shapes.small,
+    color = if (isError) {
+      MaterialTheme.colorScheme.errorContainer
+    } else {
+      MaterialTheme.colorScheme.secondaryContainer
+    },
+  ) {
+    Row(
+      modifier = Modifier.padding(12.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.Top,
+    ) {
+      Icon(
+        imageVector = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+        contentDescription = null,
+        tint = if (isError) {
+          MaterialTheme.colorScheme.onErrorContainer
+        } else {
+          MaterialTheme.colorScheme.onSecondaryContainer
+        },
+        modifier = Modifier.size(18.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.surface.copy(alpha = 0f))
+        Text(
+          text = text,
+          style = MaterialTheme.typography.bodySmall,
+          color = if (isError) {
+            MaterialTheme.colorScheme.onErrorContainer
+          } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+          },
+        )
       }
     }
   }

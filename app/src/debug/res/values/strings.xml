@@ -8,7 +8,7 @@
     <string name="debug_self_test_run">Run self-test</string>
     <string name="debug_self_test_rerun">Run self-test again</string>
     <string name="debug_self_test_running">Running checks</string>
-    <string name="debug_self_test_summary_pass">All 18 checks passed</string>
+    <string name="debug_self_test_summary_pass">All 23 checks passed</string>
     <string name="debug_self_test_summary_fail">One or more checks failed</string>
     <string name="debug_self_test_argon2_time_label">Argon2id derivation time</string>
     <string name="debug_self_test_argon2_params">65536 KiB, 3 iterations, 4 lanes</string>
@@ -33,4 +33,9 @@
     <string name="debug_check_16_title">16. Import and decrypt round trip</string>
     <string name="debug_check_17_title">17. Interrupted import consistency</string>
     <string name="debug_check_18_title">18. Private storage plaintext leak scan</string>
+    <string name="debug_check_19_title">19. Backup and restore round trip</string>
+    <string name="debug_check_20_title">20. Backup wrong recovery code rejected</string>
+    <string name="debug_check_21_title">21. Modified backup rejected</string>
+    <string name="debug_check_22_title">22. Truncated and extended backup rejected</string>
+    <string name="debug_check_23_title">23. Duplicate object ID backup rejected</string>
 </resources>
