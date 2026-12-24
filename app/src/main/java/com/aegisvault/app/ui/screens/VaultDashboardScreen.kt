@@ -61,6 +61,7 @@ import com.aegisvault.app.ui.components.GlassCard
 import com.aegisvault.app.ui.components.GlassIconTile
 import com.aegisvault.app.ui.components.GlassTextField
 import com.aegisvault.app.ui.components.RenameItemDialog
+import com.aegisvault.app.ui.components.ShareGrantActiveBanner
 import com.aegisvault.app.ui.components.VaultItemRowCard
 import com.aegisvault.app.ui.components.aegisGlassBorderStroke
 import com.aegisvault.app.ui.model.VaultCategory
@@ -83,6 +84,9 @@ fun VaultDashboardScreen(
   importLockedNotice: Boolean = false,
   onDismissImportLockedNotice: () -> Unit = {},
   recoveryWithoutPassphraseNotice: Boolean = false,
+  shareGrantActive: Boolean = false,
+  onStopSharing: () -> Unit = {},
+  onShareItem: (DashboardVaultItem) -> Unit = {},
   onSearchQueryChange: (String) -> Unit,
   onClearSearch: () -> Unit,
   onOpenCategory: (VaultCategory) -> Unit,
@@ -220,6 +224,12 @@ fun VaultDashboardScreen(
           }
 
           // 2. Existing notices
+          if (shareGrantActive) {
+            item(key = "share_active_banner") {
+              ShareGrantActiveBanner(onStopSharing = onStopSharing)
+            }
+          }
+
           if (recoveryWithoutPassphraseNotice) {
             item(key = "recovery_without_passphrase_notice") {
               Surface(
@@ -481,6 +491,7 @@ fun VaultDashboardScreen(
                       },
                       onRenameClick = { onRequestRename(item) },
                       onDeleteClick = { onRequestDelete(item) },
+                      onShareClick = if (!item.isDamaged) ({ onShareItem(item) }) else null,
                     )
                   }
                 }

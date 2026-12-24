@@ -100,6 +100,7 @@ fun CategoryScreen(
   onDamagedItemClick: (DashboardVaultItem) -> Unit,
   onDismissDamagedDialog: () -> Unit,
   onOpenItem: (DashboardVaultItem) -> Unit,
+  onShareItem: (DashboardVaultItem) -> Unit = {},
   onLockVault: () -> Unit,
 ) {
   var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -402,6 +403,7 @@ fun CategoryScreen(
                     },
                     onRenameClick = { onRequestRename(item) },
                     onDeleteClick = { onRequestDelete(item) },
+                    onShareClick = if (!item.isDamaged) ({ onShareItem(item) }) else null,
                   )
                 }
               }

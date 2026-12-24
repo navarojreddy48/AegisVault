@@ -57,6 +57,12 @@ object FileSignatureValidator {
     "3gp1", "3gp2", "3gp3", "3gp4", "3gp5", "3gp6", "3gp7", "3gp8", "3gp9",
     "3g2a", "3g2b", "3g2c", "3ge6", "3ge7", "3gg6", "3gr6", "3gs6",
   )
+  private val ISO_BMFF_VIDEO_TYPES = setOf(
+    SupportedImportType.MP4,
+    SupportedImportType.MOV,
+    SupportedImportType.THREE_GP,
+  )
+  private val ISO_BMFF_VIDEO_MIME_TYPES = ISO_BMFF_VIDEO_TYPES.map { it.mimeType }.toSet()
 
   // Common disallowed binary headers to prevent spoofing plain text.
   private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
@@ -90,10 +96,16 @@ object FileSignatureValidator {
 
     val detectedBinary = detectBinarySignature(prefix, len)
     if (detectedBinary != null) {
-      // Reject if the source explicitly declared a different allowed MIME type.
+      // Reject if the source explicitly declared an incompatible MIME type.
+      // MP4, MOV, and 3GP share one ISO BMFF container format, so accept any of those
+      // three reported types when the content is detected as any of the three, and
+      // store the detected type.
+      val compatibleIsoBmffVideo =
+        detectedBinary in ISO_BMFF_VIDEO_TYPES && normalizedMime in ISO_BMFF_VIDEO_MIME_TYPES
       if (normalizedMime != null &&
         normalizedMime != "application/octet-stream" &&
-        normalizedMime != detectedBinary.mimeType
+        normalizedMime != detectedBinary.mimeType &&
+        !compatibleIsoBmffVideo
       ) {
         return null
       }

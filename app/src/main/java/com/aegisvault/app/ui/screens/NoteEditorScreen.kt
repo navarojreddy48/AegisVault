@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +95,7 @@ fun NoteEditorScreen(
   onDismissLeaveFailedDialog: () -> Unit,
   onLockVault: () -> Unit,
   onRequestExport: () -> Unit,
+  onRequestShare: () -> Unit = {},
   onContinueExportWarning: () -> Unit,
   onExportPassphraseChange: (String) -> Unit,
   onToggleExportPassphraseVisibility: () -> Unit,
@@ -118,7 +120,7 @@ fun NoteEditorScreen(
           onLockClick = onLockVault,
           compactLockIcon = true,
           extraActions = {
-            if (uiState.savedMetadata != null || uiState.canRestoreOpenedVersion) {
+            if (uiState.savedMetadata != null || uiState.hasContent || uiState.canRestoreOpenedVersion) {
               Box {
                 IconButton(
                   onClick = { menuExpanded = true },
@@ -144,6 +146,17 @@ fun NoteEditorScreen(
                         onRequestRestoreOpenedVersion()
                       },
                       modifier = Modifier.testTag("note_menu_restore_opened"),
+                    )
+                  }
+                  if (uiState.savedMetadata != null || uiState.hasContent) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.share_action)) },
+                      leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onRequestShare()
+                      },
+                      modifier = Modifier.testTag("note_menu_share"),
                     )
                   }
                   if (uiState.savedMetadata != null) {

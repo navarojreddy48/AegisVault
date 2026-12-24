@@ -330,12 +330,39 @@ class VideoAndBugFixesTest {
     webm.copyOf(8).let { assertNull(FileSignatureValidator.verify(it, it.size, "video/webm")) }
     ebmlHeader("webm").copyOf(12).let { assertNull(FileSignatureValidator.verify(it, it.size, null)) }
 
-    // Reject wrong reported MIME types
+    // Cross-reported ISO BMFF video MIME types are accepted and normalized to the detected type
+    assertEquals(SupportedImportType.MOV, FileSignatureValidator.verify(mov, mov.size, "video/mp4"))
+    assertEquals(SupportedImportType.MOV, FileSignatureValidator.verify(mov, mov.size, "video/3gpp"))
+    assertEquals(SupportedImportType.THREE_GP, FileSignatureValidator.verify(threeGp, threeGp.size, "video/mp4"))
+    assertEquals(SupportedImportType.THREE_GP, FileSignatureValidator.verify(threeGp, threeGp.size, "video/quicktime"))
+    assertEquals(SupportedImportType.MP4, FileSignatureValidator.verify(mp4, mp4.size, "video/quicktime"))
+    assertEquals(SupportedImportType.MP4, FileSignatureValidator.verify(mp4, mp4.size, "video/3gpp"))
+
+    // Normal .mp4 reported as video/mp4 with major brand isom or mp42 and compatible brand 3gp4
+    val mp4IsomWith3gp4 = ftypBox("isom", "isom", "3gp4")
+    val mp4V2With3gp4 = ftypBox("mp42", "mp42", "3gp4")
+    assertEquals(
+      SupportedImportType.THREE_GP,
+      FileSignatureValidator.verify(mp4IsomWith3gp4, mp4IsomWith3gp4.size, "video/mp4"),
+    )
+    assertEquals(
+      SupportedImportType.THREE_GP,
+      FileSignatureValidator.verify(mp4V2With3gp4, mp4V2With3gp4.size, "video/mp4"),
+    )
+
+    // Still reject cross-container (WebM vs ISO BMFF) and non-video reported MIME types
     assertNull(FileSignatureValidator.verify(mp4, mp4.size, "video/webm"))
-    assertNull(FileSignatureValidator.verify(mp4, mp4.size, "image/jpeg"))
+    assertNull(FileSignatureValidator.verify(mov, mov.size, "video/webm"))
+    assertNull(FileSignatureValidator.verify(threeGp, threeGp.size, "video/webm"))
     assertNull(FileSignatureValidator.verify(webm, webm.size, "video/mp4"))
-    assertNull(FileSignatureValidator.verify(mov, mov.size, "video/mp4"))
-    assertNull(FileSignatureValidator.verify(threeGp, threeGp.size, "video/mp4"))
+    assertNull(FileSignatureValidator.verify(webm, webm.size, "video/quicktime"))
+    assertNull(FileSignatureValidator.verify(webm, webm.size, "video/3gpp"))
+    assertNull(FileSignatureValidator.verify(mp4, mp4.size, "image/jpeg"))
+    assertNull(FileSignatureValidator.verify(mp4, mp4.size, "audio/mp4"))
+    assertNull(FileSignatureValidator.verify(mp4, mp4.size, "application/pdf"))
+    assertNull(FileSignatureValidator.verify(mp4, mp4.size, "text/plain"))
+    assertNull(FileSignatureValidator.verify(webm, webm.size, "image/png"))
+    assertNull(FileSignatureValidator.verify(webm, webm.size, "audio/webm"))
     byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A).let {
       assertNull(FileSignatureValidator.verify(it, it.size, "video/mp4"))
     }

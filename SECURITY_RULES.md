@@ -15,4 +15,4 @@ Re-read this file before every code, dependency, resource, or configuration chan
 11. Keep separate wrong-passphrase delay trackers per vault; switching vaults or screens must never reset a delay.
 12. Before any Android Keystore operation during restore, compare the backup's vault ID with every installed vault and refuse if one matches regardless of type or folder. Never convert a Fortress backup to Standard when a Standard vault already exists.
 13. Neither vault is hidden; the vault chooser must clearly state that the list is visible to anyone who opens the app. Never check whether the second vault's passphrase matches the first vault's passphrase.
-
+14. Sharing hands over one fully verified item from memory for at most 5 minutes through a non-exported, read-only `ContentProvider` (`ShareGrantStore` / `SharedItemProvider`). This is the only case in which plaintext may stay in memory after the vault locks; keys may never stay in memory after lock. No plaintext may be written to disk, cache, temp files, or `FileProvider`, and grants must be wiped on expiry, screen off, unlock, replacement, launch failure, or when the user taps "Stop sharing".

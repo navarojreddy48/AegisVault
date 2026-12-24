@@ -43,6 +43,9 @@ import com.aegisvault.app.debug.ROUTE_DEBUG_SELF_TEST
 import com.aegisvault.app.debug.registerDebugDestinations
 import com.aegisvault.app.navigation.AegisRoute
 import com.aegisvault.app.platform.WindowSecurityState
+import com.aegisvault.app.share.ShareGrantStore
+import com.aegisvault.app.share.ShareIntentLauncher
+import com.aegisvault.app.ui.components.ShareDialogsHost
 import com.aegisvault.app.ui.model.VaultCategory
 import com.aegisvault.app.ui.screens.AddVaultChoiceScreen
 import com.aegisvault.app.ui.screens.BackupRecoveryScreen
@@ -65,6 +68,7 @@ import com.aegisvault.app.ui.viewmodel.NoteEditorViewModel
 import com.aegisvault.app.ui.viewmodel.PassphraseUpdateViewModel
 import com.aegisvault.app.ui.viewmodel.RestoreVaultViewModel
 import com.aegisvault.app.ui.viewmodel.SecuritySettingsViewModel
+import com.aegisvault.app.ui.viewmodel.ShareFlowViewModel
 import com.aegisvault.app.ui.viewmodel.UnlockViewModel
 import com.aegisvault.app.ui.viewmodel.VaultDashboardViewModel
 import com.aegisvault.app.ui.viewmodel.WelcomeViewModel
@@ -152,7 +156,10 @@ fun AegisVaultApp(
   val noteEditorViewModel: NoteEditorViewModel = viewModel()
   val backupRecoveryViewModel: BackupRecoveryViewModel = viewModel()
   val securitySettingsViewModel: SecuritySettingsViewModel = viewModel()
+  val shareFlowViewModel: ShareFlowViewModel = viewModel()
   val sessionState by sessionManager.state.collectAsStateWithLifecycle()
+  val shareGrantActive by ShareGrantStore.isGrantActive.collectAsStateWithLifecycle()
+  val shareUiState by shareFlowViewModel.uiState.collectAsStateWithLifecycle()
 
   // Held strictly in process memory (retained in sessionHolder across config changes).
   // Never written to saved instance state or nav arguments.
@@ -185,12 +192,41 @@ fun AegisVaultApp(
   fun clearDecryptedState() {
     securitySettingsViewModel.clearSecrets()
     backupRecoveryViewModel.clearOnLock()
+    shareFlowViewModel.clearOnLock()
     dashboardViewModel.resetTransientState()
     itemViewerViewModel.clearAll()
     noteEditorViewModel.clearAll()
     sessionHolder.clearInMemorySelection()
     setViewerItemId(null)
     clearNoteSession()
+  }
+
+  fun startShareFlow(
+    item: VaultItemMetadata,
+    repo: VaultRepository,
+    session: VaultSession,
+    onFlowFinished: (() -> Unit)? = null,
+  ) {
+    // Pause any playing video immediately when Share is tapped.
+    itemViewerViewModel.pauseVideo()
+    val slot = VaultSlot.fromDirName(repo.slotId) ?: sessionHolder.selectedVaultSlot.value ?: return
+    val label = context.getString(
+      if (session.securityMode == SecurityMode.HARDWARE_BOUND) {
+        R.string.vault_label_private
+      } else {
+        R.string.vault_label_everyday
+      },
+    )
+    val canOfferBiometric = ShareFlowViewModel.isBiometricShareAllowed(context, repo, session)
+    shareFlowViewModel.requestShare(
+      item = item,
+      repository = repo,
+      session = session,
+      backoffTracker = sessionHolder.backoffTrackerFor(slot),
+      vaultLabel = label,
+      canOfferBiometric = canOfferBiometric,
+      onFlowFinished = onFlowFinished,
+    )
   }
 
   val startRoute = remember(sessionHolder) {
@@ -274,7 +310,10 @@ fun AegisVaultApp(
     }
   }
 
-  DisposableEffect(itemViewerViewModel, noteEditorViewModel, dashboardViewModel) {
+  DisposableEffect(itemViewerViewModel, noteEditorViewModel, dashboardViewModel, sessionHolder) {
+    sessionHolder.onNonRotationStopPauseVideo = {
+      itemViewerViewModel.pauseVideo()
+    }
     itemViewerViewModel.onItemOpened = { objectIdHex, timestampMs ->
       dashboardViewModel.recordUsageInMemory(objectIdHex, timestampMs)
     }
@@ -282,6 +321,7 @@ fun AegisVaultApp(
       dashboardViewModel.moveUsageInMemory(oldId, newId, timestampMs)
     }
     onDispose {
+      sessionHolder.onNonRotationStopPauseVideo = null
       itemViewerViewModel.onItemOpened = null
       noteEditorViewModel.onNoteUsageUpdated = null
     }
@@ -754,6 +794,8 @@ fun AegisVaultApp(
         showSwitchVault = showSwitchVault,
         showAddAnotherVault = showAddAnotherVault,
         hasUnfinishedSetup = cleanupState.hasUnfinishedSetup || registrySnapshot.unfinishedSlots.isNotEmpty(),
+        shareGrantActive = shareGrantActive,
+        onStopSharing = { ShareGrantStore.endGrant(context) },
         showRemoveUnfinishedDialog = cleanupState.showRemoveUnfinishedDialog,
         removeUnfinishedError = cleanupState.removeUnfinishedError,
         onRequestRemoveUnfinishedSetup = { cleanupViewModel.requestRemoveUnfinishedSetup() },
@@ -916,6 +958,13 @@ fun AegisVaultApp(
         importLockedNotice = sessionState.importLockedWhilePickerOpen,
         onDismissImportLockedNotice = sessionManager::consumeImportLockedNotice,
         recoveryWithoutPassphraseNotice = sessionState.recoveryWithoutPassphraseNotice,
+        shareGrantActive = shareGrantActive,
+        onStopSharing = { ShareGrantStore.endGrant(context) },
+        onShareItem = { item ->
+          if (item.isDamaged) return@VaultDashboardScreen
+          val current = sessionManager.currentBinding() ?: return@VaultDashboardScreen
+          startShareFlow(item.metadata, current.repository, current.session)
+        },
         onSearchQueryChange = { value ->
           sessionManager.recordUserInteraction()
           dashboardViewModel.updateSearchQuery(value)
@@ -1103,6 +1152,11 @@ fun AegisVaultApp(
             navController.navigate(AegisRoute.ROUTE_ITEM_VIEWER) { launchSingleTop = true }
           }
         },
+        onShareItem = { item ->
+          if (item.isDamaged) return@CategoryScreen
+          val current = sessionManager.currentBinding() ?: return@CategoryScreen
+          startShareFlow(item.metadata, current.repository, current.session)
+        },
         onLockVault = { lockVault() },
       )
     }
@@ -1161,6 +1215,11 @@ fun AegisVaultApp(
           }
         },
         onRequestExport = itemViewerViewModel::requestExport,
+        onRequestShare = {
+          val item = uiState.item ?: return@ItemViewerScreen
+          val current = sessionManager.currentBinding() ?: return@ItemViewerScreen
+          startShareFlow(item, current.repository, current.session)
+        },
         onContinueExportWarning = itemViewerViewModel::proceedToExportReauth,
         onExportPassphraseChange = { value ->
           sessionManager.recordUserInteraction()
@@ -1320,6 +1379,24 @@ fun AegisVaultApp(
         onLockVault = { lockVault() },
         onRequestExport = {
           noteEditorViewModel.requestExport(originRepo, originSession)
+        },
+        onRequestShare = {
+          noteEditorViewModel.prepareForShare(originRepo, originSession) { savedItem ->
+            val current = sessionManager.currentBinding() ?: run {
+              noteEditorViewModel.resumeAutosaveAfterShare()
+              return@prepareForShare
+            }
+            if (current.repository !== originRepo || current.session !== originSession) {
+              noteEditorViewModel.resumeAutosaveAfterShare()
+              return@prepareForShare
+            }
+            startShareFlow(
+              item = savedItem,
+              repo = originRepo,
+              session = originSession,
+              onFlowFinished = { noteEditorViewModel.resumeAutosaveAfterShare() },
+            )
+          }
         },
         onContinueExportWarning = noteEditorViewModel::proceedToExportReauth,
         onExportPassphraseChange = { value ->
@@ -1555,4 +1632,43 @@ fun AegisVaultApp(
       canRenderProtectedContent = { sessionState.isUnlocked && sessionManager.currentBinding() != null },
     )
   }
+
+  ShareDialogsHost(
+    shareState = shareUiState,
+    onContinueFromWarning = {
+      sessionManager.recordUserInteraction()
+      shareFlowViewModel.proceedToReauth()
+    },
+    onPassphraseChange = { value ->
+      sessionManager.recordUserInteraction()
+      shareFlowViewModel.updatePassphrase(value)
+    },
+    onTogglePassphraseVisibility = shareFlowViewModel::togglePassphraseVisibility,
+    onSubmitPassphrase = {
+      val authority = ShareGrantStore.providerAuthority(context)
+      shareFlowViewModel.verifyPassphraseAndShare(
+        authority = authority,
+        context = context,
+      ) { grant ->
+        val uri = grant.uri ?: return@verifyPassphraseAndShare
+        if (!ShareIntentLauncher.launchShareChooser(context, uri, grant.mimeType)) {
+          shareFlowViewModel.showLaunchFailed()
+        }
+      }
+    },
+    onUseFingerprint = {
+      val authority = ShareGrantStore.providerAuthority(context)
+      shareFlowViewModel.startBiometricConfirmation(
+        context = context,
+        authority = authority,
+      ) { grant ->
+        val uri = grant.uri ?: return@startBiometricConfirmation
+        if (!ShareIntentLauncher.launchShareChooser(context, uri, grant.mimeType)) {
+          shareFlowViewModel.showLaunchFailed()
+        }
+      }
+    },
+    onDismiss = shareFlowViewModel::dismissDialog,
+    onDismissStatusMessage = shareFlowViewModel::dismissStatusMessage,
+  )
 }

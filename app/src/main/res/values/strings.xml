@@ -594,6 +594,27 @@
     <string name="note_editor_save_cd">Save note</string>
     <string name="note_editor_short_title">Note</string>
 
+    <!-- Share strings -->
+    <string name="share_action">Share</string>
+    <string name="share_warning_title">Share unencrypted copy?</string>
+    <string name="share_dialog_vault_note">Sharing from %1$s.</string>
+    <string name="share_warning_body">The app you choose will get an unencrypted copy. AegisVault can\'t protect or take back that copy. The share screen may show the file name or a preview, and it can be captured in a screenshot.</string>
+    <string name="share_warning_continue">Continue</string>
+    <string name="share_reauth_title">Confirm it\'s you</string>
+    <string name="share_reauth_body">Enter your passphrase to share this item.</string>
+    <string name="share_reauth_submit">Share</string>
+    <string name="share_reauth_use_fingerprint">Use fingerprint</string>
+    <string name="share_reauth_error">Incorrect passphrase. Sharing was stopped.</string>
+    <string name="share_biometric_prompt_title">Confirm sharing</string>
+    <string name="share_biometric_prompt_subtitle">Decrypt your Everyday vault key to approve sharing this item.</string>
+    <string name="share_biometric_unavailable">Fingerprint confirmation is unavailable right now. Enter your passphrase instead.</string>
+    <string name="share_biometric_failed">Fingerprint confirmation failed. Sharing was stopped.</string>
+    <string name="share_in_progress">Preparing decrypted file in memory…</string>
+    <string name="share_error_damaged">This item could not be verified or decrypted. Nothing was shared.</string>
+    <string name="share_error_launch_failed">No app could handle sharing this item. Sharing was stopped.</string>
+    <string name="share_active_banner_text">A file is available to the app you shared with</string>
+    <string name="share_stop_action">Stop sharing</string>
+
     <!-- Error generic -->
     <string name="error_generic">An unexpected error occurred. Operation stopped.</string>
 </resources>

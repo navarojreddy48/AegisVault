@@ -56,6 +56,7 @@ import com.aegisvault.app.ui.components.GlassButton
 import com.aegisvault.app.ui.components.GlassCard
 import com.aegisvault.app.ui.components.GlassTextField
 import com.aegisvault.app.ui.components.RemoveUnfinishedSetupDialog
+import com.aegisvault.app.ui.components.ShareGrantActiveBanner
 import com.aegisvault.app.ui.components.UnfinishedSetupCard
 import com.aegisvault.app.ui.theme.AegisGlassFillHigh
 import com.aegisvault.app.ui.viewmodel.UnlockErrorType
@@ -69,6 +70,8 @@ fun UnlockScreen(
   showSwitchVault: Boolean = false,
   showAddAnotherVault: Boolean = false,
   hasUnfinishedSetup: Boolean = false,
+  shareGrantActive: Boolean = false,
+  onStopSharing: () -> Unit = {},
   showRemoveUnfinishedDialog: Boolean = false,
   removeUnfinishedError: Boolean = false,
   onRequestRemoveUnfinishedSetup: () -> Unit = {},
@@ -121,6 +124,10 @@ fun UnlockScreen(
           AegisBrandMark(size = 92.dp)
 
           EyebrowLabel(text = stringResource(R.string.unlock_eyebrow))
+
+          if (shareGrantActive) {
+            ShareGrantActiveBanner(onStopSharing = onStopSharing)
+          }
 
           if (hasUnfinishedSetup) {
             UnfinishedSetupCard(

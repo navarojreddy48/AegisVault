@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ZoomOutMap
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -90,6 +91,7 @@ fun ItemViewerScreen(
   onSelectPdfPage: (Int) -> Unit,
   onEditNoteClick: () -> Unit,
   onRequestExport: () -> Unit,
+  onRequestShare: () -> Unit = {},
   onContinueExportWarning: () -> Unit,
   onExportPassphraseChange: (String) -> Unit,
   onToggleExportPassphraseVisibility: () -> Unit,
@@ -145,6 +147,18 @@ fun ItemViewerScreen(
                         menuExpanded = false
                         onEditNoteClick()
                       },
+                    )
+                  }
+                  if (uiState.content !is ViewerContent.Error) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.share_action)) },
+                      leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onPauseVideo()
+                        onRequestShare()
+                      },
+                      modifier = Modifier.testTag("viewer_share_action"),
                     )
                   }
                   DropdownMenuItem(

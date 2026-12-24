@@ -3,6 +3,7 @@ package com.aegisvault.app
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.aegisvault.app.share.ShareGrantStore
 import com.aegisvault.app.vault.AppPreferences
 import com.aegisvault.app.vault.UnlockBackoffTracker
 import com.aegisvault.app.vault.VaultBackupManager
@@ -93,7 +94,17 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
     pendingPostLockRoute = null
   }
 
+  @Volatile
+  var onNonRotationStopPauseVideo: (() -> Unit)? = null
+
+  fun notifyNonRotationStop() {
+    onNonRotationStopPauseVideo?.invoke()
+  }
+
   init {
+    sessionManager.setOnVaultUnlockedHook {
+      ShareGrantStore.endGrant(getApplication())
+    }
     val filesDir = application.filesDir
     viewModelScope.launch(Dispatchers.IO) {
       if (!restoreInProgressFlag.get()) {

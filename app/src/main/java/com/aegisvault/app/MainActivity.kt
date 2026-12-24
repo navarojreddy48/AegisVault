@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.aegisvault.app.platform.WindowSecurityPolicy
+import com.aegisvault.app.share.ShareGrantStore
 import com.aegisvault.app.ui.theme.AegisVaultTheme
 
 class MainActivity : ComponentActivity() {
@@ -21,6 +22,7 @@ class MainActivity : ComponentActivity() {
   private val screenOffReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+        ShareGrantStore.endGrant(context ?: this@MainActivity)
         sessionHolder.sessionManager.onScreenOff()
       }
     }
@@ -54,12 +56,14 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
+    ShareGrantStore.checkExpiry(this)
     sessionHolder.sessionManager.onAppForegrounded()
   }
 
   override fun onStop() {
     super.onStop()
     if (!isChangingConfigurations) {
+      sessionHolder.notifyNonRotationStop()
       sessionHolder.sessionManager.onAppBackgrounded()
     }
   }

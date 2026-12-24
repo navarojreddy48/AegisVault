@@ -976,6 +976,62 @@ class NoteEditorViewModel(
     _uiState.update { it.copy(export = ExportUiState(step = ExportDialogStep.WARNING)) }
   }
 
+  /**
+   * Saves unsaved note edits before opening the Share warning dialog, using the same save path as
+   * [requestExport]. Pauses autosave while sharing is in progress and stops if saving fails.
+   */
+  fun prepareForShare(
+    repository: VaultRepository? = null,
+    session: VaultSession? = null,
+    onReady: (VaultItemMetadata) -> Unit,
+  ) {
+    val state = _uiState.value
+    if (state.savedMetadata == null && !state.hasContent) return
+    val repo = repository ?: activeSaveRepo
+    val sess = session ?: activeSaveSession
+    exportPausedAutosave = true
+    cancelAutosaveTimers()
+
+    if (state.isDirty && state.hasContent && repo != null && sess != null && sess.isActive) {
+      saveNote(
+        repository = repo,
+        session = sess,
+        allowEmpty = false,
+        onFailed = {
+          exportPausedAutosave = false
+          _uiState.update {
+            it.copy(
+              export = ExportUiState(
+                step = ExportDialogStep.NONE,
+                statusMessageRes = R.string.note_editor_save_error,
+                statusIsError = true,
+              ),
+            )
+          }
+        },
+        onSaved = {
+          val saved = _uiState.value.savedMetadata
+          if (saved != null) {
+            onReady(saved)
+          } else {
+            exportPausedAutosave = false
+          }
+        },
+      )
+      return
+    }
+    val saved = _uiState.value.savedMetadata
+    if (saved == null) {
+      exportPausedAutosave = false
+      return
+    }
+    onReady(saved)
+  }
+
+  fun resumeAutosaveAfterShare() {
+    resumeAutosaveAfterExport()
+  }
+
   fun proceedToExportReauth() {
     _uiState.update { it.copy(export = ExportUiState(step = ExportDialogStep.REAUTH)) }
   }

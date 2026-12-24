@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
@@ -66,6 +67,7 @@ fun VaultItemRowCard(
   onClick: () -> Unit,
   onRenameClick: () -> Unit,
   onDeleteClick: () -> Unit,
+  onShareClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
@@ -182,6 +184,19 @@ fun VaultItemRowCard(
           containerColor = AegisDialogSurface,
           modifier = GlassDialogSurfaceModifier(MaterialTheme.shapes.medium),
         ) {
+          if (!item.isDamaged && onShareClick != null) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.share_action)) },
+              leadingIcon = {
+                Icon(imageVector = Icons.Outlined.Share, contentDescription = null)
+              },
+              onClick = {
+                menuExpanded = false
+                onShareClick()
+              },
+              modifier = Modifier.testTag("vault_item_share_${item.id}"),
+            )
+          }
           DropdownMenuItem(
             text = { Text(stringResource(R.string.dashboard_item_action_rename)) },
             leadingIcon = {

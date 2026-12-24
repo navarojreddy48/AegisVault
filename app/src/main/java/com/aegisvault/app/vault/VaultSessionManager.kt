@@ -72,6 +72,7 @@ class VaultSessionManager(
   private var pickerTimeoutJob: Job? = null
   private var beforeLockHook: ((VaultSession) -> Unit)? = null
   private var beforeLockHookWithRepository: ((VaultSession, VaultRepository?) -> Unit)? = null
+  private var onVaultUnlockedHook: (() -> Unit)? = null
   private var invokingBeforeLockHook: Boolean = false
   private var backupInProgress: Boolean = false
   private var videoPlaybackActive: Boolean = false
@@ -99,6 +100,12 @@ class VaultSessionManager(
   fun setBeforeLockHookWithRepository(hook: ((VaultSession, VaultRepository?) -> Unit)?) {
     synchronized(lockObj) {
       beforeLockHookWithRepository = hook
+    }
+  }
+
+  fun setOnVaultUnlockedHook(hook: (() -> Unit)?) {
+    synchronized(lockObj) {
+      onVaultUnlockedHook = hook
     }
   }
 
@@ -234,6 +241,8 @@ class VaultSessionManager(
     if (oldSession != null && oldSession !== session) {
       oldSession.lock()
     }
+    val unlockedHook = synchronized(lockObj) { onVaultUnlockedHook }
+    unlockedHook?.invoke()
     return true
   }
 

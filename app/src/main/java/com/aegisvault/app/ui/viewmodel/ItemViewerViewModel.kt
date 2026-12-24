@@ -405,6 +405,7 @@ class ItemViewerViewModel internal constructor(
 
   fun requestExport() {
     if (_uiState.value.item == null) return
+    pauseVideo()
     _uiState.update {
       it.copy(
         export = ExportUiState(step = ExportDialogStep.WARNING),
