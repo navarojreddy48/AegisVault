@@ -19,8 +19,10 @@ import com.aegisvault.app.vault.PassphraseValidator
 import com.aegisvault.app.vault.UnlockBackoffTracker
 import com.aegisvault.app.vault.VaultError
 import com.aegisvault.app.vault.VaultOperationResult
+import com.aegisvault.app.vault.VaultRegistry
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
+import com.aegisvault.app.vault.VaultSlot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -41,6 +43,8 @@ enum class CreateVaultStep {
 data class CreateVaultUiState(
   val step: CreateVaultStep = CreateVaultStep.ENTER_PASSPHRASE,
   val selectedMode: SecurityMode = SecurityMode.STANDARD,
+  val allowedModes: List<SecurityMode> = listOf(SecurityMode.STANDARD, SecurityMode.HARDWARE_BOUND),
+  val isAddingSecondVault: Boolean = false,
   val passphrase: String = "",
   val confirmPassphrase: String = "",
   val showPassphrase: Boolean = false,
@@ -60,6 +64,7 @@ enum class CreateVaultError {
   CREATE_FAILED,
   RECOVERY_VERIFY_MISMATCH,
   VAULT_ALREADY_EXISTS,
+  VAULT_TYPE_ALREADY_EXISTS,
   INTERRUPTED_RESTART,
   CREATED_LOCKED_AFTER_BACKGROUND,
   FORTRESS_UNAVAILABLE,
@@ -79,16 +84,43 @@ class CreateVaultViewModel : ViewModel() {
   @Volatile
   private var interruptedDuringCommit: Boolean = false
 
+  fun configureForAllowedModes(
+    allowedModes: List<SecurityMode>,
+    isSecondVault: Boolean,
+  ) {
+    val current = _uiState.value
+    if (current.isWorking || current.isCommitting || preparedVault != null) return
+    val sanitized = allowedModes.filter { it == SecurityMode.STANDARD || it == SecurityMode.HARDWARE_BOUND }.distinct()
+    val nextMode = when {
+      current.selectedMode in sanitized -> current.selectedMode
+      sanitized.isNotEmpty() -> sanitized.first()
+      else -> SecurityMode.HARDWARE_BOUND
+    }
+    _uiState.update {
+      it.copy(
+        allowedModes = sanitized,
+        isAddingSecondVault = isSecondVault,
+        selectedMode = nextMode,
+        errorType = if (sanitized.isEmpty()) CreateVaultError.VAULT_ALREADY_EXISTS else null,
+      )
+    }
+  }
+
   fun selectSecurityMode(mode: SecurityMode) {
     if (mode == SecurityMode.PASSPHRASE_ONLY) return
     val current = _uiState.value
     if (current.isWorking || current.step != CreateVaultStep.ENTER_PASSPHRASE) return
+    if (mode !in current.allowedModes) return
     _uiState.update { it.copy(selectedMode = mode, errorType = null) }
   }
 
   fun switchToStandardMode() {
     val current = _uiState.value
     if (current.isWorking || current.step != CreateVaultStep.ENTER_PASSPHRASE) return
+    if (SecurityMode.STANDARD !in current.allowedModes) {
+      _uiState.update { it.copy(errorType = CreateVaultError.VAULT_TYPE_ALREADY_EXISTS) }
+      return
+    }
     _uiState.update { it.copy(selectedMode = SecurityMode.STANDARD, errorType = null) }
   }
 
@@ -121,6 +153,18 @@ class CreateVaultViewModel : ViewModel() {
   ) {
     val state = _uiState.value
     if (state.isWorking) return
+    if (state.selectedMode !in state.allowedModes) {
+      _uiState.update {
+        it.copy(
+          errorType = if (state.allowedModes.isEmpty()) {
+            CreateVaultError.VAULT_ALREADY_EXISTS
+          } else {
+            CreateVaultError.VAULT_TYPE_ALREADY_EXISTS
+          },
+        )
+      }
+      return
+    }
 
     when (PassphraseValidator.validate(state.passphrase)) {
       PassphraseValidationResult.TooShort -> {
@@ -149,6 +193,8 @@ class CreateVaultViewModel : ViewModel() {
 
     val passChars = state.passphrase.toCharArray()
     val chosenMode = state.selectedMode
+    val preservedAllowed = state.allowedModes
+    val preservedSecond = state.isAddingSecondVault
     _uiState.update { it.copy(isWorking = true, errorType = null) }
 
     viewModelScope.launch {
@@ -171,6 +217,8 @@ class CreateVaultViewModel : ViewModel() {
             _uiState.value = CreateVaultUiState(
               step = CreateVaultStep.SHOW_RECOVERY_CODE,
               selectedMode = chosenMode,
+              allowedModes = preservedAllowed,
+              isAddingSecondVault = preservedSecond,
               recoveryGroups = groups,
               challengeGroupIndices = chosen,
               challengeInputs = listOf("", "", ""),
@@ -181,6 +229,7 @@ class CreateVaultViewModel : ViewModel() {
               VaultError.INVALID_PASSPHRASE -> CreateVaultError.TOO_SHORT
               VaultError.COMMON_PASSPHRASE -> CreateVaultError.COMMON_PASSWORD
               VaultError.VAULT_ALREADY_EXISTS -> CreateVaultError.VAULT_ALREADY_EXISTS
+              VaultError.VAULT_TYPE_ALREADY_EXISTS -> CreateVaultError.VAULT_TYPE_ALREADY_EXISTS
               VaultError.FORTRESS_HARDWARE_UNAVAILABLE -> CreateVaultError.FORTRESS_UNAVAILABLE
               VaultError.HARDWARE_KEY_TEMPORARY_ERROR -> CreateVaultError.FORTRESS_TEMPORARY_ERROR
               else -> CreateVaultError.CREATE_FAILED
@@ -295,6 +344,7 @@ class CreateVaultViewModel : ViewModel() {
               session = session,
               requireNewPassphrase = false,
               attemptEpoch = epoch,
+              repository = repository,
             )
             if (!started) {
               // Vault was written to disk and startSession already locked the session.
@@ -316,6 +366,7 @@ class CreateVaultViewModel : ViewModel() {
           val err = when {
             wasInterrupted -> CreateVaultError.INTERRUPTED_RESTART
             commitResult.error == VaultError.VAULT_ALREADY_EXISTS -> CreateVaultError.VAULT_ALREADY_EXISTS
+            commitResult.error == VaultError.VAULT_TYPE_ALREADY_EXISTS -> CreateVaultError.VAULT_TYPE_ALREADY_EXISTS
             else -> CreateVaultError.CREATE_FAILED
           }
           clearSensitiveState(lockPendingSession = true)
@@ -346,7 +397,13 @@ class CreateVaultViewModel : ViewModel() {
     MemoryWipe.zero(recoveryCodeChars)
     recoveryCodeChars = null
     createAttemptEpoch = null
-    _uiState.value = CreateVaultUiState(errorType = CreateVaultError.INTERRUPTED_RESTART)
+    val current = _uiState.value
+    _uiState.value = CreateVaultUiState(
+      selectedMode = current.allowedModes.firstOrNull() ?: current.selectedMode,
+      allowedModes = current.allowedModes,
+      isAddingSecondVault = current.isAddingSecondVault,
+      errorType = CreateVaultError.INTERRUPTED_RESTART,
+    )
   }
 
   /**
@@ -411,6 +468,8 @@ enum class UnlockErrorType {
 data class UnlockUiState(
   val mode: UnlockMode = UnlockMode.PASSPHRASE,
   val vaultSecurityMode: SecurityMode = SecurityMode.STANDARD,
+  val vaultSlotId: String? = null,
+  val vaultDamaged: Boolean = false,
   val input: String = "",
   val showInput: Boolean = false,
   val isWorking: Boolean = false,
@@ -425,13 +484,48 @@ data class UnlockUiState(
 )
 
 class UnlockViewModel : ViewModel() {
-  private val backoffTracker = UnlockBackoffTracker { System.nanoTime() / 1_000_000L }
+  private var backoffTracker = UnlockBackoffTracker { System.nanoTime() / 1_000_000L }
+  private var boundSlotId: String? = null
   private var cooldownJob: Job? = null
   private var activePromptCancellation: CancellationSignal? = null
-  private var autoPromptAttemptedForScreen: Boolean = false
+  private var autoPromptAttemptedForSlot: String? = null
 
   private val _uiState = MutableStateFlow(UnlockUiState())
   val uiState: StateFlow<UnlockUiState> = _uiState.asStateFlow()
+
+  fun bindToVault(slotId: String?, tracker: UnlockBackoffTracker) {
+    val slotChanged = boundSlotId != slotId
+    boundSlotId = slotId
+    backoffTracker = tracker
+    val remaining = tracker.remainingDelayMs()
+    val seconds = if (remaining > 0L) ((remaining + 999L) / 1000L).toInt() else 0
+    if (slotChanged) {
+      cancelBiometricPrompt()
+      cooldownJob?.cancel()
+      autoPromptAttemptedForSlot = null
+      _uiState.update {
+        it.copy(
+          vaultSlotId = slotId,
+          vaultDamaged = false,
+          mode = UnlockMode.PASSPHRASE,
+          input = "",
+          showInput = false,
+          isWorking = false,
+          errorType = null,
+          cooldownSeconds = seconds,
+          canUseBiometric = false,
+          passphraseReminderDue = false,
+          biometricNoticeRes = null,
+          biometricNoticeIsError = false,
+        )
+      }
+    } else {
+      _uiState.update { it.copy(vaultSlotId = slotId, cooldownSeconds = seconds) }
+    }
+    if (remaining > 0L) {
+      startCooldownTicker()
+    }
+  }
 
   fun syncVaultExists(exists: Boolean) {
     _uiState.update { it.copy(vaultExists = exists) }
@@ -446,29 +540,44 @@ class UnlockViewModel : ViewModel() {
   }
 
   fun syncBiometricAvailability(context: Context, repository: VaultRepository) {
+    val targetSlot = repository.slotId
     val exists = repository.vaultExists()
+    var damaged = false
     val headerMode = if (exists) {
       when (val h = repository.readHeaderForInspection()) {
         is VaultOperationResult.Success -> {
           val mode = h.value.securityMode
           h.value.argon2Parameters.wipeSalt()
+          if (mode != SecurityMode.STANDARD && mode != SecurityMode.HARDWARE_BOUND) {
+            damaged = true
+          }
           mode
         }
-        is VaultOperationResult.Failure -> SecurityMode.STANDARD
+        is VaultOperationResult.Failure -> {
+          damaged = true
+          SecurityMode.STANDARD
+        }
       }
     } else {
       SecurityMode.STANDARD
     }
-    val isStandard = headerMode == SecurityMode.STANDARD
+    if (boundSlotId != null && boundSlotId != targetSlot) return
+    val isStandard = !damaged && headerMode == SecurityMode.STANDARD
     val hasEnv = exists && isStandard && repository.hasBiometricEnvelope()
     val avail = if (hasEnv) BiometricHelper.checkAvailability(context) else BiometricAvailability.NO_HARDWARE
     val reminderDue = hasEnv && repository.isPassphraseReminderDue()
     val canUse = hasEnv && avail == BiometricAvailability.AVAILABLE && !reminderDue
+    val remaining = backoffTracker.remainingDelayMs()
+    val seconds = if (remaining > 0L) ((remaining + 999L) / 1000L).toInt() else 0
     _uiState.update {
       it.copy(
         vaultExists = exists,
+        vaultSlotId = targetSlot,
         vaultSecurityMode = headerMode,
+        vaultDamaged = damaged,
         canUseBiometric = canUse,
+        cooldownSeconds = seconds,
+        errorType = if (damaged) UnlockErrorType.CORRUPTED else it.errorType,
         passphraseReminderDue = reminderDue && avail == BiometricAvailability.AVAILABLE,
         biometricNoticeRes = if (reminderDue && avail == BiometricAvailability.AVAILABLE) {
           R.string.unlock_passphrase_reminder
@@ -482,17 +591,22 @@ class UnlockViewModel : ViewModel() {
         },
       )
     }
+    if (remaining > 0L) {
+      startCooldownTicker()
+    }
   }
 
-  fun shouldAutoPromptBiometric(wasManualLock: Boolean): Boolean {
+  fun shouldAutoPromptBiometric(wasManualLock: Boolean, slotId: String? = boundSlotId): Boolean {
+    val key = slotId ?: "default"
     if (wasManualLock) {
-      autoPromptAttemptedForScreen = true
+      autoPromptAttemptedForSlot = key
       return false
     }
-    if (autoPromptAttemptedForScreen) return false
+    if (autoPromptAttemptedForSlot == key) return false
     val state = _uiState.value
+    if (state.vaultDamaged || state.vaultSecurityMode != SecurityMode.STANDARD) return false
     if (!state.canUseBiometric || state.passphraseReminderDue || state.isWorking) return false
-    autoPromptAttemptedForScreen = true
+    autoPromptAttemptedForSlot = key
     return true
   }
 
@@ -503,18 +617,25 @@ class UnlockViewModel : ViewModel() {
     onUnlocked: (VaultSession) -> Unit,
   ) {
     val state = _uiState.value
-    if (state.isWorking || !state.canUseBiometric) return
+    if (state.isWorking || !state.canUseBiometric || state.vaultDamaged || state.vaultSecurityMode != SecurityMode.STANDARD) return
     val attemptEpoch = sessionManager.beginUnlockAttempt()
     if (attemptEpoch < 0L) return
+    val callSlotId = repository.slotId
+    val callTracker = backoffTracker
 
     viewModelScope.launch {
       val headerRes = withContext(Dispatchers.IO) { repository.readHeaderForInspection() }
+      if (boundSlotId != null && boundSlotId != callSlotId) {
+        if (headerRes is VaultOperationResult.Success) headerRes.value.argon2Parameters.wipeSalt()
+        return@launch
+      }
       val header = when (headerRes) {
         is VaultOperationResult.Success -> headerRes.value
         is VaultOperationResult.Failure -> {
           _uiState.update {
             it.copy(
               canUseBiometric = false,
+              vaultDamaged = true,
               biometricNoticeRes = R.string.unlock_biometric_error,
               biometricNoticeIsError = true,
             )
@@ -529,6 +650,10 @@ class UnlockViewModel : ViewModel() {
       }
 
       val envRes = withContext(Dispatchers.IO) { repository.readBiometricEnvelope(header.vaultId) }
+      if (boundSlotId != null && boundSlotId != callSlotId) {
+        header.argon2Parameters.wipeSalt()
+        return@launch
+      }
       val envelope = when (envRes) {
         is VaultOperationResult.Success -> envRes.value
         is VaultOperationResult.Failure -> {
@@ -547,6 +672,10 @@ class UnlockViewModel : ViewModel() {
       val cipherRes = withContext(Dispatchers.Default) {
         BiometricKeyManager.createDecryptCipher(header.vaultId, envelope)
       }
+      if (boundSlotId != null && boundSlotId != callSlotId) {
+        header.argon2Parameters.wipeSalt()
+        return@launch
+      }
       when (cipherRes) {
         is BiometricCipherResult.Ready -> {
           cancelBiometricPrompt()
@@ -556,11 +685,15 @@ class UnlockViewModel : ViewModel() {
           }
           activePromptCancellation = BiometricHelper.authenticateWithCryptoObject(
             context = context,
-            title = context.getString(R.string.biometric_prompt_unlock_title),
+            title = context.getString(R.string.biometric_prompt_unlock_title_everyday),
             subtitle = context.getString(R.string.biometric_prompt_unlock_subtitle),
             cipher = cipherRes.cipher,
           ) { outcome ->
             activePromptCancellation = null
+            if (boundSlotId != null && boundSlotId != callSlotId) {
+              header.argon2Parameters.wipeSalt()
+              return@authenticateWithCryptoObject
+            }
             when (outcome) {
               is BiometricPromptOutcome.Authenticated -> {
                 _uiState.update { it.copy(isWorking = true, errorType = null, biometricNoticeRes = null) }
@@ -572,28 +705,35 @@ class UnlockViewModel : ViewModel() {
                     is CryptoResult.Success -> vmkRes.value
                     is CryptoResult.Failure -> {
                       header.argon2Parameters.wipeSalt()
-                      _uiState.update {
-                        it.copy(
-                          isWorking = false,
-                          biometricNoticeRes = R.string.unlock_biometric_error,
-                          biometricNoticeIsError = true,
-                        )
+                      if (boundSlotId == null || boundSlotId == callSlotId) {
+                        _uiState.update {
+                          it.copy(
+                            isWorking = false,
+                            biometricNoticeRes = R.string.unlock_biometric_error,
+                            biometricNoticeIsError = true,
+                          )
+                        }
                       }
                       return@launch
                     }
                   }
                   when (val unlockRes = repository.unlockWithDecryptedVmkAsync(header, decryptedVmk)) {
                     is VaultOperationResult.Success -> {
+                      if (boundSlotId != null && boundSlotId != callSlotId) {
+                        unlockRes.value.lock()
+                        return@launch
+                      }
                       val started = sessionManager.startSession(
                         session = unlockRes.value,
                         requireNewPassphrase = false,
                         attemptEpoch = attemptEpoch,
+                        repository = repository,
                       )
                       if (!started) {
                         _uiState.update { it.copy(isWorking = false) }
                         return@launch
                       }
-                      backoffTracker.reset()
+                      callTracker.reset()
                       cooldownJob?.cancel()
                       _uiState.update {
                         it.copy(
@@ -608,11 +748,13 @@ class UnlockViewModel : ViewModel() {
                       onUnlocked(unlockRes.value)
                     }
                     is VaultOperationResult.Failure -> {
-                      _uiState.update {
-                        it.copy(
-                          isWorking = false,
-                          errorType = UnlockErrorType.CORRUPTED,
-                        )
+                      if (boundSlotId == null || boundSlotId == callSlotId) {
+                        _uiState.update {
+                          it.copy(
+                            isWorking = false,
+                            errorType = UnlockErrorType.CORRUPTED,
+                          )
+                        }
                       }
                     }
                   }
@@ -714,7 +856,9 @@ class UnlockViewModel : ViewModel() {
     onUnlocked: (VaultSession, Boolean) -> Unit,
   ) {
     val state = _uiState.value
-    if (state.isWorking || backoffTracker.isCoolingDown()) return
+    val callSlotId = repository.slotId
+    val callTracker = backoffTracker
+    if (state.isWorking || callTracker.isCoolingDown()) return
 
     val attemptEpoch = sessionManager?.beginUnlockAttempt()
     if (attemptEpoch != null && attemptEpoch < 0L) {
@@ -733,14 +877,20 @@ class UnlockViewModel : ViewModel() {
           repository.unlockWithRecoveryCodeAsync(chars)
         }
 
+        val stillSameSlot = boundSlotId == null || boundSlotId == callSlotId
         when (result) {
           is VaultOperationResult.Success -> {
+            if (!stillSameSlot) {
+              result.value.lock()
+              return@launch
+            }
             val requireReset = state.mode == UnlockMode.RECOVERY_CODE
             if (sessionManager != null) {
               val started = sessionManager.startSession(
                 session = result.value,
                 requireNewPassphrase = requireReset,
                 attemptEpoch = attemptEpoch,
+                repository = repository,
               )
               if (!started) {
                 // startSession already wiped and locked result.value.
@@ -749,7 +899,7 @@ class UnlockViewModel : ViewModel() {
                 return@launch
               }
             }
-            backoffTracker.reset()
+            callTracker.reset()
             cooldownJob?.cancel()
             _uiState.update {
               it.copy(
@@ -775,23 +925,28 @@ class UnlockViewModel : ViewModel() {
               errType == UnlockErrorType.HARDWARE_KEY_TEMPORARY_ERROR ||
               errType == UnlockErrorType.HARDWARE_KEY_MISMATCH
             if (isHardwareFailure) {
-              _uiState.update {
-                it.copy(
-                  isWorking = false,
-                  errorType = errType,
-                )
+              if (stillSameSlot) {
+                _uiState.update {
+                  it.copy(
+                    isWorking = false,
+                    errorType = errType,
+                  )
+                }
               }
             } else {
-              val delayMs = backoffTracker.recordFailure()
-              _uiState.update {
-                it.copy(
-                  isWorking = false,
-                  errorType = errType,
-                  cooldownSeconds = ((delayMs + 999L) / 1000L).toInt(),
-                )
-              }
-              if (delayMs > 0L) {
-                startCooldownTicker()
+              // Always record the failed attempt on the originating vault's backoff tracker.
+              val delayMs = callTracker.recordFailure()
+              if (stillSameSlot) {
+                _uiState.update {
+                  it.copy(
+                    isWorking = false,
+                    errorType = errType,
+                    cooldownSeconds = ((delayMs + 999L) / 1000L).toInt(),
+                  )
+                }
+                if (delayMs > 0L) {
+                  startCooldownTicker()
+                }
               }
             }
           }
@@ -803,10 +958,11 @@ class UnlockViewModel : ViewModel() {
   }
 
   private fun startCooldownTicker() {
+    val activeTracker = backoffTracker
     cooldownJob?.cancel()
     cooldownJob = viewModelScope.launch {
-      while (true) {
-        val remaining = backoffTracker.remainingDelayMs()
+      while (backoffTracker === activeTracker) {
+        val remaining = activeTracker.remainingDelayMs()
         if (remaining <= 0L) {
           _uiState.update { it.copy(cooldownSeconds = 0) }
           break
@@ -1002,6 +1158,8 @@ class PassphraseUpdateViewModel : ViewModel() {
 data class PlaceholderScreenUiState(
   val isLocked: Boolean = true,
   val hasUnfinishedSetup: Boolean = false,
+  val unfinishedSlots: List<VaultSlot> = emptyList(),
+  val targetRemoveSlot: VaultSlot? = null,
   val showRemoveUnfinishedDialog: Boolean = false,
   val removeUnfinishedError: Boolean = false,
 )
@@ -1018,12 +1176,30 @@ class WelcomeViewModel : ViewModel() {
     }
   }
 
-  fun requestRemoveUnfinishedSetup() {
-    _uiState.update { it.copy(showRemoveUnfinishedDialog = true, removeUnfinishedError = false) }
+  fun syncUnfinishedSetup(registry: VaultRegistry) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val unfinished = registry.snapshot().unfinishedSlots.map { it.slot }
+      _uiState.update {
+        it.copy(
+          hasUnfinishedSetup = unfinished.isNotEmpty(),
+          unfinishedSlots = unfinished,
+        )
+      }
+    }
+  }
+
+  fun requestRemoveUnfinishedSetup(slot: VaultSlot? = null) {
+    _uiState.update {
+      it.copy(
+        targetRemoveSlot = slot ?: it.unfinishedSlots.firstOrNull(),
+        showRemoveUnfinishedDialog = true,
+        removeUnfinishedError = false,
+      )
+    }
   }
 
   fun dismissRemoveUnfinishedSetup() {
-    _uiState.update { it.copy(showRemoveUnfinishedDialog = false) }
+    _uiState.update { it.copy(showRemoveUnfinishedDialog = false, targetRemoveSlot = null) }
   }
 
   fun confirmRemoveUnfinishedSetup(repository: VaultRepository) {
@@ -1034,6 +1210,30 @@ class WelcomeViewModel : ViewModel() {
         hasUnfinishedSetup = repository.hasUnfinishedSetupArtifacts(),
         removeUnfinishedError = !removed,
       )
+    }
+  }
+
+  fun confirmRemoveUnfinishedSetup(registry: VaultRegistry, onDone: () -> Unit = {}) {
+    val targetSlot = _uiState.value.targetRemoveSlot ?: _uiState.value.unfinishedSlots.firstOrNull()
+    if (targetSlot == null) {
+      dismissRemoveUnfinishedSetup()
+      return
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      val removed = registry.repositoryFor(targetSlot).removeUnfinishedSetup()
+      val remaining = registry.snapshot().unfinishedSlots.map { it.slot }
+      _uiState.update {
+        it.copy(
+          showRemoveUnfinishedDialog = false,
+          targetRemoveSlot = null,
+          hasUnfinishedSetup = remaining.isNotEmpty(),
+          unfinishedSlots = remaining,
+          removeUnfinishedError = !removed,
+        )
+      }
+      withContext(Dispatchers.Main) {
+        onDone()
+      }
     }
   }
 }

@@ -2,6 +2,8 @@ package com.aegisvault.app.vault
 
 object VaultConstants {
   const val VAULT_DIR_NAME = "vault"
+  const val VAULT_DIR_NAME_2 = "vault2"
+  val VAULT_SLOT_DIR_NAMES: List<String> = listOf(VAULT_DIR_NAME, VAULT_DIR_NAME_2)
   const val HEADER_FILE_NAME = "header"
   const val INDEX_FILE_NAME = "index"
   const val OBJECTS_DIR_NAME = "objects"

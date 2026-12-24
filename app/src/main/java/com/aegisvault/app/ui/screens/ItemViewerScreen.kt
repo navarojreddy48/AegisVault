@@ -73,6 +73,7 @@ import com.aegisvault.app.vault.VaultItemType
 @Composable
 fun ItemViewerScreen(
   uiState: ItemViewerUiState,
+  vaultLabel: String? = null,
   onNavigateBack: () -> Unit,
   onLockVault: () -> Unit,
   onSelectPdfPage: (Int) -> Unit,
@@ -86,13 +87,19 @@ fun ItemViewerScreen(
   onDismissExportStatus: () -> Unit,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
+  val topTitle = when {
+    uiState.item != null && vaultLabel != null -> "${uiState.item.name} · $vaultLabel"
+    uiState.item != null -> uiState.item.name
+    vaultLabel != null -> stringResource(R.string.item_viewer_title_vault, vaultLabel)
+    else -> stringResource(R.string.item_viewer_title)
+  }
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = uiState.item?.name ?: stringResource(R.string.item_viewer_title),
+        title = topTitle,
         onNavigateBack = onNavigateBack,
         onLockClick = onLockVault,
         extraActions = {
@@ -455,6 +462,7 @@ fun ItemViewerScreen(
 
   ExportDialogsHost(
     exportState = uiState.export,
+    vaultLabel = vaultLabel,
     onContinueFromWarning = onContinueExportWarning,
     onPassphraseChange = onExportPassphraseChange,
     onTogglePassphraseVisibility = onToggleExportPassphraseVisibility,

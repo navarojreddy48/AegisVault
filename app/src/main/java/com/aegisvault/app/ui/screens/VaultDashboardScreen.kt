@@ -98,6 +98,9 @@ import java.util.Locale
 @Composable
 fun VaultDashboardScreen(
   uiState: VaultDashboardUiState,
+  vaultLabel: String? = null,
+  showSwitchVault: Boolean = false,
+  showAddAnotherVault: Boolean = false,
   importLockedNotice: Boolean = false,
   onDismissImportLockedNotice: () -> Unit = {},
   recoveryWithoutPassphraseNotice: Boolean = false,
@@ -124,6 +127,8 @@ fun VaultDashboardScreen(
   onOpenItem: (DashboardVaultItem) -> Unit,
   onOpenBackupRecovery: () -> Unit,
   onOpenSecuritySettings: () -> Unit,
+  onSwitchVaultClick: () -> Unit = {},
+  onAddAnotherVaultClick: () -> Unit = {},
   onLockVault: () -> Unit,
 ) {
   val filteredItems = remember(
@@ -135,12 +140,15 @@ fun VaultDashboardScreen(
     uiState.filteredItems()
   }
 
+  val resolvedTitle = vaultLabel?.let { stringResource(R.string.dashboard_title_vault, it) }
+    ?: stringResource(R.string.dashboard_title)
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = stringResource(R.string.dashboard_title),
+        title = resolvedTitle,
         onSettingsClick = onOpenSecuritySettings,
         onLockClick = onLockVault,
       )
@@ -662,10 +670,30 @@ fun VaultDashboardScreen(
                 icon = Icons.Outlined.Security,
                 title = stringResource(R.string.dashboard_nav_settings),
                 subtitle = stringResource(R.string.dashboard_nav_settings_sub),
-                showDivider = false,
+                showDivider = showSwitchVault || showAddAnotherVault,
                 onClick = onOpenSecuritySettings,
                 testTag = "dashboard_nav_settings",
               )
+              if (showSwitchVault) {
+                DetailRow(
+                  icon = Icons.Outlined.FolderOpen,
+                  title = stringResource(R.string.action_switch_vault),
+                  subtitle = stringResource(R.string.vault_stay_separate_note),
+                  showDivider = showAddAnotherVault,
+                  onClick = onSwitchVaultClick,
+                  testTag = "dashboard_switch_vault",
+                )
+              }
+              if (showAddAnotherVault) {
+                DetailRow(
+                  icon = Icons.Outlined.Add,
+                  title = stringResource(R.string.action_add_another_vault),
+                  subtitle = stringResource(R.string.create_vault_add_missing_hint),
+                  showDivider = false,
+                  onClick = onAddAnotherVaultClick,
+                  testTag = "dashboard_add_another_vault",
+                )
+              }
             }
           }
         }
@@ -700,7 +728,8 @@ fun VaultDashboardScreen(
               color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-              text = stringResource(R.string.add_sheet_subtitle),
+              text = vaultLabel?.let { stringResource(R.string.import_sheet_vault_note, it) }
+                ?: stringResource(R.string.add_sheet_subtitle),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

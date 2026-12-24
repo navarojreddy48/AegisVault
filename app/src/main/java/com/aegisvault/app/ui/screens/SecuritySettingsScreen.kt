@@ -77,6 +77,7 @@ import java.util.Locale
 @Composable
 fun SecuritySettingsScreen(
   uiState: SecuritySettingsUiState,
+  vaultLabel: String? = null,
   onNavigateBack: () -> Unit,
   onSelectAutoLockTimeout: (AutoLockTimeout) -> Unit,
   onToggleBiometric: (Boolean) -> Unit,
@@ -90,12 +91,14 @@ fun SecuritySettingsScreen(
   onOpenDebugSelfTest: () -> Unit = {},
   onLockVault: () -> Unit,
 ) {
+  val topTitle = vaultLabel?.let { stringResource(R.string.settings_title_vault, it) }
+    ?: stringResource(R.string.settings_title)
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = stringResource(R.string.settings_title),
+        title = topTitle,
         onNavigateBack = onNavigateBack,
         onLockClick = onLockVault,
       )

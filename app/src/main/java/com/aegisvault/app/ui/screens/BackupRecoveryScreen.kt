@@ -72,6 +72,7 @@ import java.util.Locale
 @Composable
 fun BackupRecoveryScreen(
   uiState: BackupRecoveryUiState,
+  vaultLabel: String? = null,
   onNavigateBack: () -> Unit,
   onLockVault: () -> Unit,
   onCreateBackupClick: () -> Unit,
@@ -99,12 +100,15 @@ fun BackupRecoveryScreen(
 
   BackHandler(enabled = blockBack) { /* User must confirm 3 groups before dismissing new recovery code. */ }
 
+  val topTitle = vaultLabel?.let { stringResource(R.string.backup_title_vault, it) }
+    ?: stringResource(R.string.backup_title)
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = stringResource(R.string.backup_title),
+        title = topTitle,
         onNavigateBack = if (blockBack || uiState.isCreatingBackup) null else onNavigateBack,
         onLockClick = onLockVault,
       )
@@ -169,6 +173,15 @@ fun BackupRecoveryScreen(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
+            }
+
+            if (vaultLabel != null) {
+              Text(
+                text = stringResource(R.string.backup_only_open_vault_note, vaultLabel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.testTag("backup_open_vault_note"),
+              )
             }
 
             if (uiState.isCreatingBackup) {

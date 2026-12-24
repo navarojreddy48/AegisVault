@@ -8,20 +8,35 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.debug.ROUTE_DEBUG_SELF_TEST
 import com.aegisvault.app.debug.registerDebugDestinations
 import com.aegisvault.app.navigation.AegisRoute
@@ -34,9 +49,11 @@ import com.aegisvault.app.ui.screens.PassphraseUpdateScreen
 import com.aegisvault.app.ui.screens.RestoreVaultScreen
 import com.aegisvault.app.ui.screens.SecuritySettingsScreen
 import com.aegisvault.app.ui.screens.UnlockScreen
+import com.aegisvault.app.ui.screens.VaultChooserScreen
 import com.aegisvault.app.ui.screens.VaultDashboardScreen
 import com.aegisvault.app.ui.screens.WelcomeScreen
 import com.aegisvault.app.ui.viewmodel.BackupRecoveryViewModel
+import com.aegisvault.app.ui.viewmodel.CreateVaultError
 import com.aegisvault.app.ui.viewmodel.CreateVaultViewModel
 import com.aegisvault.app.ui.viewmodel.ItemViewerViewModel
 import com.aegisvault.app.ui.viewmodel.NoteEditorViewModel
@@ -51,15 +68,41 @@ import com.aegisvault.app.vault.VaultBackupManager
 import com.aegisvault.app.vault.VaultConstants
 import com.aegisvault.app.vault.VaultItemMetadata
 import com.aegisvault.app.vault.VaultItemType
+import com.aegisvault.app.vault.VaultRegistrySnapshot
+import com.aegisvault.app.vault.VaultRepository
+import com.aegisvault.app.vault.VaultSession
+import com.aegisvault.app.vault.VaultSlot
+import com.aegisvault.app.vault.VaultSlotInfo
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@Composable
+private fun vaultLabelForMode(mode: SecurityMode?): String = when (mode) {
+  SecurityMode.HARDWARE_BOUND -> stringResource(R.string.vault_label_private)
+  SecurityMode.STANDARD -> stringResource(R.string.vault_label_everyday)
+  else -> stringResource(R.string.vault_label_damaged)
+}
+
+@Composable
+private fun vaultLabelForSlotInfo(info: VaultSlotInfo?): String = when (info) {
+  is VaultSlotInfo.Valid -> vaultLabelForMode(info.securityMode)
+  is VaultSlotInfo.Damaged -> stringResource(R.string.vault_label_damaged)
+  else -> stringResource(R.string.vault_label_everyday)
+}
+
+private fun startRouteForSnapshot(snapshot: VaultRegistrySnapshot): String {
+  val existing = snapshot.existingVaults
+  return when {
+    existing.isEmpty() -> AegisRoute.ROUTE_WELCOME
+    existing.size == 1 && existing.first() is VaultSlotInfo.Valid -> AegisRoute.ROUTE_UNLOCK
+    else -> AegisRoute.ROUTE_VAULT_CHOOSER
+  }
+}
 
 @Composable
 fun AegisVaultApp(
@@ -69,8 +112,36 @@ fun AegisVaultApp(
   val context = LocalContext.current
   val appScope = rememberCoroutineScope()
   val navController = rememberNavController()
-  val vaultRepository = sessionHolder.vaultRepository
+  val vaultRegistry = sessionHolder.vaultRegistry
   val sessionManager = sessionHolder.sessionManager
+  val registrySnapshot by sessionHolder.registrySnapshot.collectAsStateWithLifecycle()
+  val selectedSlot by sessionHolder.selectedVaultSlot.collectAsStateWithLifecycle()
+
+  // Wait until headers have been read off the main thread before routing.
+  if (!registrySnapshot.isLoaded) {
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding),
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          CircularProgressIndicator(color = MaterialTheme.colorScheme.secondary)
+          Text(
+            text = stringResource(R.string.vault_loading_local),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+    return
+  }
+
   val dashboardViewModel: VaultDashboardViewModel = viewModel()
   val itemViewerViewModel: ItemViewerViewModel = viewModel()
   val noteEditorViewModel: NoteEditorViewModel = viewModel()
@@ -94,8 +165,8 @@ fun AegisVaultApp(
     selectedNoteItemId = id
   }
 
-  fun beginNoteSession(existingObjectId: String?) {
-    val sid = sessionHolder.beginNoteEditingSession(existingObjectId)
+  fun beginNoteSession(existingObjectId: String?, repo: VaultRepository?, session: VaultSession?) {
+    val sid = sessionHolder.beginNoteEditingSession(existingObjectId, repo, session)
     selectedNoteItemId = existingObjectId
     activeNoteSessionId = sid
   }
@@ -117,31 +188,104 @@ fun AegisVaultApp(
     clearNoteSession()
   }
 
-  val startRoute = remember(vaultRepository) {
-    if (vaultRepository.vaultExists()) AegisRoute.ROUTE_UNLOCK else AegisRoute.ROUTE_WELCOME
+  val startRoute = remember(sessionHolder) {
+    val existing = registrySnapshot.existingVaults
+    if (existing.size == 1 && sessionHolder.selectedVaultSlot.value == null) {
+      sessionHolder.selectVaultSlot(existing.first().slot)
+    }
+    startRouteForSnapshot(registrySnapshot)
   }
 
-  // Register before-lock hook so dirty notes are saved encrypted BEFORE session keys are wiped.
-  DisposableEffect(sessionManager, vaultRepository, noteEditorViewModel) {
-    sessionManager.setBeforeLockHook { session ->
-      noteEditorViewModel.saveDirtyNoteSynchronouslyBeforeLock(vaultRepository, session)
+  fun lockVault(isManual: Boolean = true) {
+    backupRecoveryViewModel.cancelBackup()
+    securitySettingsViewModel.cancelActivePrompt()
+    // Call sessionManager.lock() FIRST so beforeLockHookWithRepository can save a dirty note
+    // into the originating repository before session keys are wiped.
+    sessionManager.lock(isManual = isManual)
+    clearDecryptedState()
+  }
+
+  fun navigateToUnlockOrChooser() {
+    val latest = sessionHolder.registrySnapshot.value
+    val existing = latest.existingVaults
+    when {
+      existing.isEmpty() -> {
+        sessionHolder.selectVaultSlot(null)
+        navController.navigate(AegisRoute.ROUTE_WELCOME) {
+          popUpTo(navController.graph.id) { inclusive = true }
+          launchSingleTop = true
+        }
+      }
+      existing.size == 1 && existing.first() is VaultSlotInfo.Valid -> {
+        sessionHolder.selectVaultSlot(existing.first().slot)
+        navController.navigate(AegisRoute.ROUTE_UNLOCK) {
+          popUpTo(navController.graph.id) { inclusive = true }
+          launchSingleTop = true
+        }
+      }
+      else -> {
+        navController.navigate(AegisRoute.ROUTE_VAULT_CHOOSER) {
+          popUpTo(navController.graph.id) { inclusive = true }
+          launchSingleTop = true
+        }
+      }
+    }
+  }
+
+  fun switchToVaultSlot(targetSlot: VaultSlot?) {
+    // Fully lock the currently open vault first (saves dirty note, wipes keys, clears state).
+    lockVault(isManual = true)
+    sessionHolder.refreshRegistrySnapshot()
+    if (targetSlot != null) {
+      sessionHolder.selectVaultSlot(targetSlot)
+      navController.navigate(AegisRoute.ROUTE_UNLOCK) {
+        popUpTo(navController.graph.id) { inclusive = true }
+        launchSingleTop = true
+      }
+    } else {
+      navController.navigate(AegisRoute.ROUTE_VAULT_CHOOSER) {
+        popUpTo(navController.graph.id) { inclusive = true }
+        launchSingleTop = true
+      }
+    }
+  }
+
+  // Register before-lock hook so dirty notes are saved encrypted into the EXACT repository that
+  // owns the session BEFORE session keys are wiped.
+  DisposableEffect(sessionManager, noteEditorViewModel) {
+    sessionManager.setBeforeLockHookWithRepository { session, repo ->
+      val originRepo = repo ?: return@setBeforeLockHookWithRepository
+      if (originRepo.verifySessionMatchesRepository(session) == null) {
+        noteEditorViewModel.saveDirtyNoteSynchronouslyBeforeLock(originRepo, session)
+      }
     }
     onDispose {
-      sessionManager.setBeforeLockHook(null)
+      sessionManager.setBeforeLockHookWithRepository(null)
     }
   }
 
   val exportCreateDocLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.StartActivityForResult(),
   ) { result ->
-    // Always cancel the narrow picker exception immediately when the system picker returns.
-    sessionManager.endSystemFilePickerException()
+    // Always cancel the narrow picker exception immediately and inspect originating session/repo.
+    val pickerResult = sessionManager.endSystemFilePickerExceptionWithContext()
     val target = sessionHolder.pendingExportTarget
+    val expectedSession = sessionHolder.pendingExportSession
+    val expectedRepo = sessionHolder.pendingExportRepository
     sessionHolder.pendingExportTarget = null
+    sessionHolder.pendingExportSession = null
+    sessionHolder.pendingExportRepository = null
+
     val uri = result.data?.data
-    val session = sessionManager.currentSession()
+    val sessionValid = pickerResult.stillMatchesActiveSession &&
+      pickerResult.session != null &&
+      pickerResult.repository != null &&
+      expectedSession === pickerResult.session &&
+      expectedRepo === pickerResult.repository &&
+      pickerResult.repository.verifySessionMatchesRepository(pickerResult.session) == null
+
     if (result.resultCode == Activity.RESULT_OK && uri != null) {
-      if (session == null || !session.isActive || target == null) {
+      if (!sessionValid || target == null) {
         sessionManager.markExportLockedWhilePickerOpen()
         appScope.launch {
           val deleted = withContext(Dispatchers.IO) {
@@ -160,18 +304,20 @@ fun AegisVaultApp(
         }
         return@rememberLauncherForActivityResult
       }
+      val originSession = pickerResult.session
+      val originRepo = pickerResult.repository
       when (target) {
         ExportTarget.VIEWER -> itemViewerViewModel.performExportWrite(
           uri = uri,
           contentResolver = context.contentResolver,
-          repository = vaultRepository,
-          session = session,
+          repository = originRepo,
+          session = originSession,
         )
         ExportTarget.NOTE_EDITOR -> noteEditorViewModel.performExportWrite(
           uri = uri,
           contentResolver = context.contentResolver,
-          repository = vaultRepository,
-          session = session,
+          repository = originRepo,
+          session = originSession,
         )
       }
     } else if (target == ExportTarget.NOTE_EDITOR) {
@@ -180,27 +326,37 @@ fun AegisVaultApp(
   }
 
   fun launchExportPicker(target: ExportTarget, item: VaultItemMetadata) {
-    val session = sessionManager.currentSession() ?: return
-    if (!session.isActive) return
+    val binding = sessionManager.currentBinding() ?: return
+    if (!binding.session.isActive) return
     sessionHolder.pendingExportTarget = target
+    sessionHolder.pendingExportSession = binding.session
+    sessionHolder.pendingExportRepository = binding.repository
     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
       addCategory(Intent.CATEGORY_OPENABLE)
       type = item.mimeType.ifBlank { "application/octet-stream" }
       putExtra(Intent.EXTRA_TITLE, item.name)
     }
-    sessionManager.beginSystemFilePickerException(SystemPickerKind.EXPORT)
+    sessionManager.beginSystemFilePickerException(
+      pickerKind = SystemPickerKind.EXPORT,
+      session = binding.session,
+      repository = binding.repository,
+    )
     try {
       exportCreateDocLauncher.launch(intent)
     } catch (_: ActivityNotFoundException) {
-      sessionManager.endSystemFilePickerException()
+      sessionManager.endSystemFilePickerExceptionWithContext()
       sessionHolder.pendingExportTarget = null
+      sessionHolder.pendingExportSession = null
+      sessionHolder.pendingExportRepository = null
       when (target) {
         ExportTarget.VIEWER -> itemViewerViewModel.showExportPickerUnavailable()
         ExportTarget.NOTE_EDITOR -> noteEditorViewModel.showExportPickerUnavailable()
       }
     } catch (_: SecurityException) {
-      sessionManager.endSystemFilePickerException()
+      sessionManager.endSystemFilePickerExceptionWithContext()
       sessionHolder.pendingExportTarget = null
+      sessionHolder.pendingExportSession = null
+      sessionHolder.pendingExportRepository = null
       when (target) {
         ExportTarget.VIEWER -> itemViewerViewModel.showExportPickerUnavailable()
         ExportTarget.NOTE_EDITOR -> noteEditorViewModel.showExportPickerUnavailable()
@@ -220,17 +376,13 @@ fun AegisVaultApp(
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = navBackStackEntry?.destination?.route
 
-  // Session-state navigation guard: even after process death route restoration, never stay on
-  // a protected destination without a live active session.
+  // Session-state navigation guard: never stay on a protected destination without a live active session.
   LaunchedEffect(sessionState.isUnlocked, currentRoute) {
     if (AegisRoute.isProtectedRoute(currentRoute) &&
-      (!sessionState.isUnlocked || sessionManager.currentSession() == null)
+      (!sessionState.isUnlocked || sessionManager.currentBinding() == null)
     ) {
       clearDecryptedState()
-      navController.navigate(AegisRoute.ROUTE_UNLOCK) {
-        popUpTo(navController.graph.id) { inclusive = true }
-        launchSingleTop = true
-      }
+      navigateToUnlockOrChooser()
     }
   }
 
@@ -248,19 +400,23 @@ fun AegisVaultApp(
   LaunchedEffect(sessionManager) {
     sessionManager.lockEvents.collect {
       clearDecryptedState()
-      navController.navigate(AegisRoute.ROUTE_UNLOCK) {
-        popUpTo(navController.graph.id) { inclusive = true }
-        launchSingleTop = true
+      val existing = sessionHolder.registrySnapshot.value.existingVaults
+      val currentSlot = sessionHolder.selectedVaultSlot.value
+      if (existing.size == 1 && existing.first() is VaultSlotInfo.Valid) {
+        sessionHolder.selectVaultSlot(existing.first().slot)
+        navController.navigate(AegisRoute.ROUTE_UNLOCK) {
+          popUpTo(navController.graph.id) { inclusive = true }
+          launchSingleTop = true
+        }
+      } else if (currentSlot != null && existing.any { it.slot == currentSlot && it is VaultSlotInfo.Valid }) {
+        navController.navigate(AegisRoute.ROUTE_UNLOCK) {
+          popUpTo(navController.graph.id) { inclusive = true }
+          launchSingleTop = true
+        }
+      } else {
+        navigateToUnlockOrChooser()
       }
     }
-  }
-
-  fun lockVault(isManual: Boolean = true) {
-    backupRecoveryViewModel.cancelBackup()
-    securitySettingsViewModel.cancelActivePrompt()
-    // Call sessionManager.lock() FIRST so beforeLockHook can save a dirty note before keys wipe.
-    sessionManager.lock(isManual = isManual)
-    clearDecryptedState()
   }
 
   fun navigateToDashboard() {
@@ -279,23 +435,46 @@ fun AegisVaultApp(
     composable(AegisRoute.ROUTE_WELCOME) {
       val welcomeViewModel: WelcomeViewModel = viewModel()
       val welcomeUiState by welcomeViewModel.uiState.collectAsStateWithLifecycle()
-      LaunchedEffect(vaultRepository) {
-        welcomeViewModel.syncUnfinishedSetup(vaultRepository)
+      LaunchedEffect(vaultRegistry) {
+        welcomeViewModel.syncUnfinishedSetup(vaultRegistry)
       }
       WelcomeScreen(
         hasUnfinishedSetup = welcomeUiState.hasUnfinishedSetup,
         showRemoveUnfinishedDialog = welcomeUiState.showRemoveUnfinishedDialog,
         removeUnfinishedError = welcomeUiState.removeUnfinishedError,
-        onRequestRemoveUnfinishedSetup = welcomeViewModel::requestRemoveUnfinishedSetup,
+        onRequestRemoveUnfinishedSetup = { welcomeViewModel.requestRemoveUnfinishedSetup() },
         onDismissRemoveUnfinishedSetup = welcomeViewModel::dismissRemoveUnfinishedSetup,
-        onConfirmRemoveUnfinishedSetup = { welcomeViewModel.confirmRemoveUnfinishedSetup(vaultRepository) },
+        onConfirmRemoveUnfinishedSetup = {
+          welcomeViewModel.confirmRemoveUnfinishedSetup(vaultRegistry) {
+            sessionHolder.refreshRegistrySnapshot()
+          }
+        },
         onCreateVaultClick = {
           navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
         },
         onUnlockClick = {
-          navController.navigate(AegisRoute.ROUTE_UNLOCK) { launchSingleTop = true }
+          navigateToUnlockOrChooser()
         },
         onRestoreBackupClick = {
+          navController.navigate(AegisRoute.ROUTE_RESTORE_VAULT) { launchSingleTop = true }
+        },
+      )
+    }
+
+    composable(AegisRoute.ROUTE_VAULT_CHOOSER) {
+      LaunchedEffect(vaultRegistry) {
+        sessionHolder.refreshRegistrySnapshot()
+      }
+      VaultChooserScreen(
+        snapshot = registrySnapshot,
+        onSelectVault = { slot ->
+          sessionHolder.selectVaultSlot(slot)
+          navController.navigate(AegisRoute.ROUTE_UNLOCK) { launchSingleTop = true }
+        },
+        onAddAnotherVault = {
+          navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
+        },
+        onRestoreBackup = {
           navController.navigate(AegisRoute.ROUTE_RESTORE_VAULT) { launchSingleTop = true }
         },
       )
@@ -304,11 +483,8 @@ fun AegisVaultApp(
     composable(AegisRoute.ROUTE_RESTORE_VAULT) {
       val restoreVm: RestoreVaultViewModel = viewModel()
       val uiState by restoreVm.uiState.collectAsStateWithLifecycle()
-      LaunchedEffect(vaultRepository) {
-        restoreVm.syncVaultExists(
-          exists = vaultRepository.vaultExists(),
-          unfinishedSetup = vaultRepository.hasUnfinishedSetupArtifacts(),
-        )
+      LaunchedEffect(registrySnapshot) {
+        restoreVm.syncRegistryState(registrySnapshot)
       }
       LaunchedEffect(sessionManager) {
         sessionManager.backgroundEvents.collect {
@@ -339,7 +515,7 @@ fun AegisVaultApp(
         },
         onRecoveryCodeChange = restoreVm::updateRecoveryCodeInput,
         onToggleShowRecoveryCode = restoreVm::toggleShowRecoveryCode,
-        onInspectBackup = { restoreVm.inspectBackup(context.contentResolver, vaultRepository) },
+        onInspectBackup = { restoreVm.inspectBackup(context.contentResolver, vaultRegistry) },
         onProceedToPassphrase = restoreVm::proceedToSetPassphrase,
         onBackToStep = restoreVm::backToStep,
         onNewPassphraseChange = restoreVm::updateNewPassphrase,
@@ -348,31 +524,32 @@ fun AegisVaultApp(
         onStartRestore = {
           restoreVm.startRestore(
             contentResolver = context.contentResolver,
-            repository = vaultRepository,
+            registry = vaultRegistry,
             onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
+            onSuccess = { sessionHolder.refreshRegistrySnapshot() },
           )
         },
         onConfirmFortressDowngrade = {
           restoreVm.confirmDowngradeAndRestore(
             contentResolver = context.contentResolver,
-            repository = vaultRepository,
+            registry = vaultRegistry,
             onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
+            onSuccess = { sessionHolder.refreshRegistrySnapshot() },
           )
         },
         onRetryFortressRestore = {
           restoreVm.retryFortressRestore(
             contentResolver = context.contentResolver,
-            repository = vaultRepository,
+            registry = vaultRegistry,
             onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
+            onSuccess = { sessionHolder.refreshRegistrySnapshot() },
           )
         },
         onDismissFortressDowngrade = restoreVm::dismissFortressDowngradeDialog,
         onGoToUnlock = {
           restoreVm.clearAll()
-          navController.navigate(AegisRoute.ROUTE_UNLOCK) {
-            popUpTo(navController.graph.id) { inclusive = true }
-            launchSingleTop = true
-          }
+          sessionHolder.refreshRegistrySnapshot()
+          navigateToUnlockOrChooser()
         },
       )
     }
@@ -380,6 +557,17 @@ fun AegisVaultApp(
     composable(AegisRoute.ROUTE_CREATE_VAULT) {
       val createVaultViewModel: CreateVaultViewModel = viewModel()
       val uiState by createVaultViewModel.uiState.collectAsStateWithLifecycle()
+      val targetSlot = remember(vaultRegistry) { vaultRegistry.findFreeSlot() }
+      val targetRepository = remember(targetSlot, vaultRegistry) {
+        targetSlot?.let { vaultRegistry.repositoryFor(it) }
+      }
+      LaunchedEffect(vaultRegistry) {
+        val snap = withContext(Dispatchers.IO) { vaultRegistry.snapshot() }
+        createVaultViewModel.configureForAllowedModes(
+          allowedModes = snap.allowedModesForNewVault(),
+          isSecondVault = snap.existingVaults.isNotEmpty(),
+        )
+      }
       LaunchedEffect(sessionManager) {
         sessionManager.backgroundEvents.collect {
           createVaultViewModel.onAppBackgrounded()
@@ -391,10 +579,12 @@ fun AegisVaultApp(
         }
       }
       LaunchedEffect(uiState.errorType) {
-        if (uiState.errorType == com.aegisvault.app.ui.viewmodel.CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND &&
-          vaultRepository.vaultExists()
+        if (uiState.errorType == CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND &&
+          targetRepository?.vaultExists() == true
         ) {
           createVaultViewModel.clearSensitiveState(lockPendingSession = true)
+          sessionHolder.refreshRegistrySnapshot()
+          targetSlot?.let { sessionHolder.selectVaultSlot(it) }
           navController.navigate(AegisRoute.ROUTE_UNLOCK) {
             popUpTo(navController.graph.id) { inclusive = true }
             launchSingleTop = true
@@ -406,13 +596,11 @@ fun AegisVaultApp(
         onNavigateBack = {
           if (!uiState.isCommitting) {
             createVaultViewModel.clearSensitiveState(lockPendingSession = true)
-            if (vaultRepository.vaultExists()) {
-              navController.navigate(AegisRoute.ROUTE_UNLOCK) {
-                popUpTo(navController.graph.id) { inclusive = true }
-                launchSingleTop = true
-              }
-            } else {
+            sessionHolder.refreshRegistrySnapshot()
+            if (navController.previousBackStackEntry != null) {
               navController.popBackStack()
+            } else {
+              navigateToUnlockOrChooser()
             }
           }
         },
@@ -421,19 +609,24 @@ fun AegisVaultApp(
         onPassphraseChange = createVaultViewModel::updatePassphrase,
         onConfirmPassphraseChange = createVaultViewModel::updateConfirmPassphrase,
         onToggleShowPassphrase = createVaultViewModel::toggleShowPassphrase,
-        onSubmitCreateVault = { createVaultViewModel.createVault(vaultRepository, sessionManager) },
+        onSubmitCreateVault = {
+          val repo = targetRepository ?: return@CreateVaultScreen
+          createVaultViewModel.createVault(repo, sessionManager)
+        },
         onGoToUnlock = {
           createVaultViewModel.clearSensitiveState(lockPendingSession = true)
-          navController.navigate(AegisRoute.ROUTE_UNLOCK) {
-            popUpTo(navController.graph.id) { inclusive = true }
-            launchSingleTop = true
-          }
+          sessionHolder.refreshRegistrySnapshot()
+          navigateToUnlockOrChooser()
         },
         onProceedToVerification = createVaultViewModel::proceedToVerification,
         onReturnToRecoveryDisplay = createVaultViewModel::returnToRecoveryDisplay,
         onChallengeInputChange = createVaultViewModel::updateChallengeInput,
         onVerifyRecoveryAndFinish = {
-          createVaultViewModel.verifyRecoveryAndFinish(vaultRepository, sessionManager) {
+          val repo = targetRepository ?: return@CreateVaultScreen
+          val slot = targetSlot ?: return@CreateVaultScreen
+          createVaultViewModel.verifyRecoveryAndFinish(repo, sessionManager) {
+            sessionHolder.selectVaultSlot(slot)
+            sessionHolder.refreshRegistrySnapshot()
             navigateToDashboard()
           }
         },
@@ -443,18 +636,33 @@ fun AegisVaultApp(
     composable(AegisRoute.ROUTE_UNLOCK) {
       val unlockViewModel: UnlockViewModel = viewModel()
       val uiState by unlockViewModel.uiState.collectAsStateWithLifecycle()
+      val resolvedSlot = selectedSlot ?: registrySnapshot.existingVaults.firstOrNull()?.slot
+      val slotInfo = resolvedSlot?.let { registrySnapshot.infoFor(it) }
+      val unlockRepository = resolvedSlot?.let { vaultRegistry.repositoryFor(it) }
+      val unlockLabel = vaultLabelForSlotInfo(slotInfo)
+      val showSwitchVault = registrySnapshot.existingVaults.size > 1
+      val showAddAnotherVault = registrySnapshot.existingVaults.size == 1 && registrySnapshot.canAddAnotherVault
+
       LaunchedEffect(sessionState.exportLockedWhilePickerOpen) {
         if (sessionState.exportLockedWhilePickerOpen) {
           sessionManager.consumeExportLockedNotice()
           unlockViewModel.showExportLockedNotice()
         }
       }
-      LaunchedEffect(vaultRepository, context) {
-        unlockViewModel.syncBiometricAvailability(context, vaultRepository)
-        val wasManualLock = sessionManager.consumeLastLockWasManual()
-        if (unlockViewModel.shouldAutoPromptBiometric(wasManualLock)) {
-          unlockViewModel.startBiometricUnlock(context, vaultRepository, sessionManager) {
-            navigateToDashboard()
+      LaunchedEffect(resolvedSlot, context) {
+        if (resolvedSlot != null && unlockRepository != null) {
+          unlockViewModel.bindToVault(
+            slotId = resolvedSlot.dirName,
+            tracker = sessionHolder.backoffTrackerFor(resolvedSlot),
+          )
+          unlockViewModel.syncBiometricAvailability(context, unlockRepository)
+          val wasManualLock = sessionManager.consumeLastLockWasManual()
+          // Fingerprint unlock prompt is allowed ONLY on the Everyday vault's Unlock screen.
+          val isEverydayVault = slotInfo is VaultSlotInfo.Valid && slotInfo.securityMode == SecurityMode.STANDARD
+          if (isEverydayVault && unlockViewModel.shouldAutoPromptBiometric(wasManualLock, resolvedSlot.dirName)) {
+            unlockViewModel.startBiometricUnlock(context, unlockRepository, sessionManager) {
+              navigateToDashboard()
+            }
           }
         }
       }
@@ -471,6 +679,9 @@ fun AegisVaultApp(
       val canGoBack = navController.previousBackStackEntry != null
       UnlockScreen(
         uiState = uiState,
+        vaultLabel = unlockLabel,
+        showSwitchVault = showSwitchVault,
+        showAddAnotherVault = showAddAnotherVault,
         onNavigateBack = if (canGoBack) {
           {
             unlockViewModel.clearInput()
@@ -483,7 +694,8 @@ fun AegisVaultApp(
         onToggleShowInput = unlockViewModel::toggleShowInput,
         onSwitchMode = unlockViewModel::switchMode,
         onUnlockClick = {
-          unlockViewModel.unlock(vaultRepository, sessionManager) { _, requireNewPassphrase ->
+          val repo = unlockRepository ?: return@UnlockScreen
+          unlockViewModel.unlock(repo, sessionManager) { _, requireNewPassphrase ->
             if (requireNewPassphrase) {
               navController.navigate(AegisRoute.ROUTE_RECOVERY_NEW_PASSPHRASE) {
                 popUpTo(navController.graph.id) { inclusive = true }
@@ -495,11 +707,20 @@ fun AegisVaultApp(
           }
         },
         onFingerprintUnlockClick = {
-          unlockViewModel.startBiometricUnlock(context, vaultRepository, sessionManager) {
+          val repo = unlockRepository ?: return@UnlockScreen
+          unlockViewModel.startBiometricUnlock(context, repo, sessionManager) {
             navigateToDashboard()
           }
         },
         onDismissExportLockedNotice = unlockViewModel::dismissExportLockedNotice,
+        onSwitchVaultClick = {
+          unlockViewModel.clearInput()
+          switchToVaultSlot(null)
+        },
+        onAddAnotherVaultClick = {
+          unlockViewModel.clearInput()
+          navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
+        },
         onGoToCreateVault = {
           unlockViewModel.clearInput()
           navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
@@ -508,8 +729,9 @@ fun AegisVaultApp(
     }
 
     composable(AegisRoute.ROUTE_RECOVERY_NEW_PASSPHRASE) {
-      val activeSession = sessionManager.currentSession()
-      if (!sessionState.isUnlocked || activeSession == null) return@composable
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val activeLabel = vaultLabelForMode(binding.session.securityMode)
       val vm: PassphraseUpdateViewModel = viewModel()
       val uiState by vm.uiState.collectAsStateWithLifecycle()
       LaunchedEffect(sessionManager) {
@@ -518,6 +740,7 @@ fun AegisVaultApp(
       PassphraseUpdateScreen(
         isRecoveryReset = true,
         uiState = uiState,
+        vaultLabel = activeLabel,
         onNavigateBack = null,
         onLockVault = {
           vm.clear()
@@ -537,11 +760,11 @@ fun AegisVaultApp(
         },
         onToggleShowPassphrase = vm::toggleShowPassphrase,
         onSubmit = {
-          val session = sessionManager.currentSession()
-          if (session == null) {
+          val current = sessionManager.currentBinding()
+          if (current == null) {
             lockVault()
           } else {
-            vm.saveAfterRecovery(vaultRepository, session) {
+            vm.saveAfterRecovery(current.repository, current.session) {
               sessionManager.completeRecoveryPassphraseReset()
               navigateToDashboard()
             }
@@ -556,8 +779,9 @@ fun AegisVaultApp(
     }
 
     composable(AegisRoute.ROUTE_CHANGE_PASSPHRASE) {
-      val activeSession = sessionManager.currentSession()
-      if (!sessionState.isUnlocked || activeSession == null) return@composable
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val activeLabel = vaultLabelForMode(binding.session.securityMode)
       val vm: PassphraseUpdateViewModel = viewModel()
       val uiState by vm.uiState.collectAsStateWithLifecycle()
       LaunchedEffect(sessionManager) {
@@ -566,6 +790,7 @@ fun AegisVaultApp(
       PassphraseUpdateScreen(
         isRecoveryReset = false,
         uiState = uiState,
+        vaultLabel = activeLabel,
         onNavigateBack = {
           vm.clear()
           navController.popBackStack()
@@ -587,52 +812,70 @@ fun AegisVaultApp(
           vm.updateConfirmPassphrase(value)
         },
         onToggleShowPassphrase = vm::toggleShowPassphrase,
-        onSubmit = { vm.changePassphrase(vaultRepository) },
+        onSubmit = {
+          val current = sessionManager.currentBinding() ?: return@PassphraseUpdateScreen
+          vm.changePassphrase(current.repository)
+        },
       )
     }
 
     composable(AegisRoute.ROUTE_DASHBOARD) {
-      val activeSession = sessionManager.currentSession()
-      if (!sessionState.isUnlocked || activeSession == null) return@composable
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val activeLabel = vaultLabelForMode(binding.session.securityMode)
       val uiState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
 
-      LaunchedEffect(activeSession) {
-        dashboardViewModel.loadItems(vaultRepository, activeSession)
+      LaunchedEffect(binding.session, binding.repository) {
+        dashboardViewModel.loadItems(binding.repository, binding.session)
       }
 
       val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
       ) { uris ->
-        // Always cancel the narrow picker exception as soon as the picker returns.
-        sessionManager.endSystemFilePickerException()
-        val session = sessionManager.currentSession()
-        if (uris.isNotEmpty() && session != null) {
+        // Always cancel the narrow picker exception and verify the originating session/repo.
+        val pickerResult = sessionManager.endSystemFilePickerExceptionWithContext()
+        val originSession = pickerResult.session
+        val originRepo = pickerResult.repository
+        if (
+          uris.isNotEmpty() &&
+          pickerResult.stillMatchesActiveSession &&
+          originSession != null &&
+          originRepo != null &&
+          originRepo.verifySessionMatchesRepository(originSession) == null
+        ) {
           dashboardViewModel.startImport(
             uris = uris,
             contentResolver = context.contentResolver,
-            vaultRepository = vaultRepository,
-            session = session,
+            vaultRepository = originRepo,
+            session = originSession,
           )
         }
       }
 
       fun launchImportPicker() {
-        val session = sessionManager.currentSession() ?: return
-        if (!session.isActive) return
-        sessionManager.beginSystemFilePickerException(SystemPickerKind.IMPORT)
+        val current = sessionManager.currentBinding() ?: return
+        if (!current.session.isActive) return
+        sessionManager.beginSystemFilePickerException(
+          pickerKind = SystemPickerKind.IMPORT,
+          session = current.session,
+          repository = current.repository,
+        )
         try {
           documentPickerLauncher.launch(VaultConstants.ALLOWED_IMPORT_MIME_TYPES)
         } catch (_: ActivityNotFoundException) {
-          sessionManager.endSystemFilePickerException()
+          sessionManager.endSystemFilePickerExceptionWithContext()
           dashboardViewModel.showPickerUnavailableError()
         } catch (_: SecurityException) {
-          sessionManager.endSystemFilePickerException()
+          sessionManager.endSystemFilePickerExceptionWithContext()
           dashboardViewModel.showPickerUnavailableError()
         }
       }
 
       VaultDashboardScreen(
         uiState = uiState,
+        vaultLabel = activeLabel,
+        showSwitchVault = registrySnapshot.existingVaults.size > 1,
+        showAddAnotherVault = registrySnapshot.canAddAnotherVault,
         importLockedNotice = sessionState.importLockedWhilePickerOpen,
         onDismissImportLockedNotice = sessionManager::consumeImportLockedNotice,
         recoveryWithoutPassphraseNotice = sessionState.recoveryWithoutPassphraseNotice,
@@ -648,8 +891,8 @@ fun AegisVaultApp(
         onCancelImport = dashboardViewModel::cancelImport,
         onDismissImportSummary = dashboardViewModel::dismissImportSummary,
         onRetryLoad = {
-          sessionManager.currentSession()?.let { session ->
-            dashboardViewModel.loadItems(vaultRepository, session)
+          sessionManager.currentBinding()?.let { current ->
+            dashboardViewModel.loadItems(current.repository, current.session)
           }
         },
         onDismissBannerError = dashboardViewModel::dismissBannerError,
@@ -659,27 +902,29 @@ fun AegisVaultApp(
           dashboardViewModel.updateRenameInput(value)
         },
         onConfirmRename = {
-          sessionManager.currentSession()?.let { session ->
-            dashboardViewModel.confirmRename(vaultRepository, session)
+          sessionManager.currentBinding()?.let { current ->
+            dashboardViewModel.confirmRename(current.repository, current.session)
           }
         },
         onDismissRename = dashboardViewModel::dismissRenameDialog,
         onRequestDelete = dashboardViewModel::openDeleteDialog,
         onConfirmDelete = {
-          sessionManager.currentSession()?.let { session ->
-            dashboardViewModel.confirmDelete(vaultRepository, session)
+          sessionManager.currentBinding()?.let { current ->
+            dashboardViewModel.confirmDelete(current.repository, current.session)
           }
         },
         onDismissDelete = dashboardViewModel::dismissDeleteDialog,
         onDamagedItemClick = dashboardViewModel::openDamagedDialog,
         onDismissDamagedDialog = dashboardViewModel::dismissDamagedDialog,
         onNewNoteClick = {
-          beginNoteSession(null)
+          val current = sessionManager.currentBinding() ?: return@VaultDashboardScreen
+          beginNoteSession(null, current.repository, current.session)
           navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
         },
         onOpenItem = { item ->
+          val current = sessionManager.currentBinding() ?: return@VaultDashboardScreen
           if (item.metadata.type == VaultItemType.NOTE) {
-            beginNoteSession(item.id)
+            beginNoteSession(item.id, current.repository, current.session)
             navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
           } else {
             setViewerItemId(item.id)
@@ -692,23 +937,32 @@ fun AegisVaultApp(
         onOpenSecuritySettings = {
           navController.navigate(AegisRoute.ROUTE_SECURITY_SETTINGS) { launchSingleTop = true }
         },
+        onSwitchVaultClick = { switchToVaultSlot(null) },
+        onAddAnotherVaultClick = {
+          // Lock the current vault before entering vault creation for the second vault.
+          lockVault(isManual = true)
+          navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) {
+            popUpTo(navController.graph.id) { inclusive = true }
+            launchSingleTop = true
+          }
+        },
         onLockVault = { lockVault() },
       )
     }
 
     composable(AegisRoute.ROUTE_ITEM_VIEWER) {
-      val activeSession = sessionManager.currentSession()
-      if (!sessionState.isUnlocked || activeSession == null) return@composable
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val activeLabel = vaultLabelForMode(binding.session.securityMode)
       val uiState by itemViewerViewModel.uiState.collectAsStateWithLifecycle()
       val targetId = selectedViewerItemId
 
-      LaunchedEffect(activeSession, targetId) {
+      LaunchedEffect(binding.session, binding.repository, targetId) {
         if (targetId != null) {
-          itemViewerViewModel.loadItem(vaultRepository, activeSession, targetId)
+          itemViewerViewModel.loadItem(binding.repository, binding.session, targetId)
         }
       }
 
-      // Close PdfRenderer, ParcelFileDescriptor, and decoded bitmaps as soon as viewer is left.
       DisposableEffect(Unit) {
         onDispose {
           itemViewerViewModel.clearAll()
@@ -717,6 +971,7 @@ fun AegisVaultApp(
 
       ItemViewerScreen(
         uiState = uiState,
+        vaultLabel = activeLabel,
         onNavigateBack = {
           itemViewerViewModel.clearAll()
           setViewerItemId(null)
@@ -726,9 +981,10 @@ fun AegisVaultApp(
         onSelectPdfPage = itemViewerViewModel::goToPdfPage,
         onEditNoteClick = {
           val noteId = uiState.item?.objectFileName() ?: return@ItemViewerScreen
+          val current = sessionManager.currentBinding() ?: return@ItemViewerScreen
           itemViewerViewModel.clearAll()
           setViewerItemId(null)
-          beginNoteSession(noteId)
+          beginNoteSession(noteId, current.repository, current.session)
           navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) {
             popUpTo(AegisRoute.ROUTE_ITEM_VIEWER) { inclusive = true }
             launchSingleTop = true
@@ -742,7 +998,8 @@ fun AegisVaultApp(
         },
         onToggleExportPassphraseVisibility = itemViewerViewModel::toggleExportPassphraseVisibility,
         onSubmitExportReauth = {
-          itemViewerViewModel.verifyPassphraseForExport(vaultRepository) { item ->
+          val current = sessionManager.currentBinding() ?: return@ItemViewerScreen
+          itemViewerViewModel.verifyPassphraseForExport(current.repository) { item ->
             launchExportPicker(ExportTarget.VIEWER, item)
           }
         },
@@ -752,13 +1009,18 @@ fun AegisVaultApp(
     }
 
     composable(AegisRoute.ROUTE_NOTE_EDITOR) {
-      val activeSession = sessionManager.currentSession()
-      if (!sessionState.isUnlocked || activeSession == null) return@composable
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val activeLabel = vaultLabelForMode(binding.session.securityMode)
       val uiState by noteEditorViewModel.uiState.collectAsStateWithLifecycle()
       val noteId = selectedNoteItemId
       val editingSessionId = activeNoteSessionId ?: remember(sessionHolder) {
-        sessionHolder.beginNoteEditingSession(noteId).also { activeNoteSessionId = it }
+        sessionHolder.beginNoteEditingSession(noteId, binding.repository, binding.session).also {
+          activeNoteSessionId = it
+        }
       }
+      val originRepo = sessionHolder.pendingNoteEditorRepository ?: binding.repository
+      val originSession = sessionHolder.pendingNoteEditorSession ?: binding.session
 
       DisposableEffect(noteEditorViewModel, sessionHolder) {
         noteEditorViewModel.onObjectIdCommitted = { committedId ->
@@ -773,11 +1035,11 @@ fun AegisVaultApp(
         noteEditorViewModel.setAutosaveEnabled(sessionHolder.appPreferences.isNoteAutosaveEnabled())
       }
 
-      LaunchedEffect(activeSession, editingSessionId) {
+      LaunchedEffect(originSession, originRepo, editingSessionId) {
         if (noteId != null) {
           noteEditorViewModel.loadExistingNote(
-            repository = vaultRepository,
-            session = activeSession,
+            repository = originRepo,
+            session = originSession,
             objectIdHex = noteId,
             editingSessionId = editingSessionId,
           )
@@ -792,8 +1054,8 @@ fun AegisVaultApp(
         if (!leftEditorOnce.compareAndSet(false, true)) return
         noteEditorViewModel.clearAll()
         clearNoteSession()
-        sessionManager.currentSession()?.let { session ->
-          dashboardViewModel.loadItems(vaultRepository, session)
+        sessionManager.currentBinding()?.let { current ->
+          dashboardViewModel.loadItems(current.repository, current.session)
         }
         if (navController.currentDestination?.route == AegisRoute.ROUTE_NOTE_EDITOR) {
           navController.popBackStack()
@@ -802,40 +1064,38 @@ fun AegisVaultApp(
 
       NoteEditorScreen(
         uiState = uiState,
+        vaultLabel = activeLabel,
         onTitleChange = { value ->
           sessionManager.recordUserInteraction()
-          noteEditorViewModel.updateTitle(value, vaultRepository, sessionManager.currentSession())
+          noteEditorViewModel.updateTitle(value, originRepo, originSession)
         },
         onBodyChange = { value ->
           sessionManager.recordUserInteraction()
-          noteEditorViewModel.updateBody(value, vaultRepository, sessionManager.currentSession())
+          noteEditorViewModel.updateBody(value, originRepo, originSession)
         },
         onSaveClick = {
-          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
           noteEditorViewModel.saveNote(
-            repository = vaultRepository,
-            session = session,
+            repository = originRepo,
+            session = originSession,
             onSaved = {
-              sessionManager.currentSession()?.let { active ->
-                dashboardViewModel.loadItems(vaultRepository, active)
+              sessionManager.currentBinding()?.let { current ->
+                dashboardViewModel.loadItems(current.repository, current.session)
               }
             },
           )
         },
         onRetryAutosave = {
-          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
-          noteEditorViewModel.retryAutosave(vaultRepository, session)
+          noteEditorViewModel.retryAutosave(originRepo, originSession)
         },
         onBackClick = {
-          noteEditorViewModel.requestBack(vaultRepository, sessionManager.currentSession()) {
+          noteEditorViewModel.requestBack(originRepo, originSession) {
             leaveNoteEditor()
           }
         },
         onSaveAndLeave = {
-          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
           noteEditorViewModel.saveNote(
-            repository = vaultRepository,
-            session = session,
+            repository = originRepo,
+            session = originSession,
             onSaved = { leaveNoteEditor() },
           )
         },
@@ -845,29 +1105,26 @@ fun AegisVaultApp(
         onDismissUnsavedDialog = noteEditorViewModel::dismissUnsavedDialog,
         onRequestRestoreOpenedVersion = noteEditorViewModel::requestRestoreOpenedVersion,
         onConfirmRestoreOpenedVersion = {
-          noteEditorViewModel.confirmRestoreOpenedVersion(vaultRepository, sessionManager.currentSession())
+          noteEditorViewModel.confirmRestoreOpenedVersion(originRepo, originSession)
         },
         onDismissRestoreVersionDialog = noteEditorViewModel::dismissRestoreVersionDialog,
         onKeepPreviousVersionAndLeave = {
           noteEditorViewModel.keepPreviousVersionAndLeave { leaveNoteEditor() }
         },
         onSaveEmptyNoteAndLeave = {
-          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
-          noteEditorViewModel.saveEmptyNoteAndLeave(vaultRepository, session) { leaveNoteEditor() }
+          noteEditorViewModel.saveEmptyNoteAndLeave(originRepo, originSession) { leaveNoteEditor() }
         },
         onDeleteNoteAndLeave = {
-          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
-          noteEditorViewModel.deleteNoteAndLeave(vaultRepository, session) { leaveNoteEditor() }
+          noteEditorViewModel.deleteNoteAndLeave(originRepo, originSession) { leaveNoteEditor() }
         },
         onDismissEmptyExistingNoteDialog = noteEditorViewModel::dismissEmptyExistingNoteDialog,
         onRetrySaveAndLeave = {
-          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
-          noteEditorViewModel.retrySaveAndLeave(vaultRepository, session) { leaveNoteEditor() }
+          noteEditorViewModel.retrySaveAndLeave(originRepo, originSession) { leaveNoteEditor() }
         },
         onDismissLeaveFailedDialog = noteEditorViewModel::dismissLeaveFailedDialog,
         onLockVault = { lockVault() },
         onRequestExport = {
-          noteEditorViewModel.requestExport(vaultRepository, sessionManager.currentSession())
+          noteEditorViewModel.requestExport(originRepo, originSession)
         },
         onContinueExportWarning = noteEditorViewModel::proceedToExportReauth,
         onExportPassphraseChange = { value ->
@@ -876,7 +1133,7 @@ fun AegisVaultApp(
         },
         onToggleExportPassphraseVisibility = noteEditorViewModel::toggleExportPassphraseVisibility,
         onSubmitExportReauth = {
-          noteEditorViewModel.verifyPassphraseForExport(vaultRepository) { item ->
+          noteEditorViewModel.verifyPassphraseForExport(originRepo) { item ->
             launchExportPicker(ExportTarget.NOTE_EDITOR, item)
           }
         },
@@ -885,27 +1142,35 @@ fun AegisVaultApp(
     }
 
     composable(AegisRoute.ROUTE_BACKUP_RECOVERY) {
-      val activeSession = sessionManager.currentSession()
-      if (!sessionState.isUnlocked || activeSession == null) return@composable
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val activeLabel = vaultLabelForMode(binding.session.securityMode)
       val uiState by backupRecoveryViewModel.uiState.collectAsStateWithLifecycle()
 
-      LaunchedEffect(activeSession) {
-        backupRecoveryViewModel.loadLastTestRestoreDate(vaultRepository, activeSession)
+      LaunchedEffect(binding.session, binding.repository) {
+        backupRecoveryViewModel.loadLastTestRestoreDate(binding.repository, binding.session)
       }
 
       val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
       ) { result ->
-        // Always end the picker exception immediately upon returning from the system picker.
-        sessionManager.endSystemFilePickerException()
+        val pickerResult = sessionManager.endSystemFilePickerExceptionWithContext()
         val uri = result.data?.data
-        val session = sessionManager.currentSession()
-        if (result.resultCode == Activity.RESULT_OK && uri != null && session != null) {
+        val originSession = pickerResult.session
+        val originRepo = pickerResult.repository
+        if (
+          result.resultCode == Activity.RESULT_OK &&
+          uri != null &&
+          pickerResult.stillMatchesActiveSession &&
+          originSession != null &&
+          originRepo != null &&
+          originRepo.verifySessionMatchesRepository(originSession) == null
+        ) {
           backupRecoveryViewModel.startBackup(
             uri = uri,
             contentResolver = context.contentResolver,
-            repository = vaultRepository,
-            session = session,
+            repository = originRepo,
+            session = originSession,
             sessionManager = sessionManager,
           )
         }
@@ -914,50 +1179,59 @@ fun AegisVaultApp(
       val testRestorePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
       ) { uri ->
-        sessionManager.endSystemFilePickerException()
-        if (uri != null) {
+        val pickerResult = sessionManager.endSystemFilePickerExceptionWithContext()
+        if (uri != null && pickerResult.stillMatchesActiveSession) {
           backupRecoveryViewModel.onTestRestoreFilePicked(uri)
         }
       }
 
       fun launchCreateBackupPicker() {
-        val session = sessionManager.currentSession() ?: return
-        if (!session.isActive) return
+        val current = sessionManager.currentBinding() ?: return
+        if (!current.session.isActive) return
         val datePart = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
           addCategory(Intent.CATEGORY_OPENABLE)
           type = VaultConstants.BACKUP_MIME_TYPE
           putExtra(Intent.EXTRA_TITLE, "aegisvault-backup-$datePart${VaultConstants.BACKUP_FILE_EXTENSION}")
         }
-        sessionManager.beginSystemFilePickerException(SystemPickerKind.BACKUP)
+        sessionManager.beginSystemFilePickerException(
+          pickerKind = SystemPickerKind.BACKUP,
+          session = current.session,
+          repository = current.repository,
+        )
         try {
           createBackupLauncher.launch(intent)
         } catch (_: ActivityNotFoundException) {
-          sessionManager.endSystemFilePickerException()
+          sessionManager.endSystemFilePickerExceptionWithContext()
           backupRecoveryViewModel.onBackupPickerUnavailable()
         } catch (_: SecurityException) {
-          sessionManager.endSystemFilePickerException()
+          sessionManager.endSystemFilePickerExceptionWithContext()
           backupRecoveryViewModel.onBackupPickerUnavailable()
         }
       }
 
       fun launchTestRestorePicker() {
-        val session = sessionManager.currentSession() ?: return
-        if (!session.isActive) return
-        sessionManager.beginSystemFilePickerException(SystemPickerKind.BACKUP)
+        val current = sessionManager.currentBinding() ?: return
+        if (!current.session.isActive) return
+        sessionManager.beginSystemFilePickerException(
+          pickerKind = SystemPickerKind.BACKUP,
+          session = current.session,
+          repository = current.repository,
+        )
         try {
           testRestorePickerLauncher.launch(arrayOf("*/*"))
         } catch (_: ActivityNotFoundException) {
-          sessionManager.endSystemFilePickerException()
+          sessionManager.endSystemFilePickerExceptionWithContext()
           backupRecoveryViewModel.onBackupPickerUnavailable()
         } catch (_: SecurityException) {
-          sessionManager.endSystemFilePickerException()
+          sessionManager.endSystemFilePickerExceptionWithContext()
           backupRecoveryViewModel.onBackupPickerUnavailable()
         }
       }
 
       BackupRecoveryScreen(
         uiState = uiState,
+        vaultLabel = activeLabel,
         onNavigateBack = { navController.popBackStack() },
         onLockVault = { lockVault() },
         onCreateBackupClick = { launchCreateBackupPicker() },
@@ -969,11 +1243,11 @@ fun AegisVaultApp(
         },
         onToggleShowTestRecovery = backupRecoveryViewModel::toggleShowTestRecoveryInput,
         onSubmitTestRestore = {
-          sessionManager.currentSession()?.let { session ->
+          sessionManager.currentBinding()?.let { current ->
             backupRecoveryViewModel.runTestRestore(
               contentResolver = context.contentResolver,
-              repository = vaultRepository,
-              session = session,
+              repository = current.repository,
+              session = current.session,
             )
           }
         },
@@ -985,8 +1259,8 @@ fun AegisVaultApp(
         },
         onToggleShowRotatePassphrase = backupRecoveryViewModel::toggleShowRotatePassphrase,
         onSubmitRotateReauth = {
-          sessionManager.currentSession()?.let { session ->
-            backupRecoveryViewModel.submitRotateReauth(vaultRepository, session)
+          sessionManager.currentBinding()?.let { current ->
+            backupRecoveryViewModel.submitRotateReauth(current.repository, current.session)
           }
         },
         onProceedToRotateVerify = backupRecoveryViewModel::proceedToRotateVerify,
@@ -996,8 +1270,8 @@ fun AegisVaultApp(
           backupRecoveryViewModel.updateRotateChallengeInput(idx, value)
         },
         onVerifyRotateAndFinish = {
-          sessionManager.currentSession()?.let { session ->
-            backupRecoveryViewModel.verifyRotateAndFinish(vaultRepository, session)
+          sessionManager.currentBinding()?.let { current ->
+            backupRecoveryViewModel.verifyRotateAndFinish(current.repository, current.session)
           }
         },
         onDismissRotateDialog = backupRecoveryViewModel::dismissRotateDialog,
@@ -1005,16 +1279,17 @@ fun AegisVaultApp(
     }
 
     composable(AegisRoute.ROUTE_SECURITY_SETTINGS) {
-      val activeSession = sessionManager.currentSession()
-      if (!sessionState.isUnlocked || activeSession == null) return@composable
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val activeLabel = vaultLabelForMode(binding.session.securityMode)
       val uiState by securitySettingsViewModel.uiState.collectAsStateWithLifecycle()
       val settingsBackupManager = remember { VaultBackupManager() }
-      LaunchedEffect(context, vaultRepository, sessionHolder.appPreferences, activeSession) {
+      LaunchedEffect(context, binding.repository, sessionHolder.appPreferences, binding.session) {
         securitySettingsViewModel.syncPreferencesAndBiometricState(
           context = context,
-          repository = vaultRepository,
+          repository = binding.repository,
           autosaveEnabled = sessionHolder.appPreferences.isNoteAutosaveEnabled(),
-          session = activeSession,
+          session = binding.session,
           backupManager = settingsBackupManager,
         )
       }
@@ -1025,13 +1300,15 @@ fun AegisVaultApp(
       }
       SecuritySettingsScreen(
         uiState = uiState,
+        vaultLabel = activeLabel,
         onNavigateBack = { navController.popBackStack() },
         onSelectAutoLockTimeout = sessionManager::setAutoLockTimeout,
         onToggleBiometric = { enable ->
           if (enable) {
             securitySettingsViewModel.openEnableBiometricDialog()
           } else {
-            securitySettingsViewModel.disableBiometric(vaultRepository)
+            val current = sessionManager.currentBinding() ?: return@SecuritySettingsScreen
+            securitySettingsViewModel.disableBiometric(current.repository)
           }
         },
         onBiometricPassphraseChange = { value ->
@@ -1040,8 +1317,8 @@ fun AegisVaultApp(
         },
         onToggleShowBiometricPassphrase = securitySettingsViewModel::toggleShowBiometricPassphrase,
         onSubmitEnableBiometric = {
-          sessionManager.currentSession()?.let { session ->
-            securitySettingsViewModel.submitEnableBiometric(context, vaultRepository, session)
+          sessionManager.currentBinding()?.let { current ->
+            securitySettingsViewModel.submitEnableBiometric(context, current.repository, current.session)
           }
         },
         onDismissEnableBiometric = securitySettingsViewModel::dismissEnableBiometricDialog,
@@ -1070,7 +1347,7 @@ fun AegisVaultApp(
     registerDebugDestinations(
       navController = navController,
       onLockVault = { lockVault() },
-      canRenderProtectedContent = { sessionState.isUnlocked && sessionManager.currentSession() != null },
+      canRenderProtectedContent = { sessionState.isUnlocked && sessionManager.currentBinding() != null },
     )
   }
 }

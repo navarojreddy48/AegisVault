@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -204,6 +205,126 @@ class NoteEditorLayoutTest {
       "note_editor_body_input must be at least 160.dp high in landscape with keyboard open, was ${bodyLayoutHeightDp}dp",
       bodyLayoutHeightDp >= 160f,
     )
+  }
+
+  @Test
+  fun longNote20000LinesHasBoundedHeightAndEndCursorRemainsVisible() {
+    val lineCount = 20_000
+    val longBody = buildString(lineCount * 12) {
+      for (i in 1..lineCount) {
+        append("Line ")
+        append(i)
+        if (i < lineCount) append('\n')
+      }
+    }
+    var hostView: View? = null
+    var observedDensity = 1f
+    var latestBody = longBody
+
+    composeTestRule.setContent {
+      hostView = LocalView.current
+      observedDensity = LocalDensity.current.density
+
+      var uiState by remember {
+        mutableStateOf(
+          NoteEditorUiState(
+            title = "Huge note",
+            body = longBody,
+          ),
+        )
+      }
+
+      AegisVaultTheme(darkTheme = false) {
+        NoteEditorScreen(
+          uiState = uiState,
+          vaultLabel = "Everyday vault",
+          onTitleChange = { uiState = uiState.copy(title = it) },
+          onBodyChange = {
+            latestBody = it
+            uiState = uiState.copy(body = it)
+          },
+          onSaveClick = {},
+          onRetryAutosave = {},
+          onBackClick = {},
+          onSaveAndLeave = {},
+          onDiscardAndLeave = {},
+          onDismissUnsavedDialog = {},
+          onRequestRestoreOpenedVersion = {},
+          onConfirmRestoreOpenedVersion = {},
+          onDismissRestoreVersionDialog = {},
+          onKeepPreviousVersionAndLeave = {},
+          onSaveEmptyNoteAndLeave = {},
+          onDeleteNoteAndLeave = {},
+          onDismissEmptyExistingNoteDialog = {},
+          onRetrySaveAndLeave = {},
+          onDismissLeaveFailedDialog = {},
+          onLockVault = {},
+          onRequestExport = {},
+          onContinueExportWarning = {},
+          onExportPassphraseChange = {},
+          onToggleExportPassphraseVisibility = {},
+          onSubmitExportReauth = {},
+          onDismissExportDialog = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val imePx = (260 * observedDensity).toInt()
+    dispatchImeInsets(hostView!!, imePx)
+    composeTestRule.waitForIdle()
+
+    val bodyNode = composeTestRule.onNodeWithTag("note_editor_body_input")
+    bodyNode.assertIsDisplayed()
+    bodyNode.assertIsEnabled()
+
+    // Measure the node height: with fixed bodyMinHeight it must stay bounded (not grow to 20k lines).
+    val semanticsBefore = bodyNode.fetchSemanticsNode()
+    val layoutHeightDp = semanticsBefore.size.height / observedDensity
+    assertTrue(
+      "note_editor_body_input must be at least 160.dp high for a 20,000-line note, was ${layoutHeightDp}dp",
+      layoutHeightDp >= 160f,
+    )
+    assertTrue(
+      "note_editor_body_input must have a bounded fixed height for a 20,000-line note (must not expand unboundedly), was ${layoutHeightDp}dp",
+      layoutHeightDp < 640f,
+    )
+
+    // Move selection to the very end of the 20,000-line note and type a marker.
+    val endOffset = longBody.length
+    val marker = "\nEND_MARKER_20K"
+    composeTestRule.runOnIdle {
+      val setSelection = semanticsBefore.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.SetSelection)
+      assertNotNull("note_editor_body_input must support SetSelection", setSelection)
+      setSelection!!.action?.invoke(endOffset, endOffset, true)
+    }
+    bodyNode.performClick()
+    composeTestRule.runOnIdle {
+      val currentSemantics = bodyNode.fetchSemanticsNode()
+      val setSelection = currentSemantics.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.SetSelection)
+      setSelection?.action?.invoke(endOffset, endOffset, true)
+    }
+    bodyNode.performTextInput(marker)
+    composeTestRule.waitForIdle()
+
+    assertTrue(
+      "Typed text at end of 20,000-line note must be appended to note state",
+      latestBody.contains(marker),
+    )
+
+    val semanticsAfter = bodyNode.fetchSemanticsNode()
+    val heightAfterDp = semanticsAfter.size.height / observedDensity
+    assertTrue(
+      "note_editor_body_input height must remain bounded after typing at end, was ${heightAfterDp}dp",
+      heightAfterDp in 160f..640f,
+    )
+    val selection = semanticsAfter.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TextSelectionRange)
+    assertNotNull("TextSelectionRange should be exposed on note_editor_body_input", selection)
+    assertTrue(
+      "Cursor selection should remain at the end of the note after typing",
+      selection!!.end >= endOffset,
+    )
+    bodyNode.assertIsDisplayed()
   }
 
   private fun dispatchImeInsets(view: View, imeBottomPx: Int) {

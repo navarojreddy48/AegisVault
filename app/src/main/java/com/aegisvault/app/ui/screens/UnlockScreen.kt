@@ -55,6 +55,9 @@ import com.aegisvault.app.ui.viewmodel.UnlockUiState
 @Composable
 fun UnlockScreen(
   uiState: UnlockUiState,
+  vaultLabel: String? = null,
+  showSwitchVault: Boolean = false,
+  showAddAnotherVault: Boolean = false,
   onNavigateBack: (() -> Unit)?,
   onInputChange: (String) -> Unit,
   onToggleShowInput: () -> Unit,
@@ -62,14 +65,23 @@ fun UnlockScreen(
   onUnlockClick: () -> Unit,
   onFingerprintUnlockClick: () -> Unit = {},
   onDismissExportLockedNotice: () -> Unit = {},
+  onSwitchVaultClick: () -> Unit = {},
+  onAddAnotherVaultClick: () -> Unit = {},
   onGoToCreateVault: () -> Unit,
 ) {
+  val resolvedLabel = vaultLabel ?: stringResource(
+    when {
+      uiState.vaultDamaged -> R.string.vault_label_damaged
+      uiState.vaultSecurityMode == SecurityMode.HARDWARE_BOUND -> R.string.vault_label_private
+      else -> R.string.vault_label_everyday
+    },
+  )
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = stringResource(R.string.unlock_title),
+        title = stringResource(R.string.unlock_title_for_vault, resolvedLabel),
         onNavigateBack = onNavigateBack,
       )
     },
@@ -125,13 +137,16 @@ fun UnlockScreen(
         val isRecovery = uiState.mode == UnlockMode.RECOVERY_CODE
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            text = stringResource(
-              if (isRecovery) R.string.unlock_recovery_headline else R.string.unlock_headline,
-            ),
+            text = when {
+              uiState.vaultDamaged -> stringResource(R.string.unlock_damaged_title)
+              isRecovery -> stringResource(R.string.unlock_recovery_headline)
+              else -> resolvedLabel
+            },
             style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
+            color = if (uiState.vaultDamaged) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.testTag("unlock_vault_label"),
           )
-          if (uiState.vaultSecurityMode == SecurityMode.HARDWARE_BOUND) {
+          if (!uiState.vaultDamaged && uiState.vaultSecurityMode == SecurityMode.HARDWARE_BOUND) {
             Text(
               text = stringResource(R.string.unlock_mode_fortress_badge),
               style = MaterialTheme.typography.labelMedium,
@@ -140,9 +155,11 @@ fun UnlockScreen(
             )
           }
           Text(
-            text = stringResource(
-              if (isRecovery) R.string.unlock_recovery_description else R.string.unlock_description,
-            ),
+            text = when {
+              uiState.vaultDamaged -> stringResource(R.string.unlock_damaged_body)
+              isRecovery -> stringResource(R.string.unlock_recovery_description)
+              else -> stringResource(R.string.unlock_description)
+            },
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -160,7 +177,7 @@ fun UnlockScreen(
           modifier = Modifier
             .fillMaxWidth()
             .testTag("unlock_input"),
-          enabled = !uiState.isWorking && uiState.cooldownSeconds == 0,
+          enabled = !uiState.vaultDamaged && !uiState.isWorking && uiState.cooldownSeconds == 0,
           singleLine = !isRecovery,
           maxLines = if (isRecovery) 2 else 1,
           shape = MaterialTheme.shapes.medium,
@@ -247,7 +264,7 @@ fun UnlockScreen(
 
         Button(
           onClick = onUnlockClick,
-          enabled = !uiState.isWorking && uiState.cooldownSeconds == 0 && uiState.input.isNotEmpty(),
+          enabled = !uiState.vaultDamaged && !uiState.isWorking && uiState.cooldownSeconds == 0 && uiState.input.isNotEmpty(),
           modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
@@ -279,7 +296,13 @@ fun UnlockScreen(
           }
         }
 
-        if (!isRecovery && uiState.canUseBiometric && !uiState.passphraseReminderDue) {
+        if (
+          !uiState.vaultDamaged &&
+          uiState.vaultSecurityMode == SecurityMode.STANDARD &&
+          !isRecovery &&
+          uiState.canUseBiometric &&
+          !uiState.passphraseReminderDue
+        ) {
           OutlinedButton(
             onClick = onFingerprintUnlockClick,
             enabled = !uiState.isWorking && uiState.cooldownSeconds == 0,
@@ -306,27 +329,61 @@ fun UnlockScreen(
           }
         }
 
-        OutlinedButton(
-          onClick = {
-            onSwitchMode(if (isRecovery) UnlockMode.PASSPHRASE else UnlockMode.RECOVERY_CODE)
-          },
-          enabled = !uiState.isWorking,
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .testTag("unlock_switch_mode_button"),
-          shape = MaterialTheme.shapes.medium,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-          colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = MaterialTheme.colorScheme.primary,
-          ),
-        ) {
-          Text(
-            text = stringResource(
-              if (isRecovery) R.string.unlock_use_passphrase else R.string.unlock_use_recovery,
+        if (!uiState.vaultDamaged) {
+          OutlinedButton(
+            onClick = {
+              onSwitchMode(if (isRecovery) UnlockMode.PASSPHRASE else UnlockMode.RECOVERY_CODE)
+            },
+            enabled = !uiState.isWorking,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 52.dp)
+              .testTag("unlock_switch_mode_button"),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            colors = ButtonDefaults.outlinedButtonColors(
+              contentColor = MaterialTheme.colorScheme.primary,
             ),
-            style = MaterialTheme.typography.labelLarge,
-          )
+          ) {
+            Text(
+              text = stringResource(
+                if (isRecovery) R.string.unlock_use_passphrase else R.string.unlock_use_recovery,
+              ),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
+        }
+
+        if (showSwitchVault) {
+          TextButton(
+            onClick = onSwitchVaultClick,
+            enabled = !uiState.isWorking,
+            modifier = Modifier
+              .align(Alignment.CenterHorizontally)
+              .heightIn(min = 48.dp)
+              .testTag("unlock_switch_vault_button"),
+          ) {
+            Text(
+              text = stringResource(R.string.action_switch_vault),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
+        }
+
+        if (showAddAnotherVault) {
+          TextButton(
+            onClick = onAddAnotherVaultClick,
+            enabled = !uiState.isWorking,
+            modifier = Modifier
+              .align(Alignment.CenterHorizontally)
+              .heightIn(min = 48.dp)
+              .testTag("unlock_add_another_vault_button"),
+          ) {
+            Text(
+              text = stringResource(R.string.action_add_another_vault),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
         }
 
         if (!uiState.vaultExists) {

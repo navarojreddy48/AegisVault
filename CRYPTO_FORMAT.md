@@ -181,7 +181,9 @@ Decryption reads the stream completely through verified EOF **and** checks that 
 - **Recovery envelope (`AEGR`)**: `magic (4B "AEGR") || formatVersion (4B BE) || vaultIdLen (4B BE) || vaultId || securityMode (1B) || ciphertextLen (4B BE) || XChaCha20Poly1305(VMK, AD)`.
   - AD uses purpose `"recovery-envelope"`, `formatVersion`, `vaultId`, `securityMode`, empty `objectId`, and `hasArgon2 = 0x00`.
 
-## 10. Vault Header (`filesDir/vault/header`)
+## 10. Vault Header (`filesDir/vault/header` and `filesDir/vault2/header`)
+
+The app stores up to two completely independent vaults in two fixed directories under app-private storage: `filesDir/vault` and `filesDir/vault2`. Existing vaults are never moved, renamed, or rewritten. Vault type (`STANDARD` or `HARDWARE_BOUND`) is always determined from `securityMode` in the vault header, never from the directory name. At most one `STANDARD` vault and one `HARDWARE_BOUND` vault may be installed simultaneously. A folder with a damaged header or unexpected non-empty contents is kept untouched and is never treated as free. The binary format of every file inside a vault folder is unchanged.
 
 Written atomically (temp file -> `fsync` -> rename). Contains **no** plaintext secrets, passphrases, or keys:
 
@@ -195,11 +197,11 @@ Written atomically (temp file -> `fsync` -> rename). Contains **no** plaintext s
 
 Strict parsing enforces `MAX_HEADER_FILE_BYTES = 8192`, rejects unknown versions/modes (including `passphrase_only`), rejects out-of-range Argon2 parameters before allocation, rejects trailing bytes, and verifies outer header fields match both inner envelopes.
 
-## 11. Encrypted Vault Index (`filesDir/vault/index`)
+## 11. Encrypted Vault Index (`<vaultDir>/index`)
 
 Serialized with magic `"AVIX"` (`4B`), `formatVersion` (`4B`), monotonic `revision` (`8B BE`), `itemCount` (`4B BE`, max `100000`), and per-item records (`objectId` 16B, `wrappedDek`, `name` UTF-8, `type` 1B, `mimeType` UTF-8, `plaintextSize`, `createdAt`, `updatedAt`, `ciphertextLength`).
 
-Encrypted as one file with `XChaCha20Poly1305` using `indexKey` and length-prefixed AD (`purpose = "index"`, `vaultId`, `securityMode`). Written atomically (temp file -> `fsync` -> rename). Ciphertext object files live under `filesDir/vault/objects/<hex-object-id>`.
+Encrypted as one file with `XChaCha20Poly1305` using `indexKey` and length-prefixed AD (`purpose = "index"`, `vaultId`, `securityMode`). Written atomically (temp file -> `fsync` -> rename). Ciphertext object files live under `<vaultDir>/objects/<hex-object-id>` (where `<vaultDir>` is `filesDir/vault` or `filesDir/vault2`).
 
 ## 12. Portable Encrypted Backup Format (`.aegisbackup`)
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -90,8 +91,11 @@ fun NoteEditorScreen(
   onToggleExportPassphraseVisibility: () -> Unit,
   onSubmitExportReauth: () -> Unit,
   onDismissExportDialog: () -> Unit,
+  vaultLabel: String? = null,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
+  val topTitle = vaultLabel?.let { stringResource(R.string.note_editor_title_vault, it) }
+    ?: stringResource(R.string.note_editor_title)
 
   BackHandler(enabled = true, onBack = onBackClick)
 
@@ -100,7 +104,7 @@ fun NoteEditorScreen(
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = stringResource(R.string.note_editor_title),
+        title = topTitle,
         onNavigateBack = onBackClick,
         onLockClick = onLockVault,
         extraActions = {
@@ -369,7 +373,7 @@ fun NoteEditorScreen(
                 onValueChange = onBodyChange,
                 modifier = Modifier
                   .fillMaxWidth()
-                  .heightIn(min = bodyMinHeight)
+                  .height(bodyMinHeight)
                   .testTag("note_editor_body_input"),
                 enabled = true,
                 label = { Text(stringResource(R.string.note_editor_body_label)) },
@@ -571,6 +575,7 @@ fun NoteEditorScreen(
 
   ExportDialogsHost(
     exportState = uiState.export,
+    vaultLabel = vaultLabel,
     onContinueFromWarning = onContinueExportWarning,
     onPassphraseChange = onExportPassphraseChange,
     onTogglePassphraseVisibility = onToggleExportPassphraseVisibility,

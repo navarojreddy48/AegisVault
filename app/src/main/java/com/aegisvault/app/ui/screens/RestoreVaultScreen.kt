@@ -153,11 +153,13 @@ fun RestoreVaultScreen(
                   color = MaterialTheme.colorScheme.error,
                 )
               }
-              Text(
-                text = stringResource(R.string.restore_exists_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+                Text(
+                  text = stringResource(
+                    if (uiState.isSecondVault) R.string.restore_error_slots_full else R.string.restore_exists_body,
+                  ),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               Button(
                 onClick = onGoToUnlock,
                 modifier = Modifier
@@ -308,6 +310,26 @@ fun RestoreVaultScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                   )
                   if (preview != null) {
+                    val backupTypeLabel = stringResource(
+                      if (preview.securityMode == SecurityMode.HARDWARE_BOUND) {
+                        R.string.vault_label_private
+                      } else {
+                        R.string.vault_label_everyday
+                      },
+                    )
+                    Text(
+                      text = stringResource(R.string.restore_backup_type_label, backupTypeLabel),
+                      style = MaterialTheme.typography.titleSmall,
+                      color = MaterialTheme.colorScheme.secondary,
+                      modifier = Modifier.testTag("restore_backup_type_label"),
+                    )
+                    if (uiState.isSecondVault) {
+                      Text(
+                        text = stringResource(R.string.restore_second_vault_note, backupTypeLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
                     if (preview.securityMode == SecurityMode.HARDWARE_BOUND) {
                       Text(
                         text = stringResource(R.string.restore_fortress_badge),
@@ -391,6 +413,20 @@ fun RestoreVaultScreen(
                   modifier = Modifier.padding(20.dp),
                   verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                  uiState.preview?.let { preview ->
+                    val backupTypeLabel = stringResource(
+                      if (preview.securityMode == SecurityMode.HARDWARE_BOUND) {
+                        R.string.vault_label_private
+                      } else {
+                        R.string.vault_label_everyday
+                      },
+                    )
+                    Text(
+                      text = stringResource(R.string.restore_backup_type_label, backupTypeLabel),
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.secondary,
+                    )
+                  }
                   Text(
                     text = stringResource(R.string.restore_passphrase_title),
                     style = MaterialTheme.typography.titleLarge,
@@ -545,6 +581,20 @@ fun RestoreVaultScreen(
                       style = MaterialTheme.typography.titleLarge,
                     )
                   }
+                  uiState.preview?.let { preview ->
+                    val backupTypeLabel = stringResource(
+                      if (preview.securityMode == SecurityMode.HARDWARE_BOUND) {
+                        R.string.vault_label_private
+                      } else {
+                        R.string.vault_label_everyday
+                      },
+                    )
+                    Text(
+                      text = stringResource(R.string.restore_backup_type_label, backupTypeLabel),
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.secondary,
+                    )
+                  }
                   Text(
                     text = stringResource(R.string.restore_success_body),
                     style = MaterialTheme.typography.bodyMedium,
@@ -572,7 +622,7 @@ fun RestoreVaultScreen(
     }
   }
 
-  if (uiState.showFortressDowngradeDialog) {
+  if (uiState.showFortressDowngradeDialog && !uiState.conversionBlockedStandardExists) {
     AlertDialog(
       onDismissRequest = onDismissFortressDowngrade,
       containerColor = MaterialTheme.colorScheme.surface,

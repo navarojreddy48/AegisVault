@@ -14,6 +14,8 @@ import com.aegisvault.app.vault.PassphraseStrength
 import com.aegisvault.app.vault.PassphraseValidationResult
 import com.aegisvault.app.vault.PassphraseValidator
 import com.aegisvault.app.vault.VaultBackupManager
+import com.aegisvault.app.vault.VaultRegistry
+import com.aegisvault.app.vault.VaultRegistrySnapshot
 import com.aegisvault.app.vault.VaultRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +35,10 @@ enum class RestoreStep {
 
 data class RestoreVaultUiState(
   val vaultAlreadyExists: Boolean = false,
+  val isSecondVault: Boolean = false,
+  val existingStandardVault: Boolean = false,
+  val existingFortressVault: Boolean = false,
+  val conversionBlockedStandardExists: Boolean = false,
   val step: RestoreStep = RestoreStep.PICK_FILE,
   val hasSelectedFile: Boolean = false,
   val recoveryCodeInput: String = "",
@@ -62,6 +68,19 @@ class RestoreVaultViewModel(
     _uiState.update { it.copy(vaultAlreadyExists = exists, hasUnfinishedSetup = unfinishedSetup) }
   }
 
+  fun syncRegistryState(snapshot: VaultRegistrySnapshot) {
+    val noFreeSlot = snapshot.isLoaded && snapshot.freeSlot == null
+    _uiState.update {
+      it.copy(
+        vaultAlreadyExists = noFreeSlot,
+        isSecondVault = snapshot.existingVaults.isNotEmpty(),
+        existingStandardVault = snapshot.hasStandardVault(),
+        existingFortressVault = snapshot.hasFortressVault(),
+        hasUnfinishedSetup = snapshot.unfinishedSlots.isNotEmpty(),
+      )
+    }
+  }
+
   fun onBackupFileSelected(uri: Uri) {
     selectedBackupUri = uri
     _uiState.update {
@@ -72,6 +91,7 @@ class RestoreVaultViewModel(
         showRecoveryCode = false,
         preview = null,
         errorRes = null,
+        conversionBlockedStandardExists = false,
       )
     }
   }
@@ -89,8 +109,24 @@ class RestoreVaultViewModel(
   }
 
   fun inspectBackup(contentResolver: ContentResolver, repository: VaultRepository) {
-    if (repository.vaultExists()) {
+    inspectBackupInternal(contentResolver, singleRepo = repository, registry = null)
+  }
+
+  fun inspectBackup(contentResolver: ContentResolver, registry: VaultRegistry) {
+    inspectBackupInternal(contentResolver, singleRepo = null, registry = registry)
+  }
+
+  private fun inspectBackupInternal(
+    contentResolver: ContentResolver,
+    singleRepo: VaultRepository?,
+    registry: VaultRegistry?,
+  ) {
+    if (singleRepo != null && singleRepo.vaultExists()) {
       _uiState.update { it.copy(vaultAlreadyExists = true, errorRes = R.string.restore_error_exists) }
+      return
+    }
+    if (registry != null && registry.findFreeSlot() == null) {
+      _uiState.update { it.copy(vaultAlreadyExists = true, errorRes = R.string.restore_error_slots_full) }
       return
     }
     val uri = selectedBackupUri ?: return
@@ -98,13 +134,14 @@ class RestoreVaultViewModel(
     if (current.isInspecting) return
 
     val codeChars = current.recoveryCodeInput.toCharArray()
-    _uiState.update { it.copy(isInspecting = true, errorRes = null) }
+    _uiState.update { it.copy(isInspecting = true, errorRes = null, conversionBlockedStandardExists = false) }
 
     viewModelScope.launch {
       try {
         val result = backupManager.inspectBackupAsync(
           inputStreamProvider = { contentResolver.openInputStream(uri) },
           recoveryCodeInput = codeChars,
+          registry = registry,
         )
         when (result) {
           is BackupResult.Success -> {
@@ -118,11 +155,7 @@ class RestoreVaultViewModel(
             }
           }
           is BackupResult.Failure -> {
-            val errRes = when (result.error) {
-              BackupError.WRONG_RECOVERY_CODE -> R.string.restore_error_wrong_code
-              BackupError.IO_ERROR -> R.string.backup_test_open_failed
-              else -> R.string.restore_error_corrupt
-            }
+            val errRes = mapBackupErrorToRes(result.error)
             _uiState.update { it.copy(isInspecting = false, errorRes = errRes) }
           }
         }
@@ -183,6 +216,38 @@ class RestoreVaultViewModel(
     )
   }
 
+  fun confirmDowngradeAndRestore(
+    contentResolver: ContentResolver,
+    registry: VaultRegistry,
+    onRestoreRunningChanged: (Boolean) -> Unit = {},
+    onSuccess: () -> Unit = {},
+  ) {
+    if (registry.snapshot().hasStandardVault()) {
+      _uiState.update {
+        it.copy(
+          showFortressDowngradeDialog = false,
+          fortressDialogIsTemporary = false,
+          conversionBlockedStandardExists = true,
+          errorRes = R.string.restore_error_conversion_blocked_standard_exists,
+        )
+      }
+      return
+    }
+    _uiState.update {
+      it.copy(
+        showFortressDowngradeDialog = false,
+        fortressDialogIsTemporary = false,
+      )
+    }
+    startRestore(
+      contentResolver = contentResolver,
+      registry = registry,
+      allowFortressDowngradeToStandard = true,
+      onRestoreRunningChanged = onRestoreRunningChanged,
+      onSuccess = onSuccess,
+    )
+  }
+
   fun retryFortressRestore(
     contentResolver: ContentResolver,
     repository: VaultRepository,
@@ -202,6 +267,27 @@ class RestoreVaultViewModel(
     )
   }
 
+  fun retryFortressRestore(
+    contentResolver: ContentResolver,
+    registry: VaultRegistry,
+    onRestoreRunningChanged: (Boolean) -> Unit = {},
+    onSuccess: () -> Unit = {},
+  ) {
+    _uiState.update {
+      it.copy(
+        showFortressDowngradeDialog = false,
+        fortressDialogIsTemporary = false,
+      )
+    }
+    startRestore(
+      contentResolver = contentResolver,
+      registry = registry,
+      allowFortressDowngradeToStandard = false,
+      onRestoreRunningChanged = onRestoreRunningChanged,
+      onSuccess = onSuccess,
+    )
+  }
+
   fun dismissFortressDowngradeDialog() {
     _uiState.update {
       it.copy(
@@ -217,9 +303,54 @@ class RestoreVaultViewModel(
     allowFortressDowngradeToStandard: Boolean = false,
     onRestoreRunningChanged: (Boolean) -> Unit = {},
   ) {
-    if (repository.vaultExists()) {
-      _uiState.update { it.copy(vaultAlreadyExists = true, errorRes = R.string.restore_error_exists) }
-      return
+    startRestoreInternal(
+      contentResolver = contentResolver,
+      singleRepo = repository,
+      registry = null,
+      allowFortressDowngradeToStandard = allowFortressDowngradeToStandard,
+      onRestoreRunningChanged = onRestoreRunningChanged,
+      onSuccess = {},
+    )
+  }
+
+  fun startRestore(
+    contentResolver: ContentResolver,
+    registry: VaultRegistry,
+    allowFortressDowngradeToStandard: Boolean = false,
+    onRestoreRunningChanged: (Boolean) -> Unit = {},
+    onSuccess: () -> Unit = {},
+  ) {
+    startRestoreInternal(
+      contentResolver = contentResolver,
+      singleRepo = null,
+      registry = registry,
+      allowFortressDowngradeToStandard = allowFortressDowngradeToStandard,
+      onRestoreRunningChanged = onRestoreRunningChanged,
+      onSuccess = onSuccess,
+    )
+  }
+
+  private fun startRestoreInternal(
+    contentResolver: ContentResolver,
+    singleRepo: VaultRepository?,
+    registry: VaultRegistry?,
+    allowFortressDowngradeToStandard: Boolean,
+    onRestoreRunningChanged: (Boolean) -> Unit,
+    onSuccess: () -> Unit,
+  ) {
+    val targetRepo = when {
+      registry != null -> registry.findFreeRepository() ?: run {
+        _uiState.update { it.copy(vaultAlreadyExists = true, errorRes = R.string.restore_error_slots_full) }
+        return
+      }
+      singleRepo != null -> {
+        if (singleRepo.vaultExists()) {
+          _uiState.update { it.copy(vaultAlreadyExists = true, errorRes = R.string.restore_error_exists) }
+          return
+        }
+        singleRepo
+      }
+      else -> return
     }
     val uri = selectedBackupUri ?: run {
       _uiState.update {
@@ -257,6 +388,7 @@ class RestoreVaultViewModel(
         step = RestoreStep.RESTORING,
         restoreProgress = BackupProgress(0, state.preview?.itemCount ?: 0, isVerifying = true),
         errorRes = null,
+        conversionBlockedStandardExists = false,
       )
     }
     onRestoreRunningChanged(true)
@@ -267,8 +399,9 @@ class RestoreVaultViewModel(
           inputStreamProvider = { contentResolver.openInputStream(uri) },
           recoveryCodeInput = codeChars,
           newPassphrase = passChars,
-          targetVaultDir = repository.vaultDirForBackup(),
+          targetVaultDir = targetRepo.vaultDirForBackup(),
           allowFortressDowngradeToStandard = allowFortressDowngradeToStandard,
+          registry = registry,
           onProgress = { progress ->
             _uiState.update { it.copy(restoreProgress = progress) }
           },
@@ -284,13 +417,28 @@ class RestoreVaultViewModel(
                 errorRes = null,
                 showFortressDowngradeDialog = false,
                 fortressDialogIsTemporary = false,
+                conversionBlockedStandardExists = false,
               )
             }
+            onSuccess()
           }
           is BackupResult.Failure -> {
             val isFortressError = result.error == BackupError.FORTRESS_HARDWARE_UNAVAILABLE ||
               result.error == BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR
-            if (isFortressError && !allowFortressDowngradeToStandard) {
+            val standardAlreadyExists = registry?.snapshot()?.hasStandardVault() == true
+            if (isFortressError && standardAlreadyExists) {
+              // Never offer Standard conversion when an Everyday vault is already installed.
+              _uiState.update { current ->
+                current.copy(
+                  step = RestoreStep.SET_PASSPHRASE,
+                  restoreProgress = null,
+                  showFortressDowngradeDialog = false,
+                  fortressDialogIsTemporary = false,
+                  conversionBlockedStandardExists = true,
+                  errorRes = R.string.restore_error_conversion_blocked_standard_exists,
+                )
+              }
+            } else if (isFortressError && !allowFortressDowngradeToStandard) {
               _uiState.update { current ->
                 current.copy(
                   step = RestoreStep.SET_PASSPHRASE,
@@ -301,16 +449,12 @@ class RestoreVaultViewModel(
                 )
               }
             } else {
-              val errRes = when (result.error) {
-                BackupError.VAULT_ALREADY_EXISTS -> R.string.restore_error_exists
-                BackupError.WRONG_RECOVERY_CODE -> R.string.restore_error_wrong_code
-                BackupError.LOW_STORAGE -> R.string.restore_error_low_storage
-                BackupError.INVALID_PASSPHRASE -> R.string.restore_error_passphrase_short
-                BackupError.COMMON_PASSPHRASE -> R.string.restore_error_passphrase_common
-                BackupError.CORRUPTED_OR_INVALID_BACKUP -> R.string.restore_error_corrupt
-                else -> R.string.restore_error_io
-              }
-              handleRestoreFailure(errRes, vaultExists = result.error == BackupError.VAULT_ALREADY_EXISTS)
+              val errRes = mapBackupErrorToRes(result.error)
+              handleRestoreFailure(
+                errRes = errRes,
+                vaultExists = result.error == BackupError.VAULT_ALREADY_EXISTS && registry == null,
+                conversionBlocked = result.error == BackupError.CONVERSION_BLOCKED_STANDARD_EXISTS,
+              )
             }
           }
         }
@@ -328,7 +472,25 @@ class RestoreVaultViewModel(
     }
   }
 
-  private fun handleRestoreFailure(errRes: Int, vaultExists: Boolean) {
+  private fun mapBackupErrorToRes(error: BackupError): Int = when (error) {
+    BackupError.VAULT_ALREADY_EXISTS -> R.string.restore_error_exists
+    BackupError.VAULT_ID_ALREADY_INSTALLED -> R.string.restore_error_vault_id_exists
+    BackupError.VAULT_TYPE_ALREADY_EXISTS -> R.string.restore_error_vault_type_exists
+    BackupError.CONVERSION_BLOCKED_STANDARD_EXISTS -> R.string.restore_error_conversion_blocked_standard_exists
+    BackupError.WRONG_RECOVERY_CODE -> R.string.restore_error_wrong_code
+    BackupError.LOW_STORAGE -> R.string.restore_error_low_storage
+    BackupError.INVALID_PASSPHRASE -> R.string.restore_error_passphrase_short
+    BackupError.COMMON_PASSPHRASE -> R.string.restore_error_passphrase_common
+    BackupError.CORRUPTED_OR_INVALID_BACKUP -> R.string.restore_error_corrupt
+    BackupError.IO_ERROR -> R.string.restore_error_io
+    else -> R.string.restore_error_io
+  }
+
+  private fun handleRestoreFailure(
+    errRes: Int,
+    vaultExists: Boolean,
+    conversionBlocked: Boolean = false,
+  ) {
     _uiState.update { current ->
       val missingInputs = selectedBackupUri == null || current.recoveryCodeInput.isBlank()
       current.copy(
@@ -337,6 +499,7 @@ class RestoreVaultViewModel(
         restoreProgress = null,
         errorRes = errRes,
         vaultAlreadyExists = vaultExists,
+        conversionBlockedStandardExists = conversionBlocked,
       )
     }
   }

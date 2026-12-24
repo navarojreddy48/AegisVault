@@ -37,6 +37,7 @@ import com.aegisvault.app.ui.viewmodel.ExportUiState
 @Composable
 fun ExportDialogsHost(
   exportState: ExportUiState,
+  vaultLabel: String? = null,
   onContinueFromWarning: () -> Unit,
   onPassphraseChange: (String) -> Unit,
   onTogglePassphraseVisibility: () -> Unit,
@@ -64,11 +65,20 @@ fun ExportDialogsHost(
           )
         },
         text = {
-          Text(
-            text = stringResource(R.string.export_warning_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vaultLabel != null) {
+              Text(
+                text = stringResource(R.string.export_dialog_vault_note, vaultLabel),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary,
+              )
+            }
+            Text(
+              text = stringResource(R.string.export_warning_body),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         },
         confirmButton = {
           Button(
@@ -107,6 +117,13 @@ fun ExportDialogsHost(
         },
         text = {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (vaultLabel != null) {
+              Text(
+                text = stringResource(R.string.export_dialog_vault_note, vaultLabel),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary,
+              )
+            }
             Text(
               text = stringResource(R.string.export_reauth_body),
               style = MaterialTheme.typography.bodyMedium,

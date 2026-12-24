@@ -73,12 +73,20 @@ fun CreateVaultScreen(
   // Block Back (including system Back gesture) while committing the vault to disk.
   BackHandler(enabled = uiState.isCommitting) {}
 
+  val topBarTitle = when {
+    uiState.isAddingSecondVault && uiState.selectedMode == SecurityMode.HARDWARE_BOUND ->
+      stringResource(R.string.create_vault_private_title)
+    uiState.isAddingSecondVault && uiState.selectedMode == SecurityMode.STANDARD ->
+      stringResource(R.string.create_vault_everyday_title)
+    else -> stringResource(R.string.create_vault_title)
+  }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = stringResource(R.string.create_vault_title),
+        title = topBarTitle,
         onNavigateBack = if (uiState.isCommitting) null else onNavigateBack,
       )
     },
@@ -110,6 +118,7 @@ fun CreateVaultScreen(
           )
           CreateVaultStep.SHOW_RECOVERY_CODE -> ShowRecoveryCodeStep(
             selectedMode = uiState.selectedMode,
+            isAddingSecondVault = uiState.isAddingSecondVault,
             recoveryGroups = uiState.recoveryGroups,
             onConfirmWrittenDown = onProceedToVerification,
           )
@@ -143,9 +152,9 @@ private fun EnterPassphraseStep(
   EyebrowLabel(
     text = stringResource(
       if (uiState.selectedMode == SecurityMode.HARDWARE_BOUND) {
-        R.string.create_vault_mode_fortress
+        R.string.vault_label_private
       } else {
-        R.string.create_vault_eyebrow
+        R.string.vault_label_everyday
       },
     ),
   )
@@ -163,105 +172,162 @@ private fun EnterPassphraseStep(
     )
   }
 
+  if (uiState.isAddingSecondVault) {
+    val targetLabel = stringResource(
+      if (uiState.selectedMode == SecurityMode.HARDWARE_BOUND) {
+        R.string.vault_label_private
+      } else {
+        R.string.vault_label_everyday
+      },
+    )
+    Surface(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("create_vault_second_advice_card"),
+      shape = MaterialTheme.shapes.medium,
+      color = MaterialTheme.colorScheme.secondaryContainer,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.create_vault_second_banner_title),
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        Text(
+          text = stringResource(R.string.create_vault_second_passphrase_advice),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        Text(
+          text = stringResource(R.string.create_vault_second_recovery_advice, targetLabel),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        Text(
+          text = stringResource(R.string.vault_stay_separate_note),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+      }
+    }
+  }
+
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Text(
       text = stringResource(R.string.create_vault_mode_label),
       style = MaterialTheme.typography.labelLarge,
       color = MaterialTheme.colorScheme.onBackground,
     )
+    val allowStandard = SecurityMode.STANDARD in uiState.allowedModes
+    val allowFortress = SecurityMode.HARDWARE_BOUND in uiState.allowedModes
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      val standardSelected = uiState.selectedMode == SecurityMode.STANDARD
-      Surface(
-        onClick = { onSelectMode(SecurityMode.STANDARD) },
-        enabled = !uiState.isWorking,
-        modifier = Modifier
-          .weight(1f)
-          .heightIn(min = 48.dp)
-          .testTag("create_vault_mode_standard"),
-        shape = MaterialTheme.shapes.medium,
-        color = if (standardSelected) {
-          MaterialTheme.colorScheme.secondaryContainer
-        } else {
-          MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-          width = if (standardSelected) 1.5.dp else 1.dp,
+      if (allowStandard) {
+        val standardSelected = uiState.selectedMode == SecurityMode.STANDARD
+        Surface(
+          onClick = { onSelectMode(SecurityMode.STANDARD) },
+          enabled = !uiState.isWorking,
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .testTag("create_vault_mode_standard"),
+          shape = MaterialTheme.shapes.medium,
           color = if (standardSelected) {
-            MaterialTheme.colorScheme.secondary
+            MaterialTheme.colorScheme.secondaryContainer
           } else {
-            MaterialTheme.colorScheme.outlineVariant
+            MaterialTheme.colorScheme.surface
           },
-        ),
-      ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-            text = stringResource(R.string.create_vault_mode_standard),
-            style = MaterialTheme.typography.titleSmall,
+          border = BorderStroke(
+            width = if (standardSelected) 1.5.dp else 1.dp,
             color = if (standardSelected) {
-              MaterialTheme.colorScheme.onSecondaryContainer
+              MaterialTheme.colorScheme.secondary
             } else {
-              MaterialTheme.colorScheme.onSurface
+              MaterialTheme.colorScheme.outlineVariant
             },
-          )
-          Text(
-            text = stringResource(R.string.create_vault_mode_standard_sub),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (standardSelected) {
-              MaterialTheme.colorScheme.onSecondaryContainer
-            } else {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            },
-          )
+          ),
+        ) {
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = stringResource(R.string.vault_label_everyday),
+              style = MaterialTheme.typography.titleSmall,
+              color = if (standardSelected) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              } else {
+                MaterialTheme.colorScheme.onSurface
+              },
+            )
+            Text(
+              text = stringResource(R.string.create_vault_mode_standard_sub),
+              style = MaterialTheme.typography.bodySmall,
+              color = if (standardSelected) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+            )
+          }
         }
       }
 
-      val fortressSelected = uiState.selectedMode == SecurityMode.HARDWARE_BOUND
-      Surface(
-        onClick = { onSelectMode(SecurityMode.HARDWARE_BOUND) },
-        enabled = !uiState.isWorking,
-        modifier = Modifier
-          .weight(1f)
-          .heightIn(min = 48.dp)
-          .testTag("create_vault_mode_fortress"),
-        shape = MaterialTheme.shapes.medium,
-        color = if (fortressSelected) {
-          MaterialTheme.colorScheme.secondaryContainer
-        } else {
-          MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-          width = if (fortressSelected) 1.5.dp else 1.dp,
+      if (allowFortress) {
+        val fortressSelected = uiState.selectedMode == SecurityMode.HARDWARE_BOUND
+        Surface(
+          onClick = { onSelectMode(SecurityMode.HARDWARE_BOUND) },
+          enabled = !uiState.isWorking,
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .testTag("create_vault_mode_fortress"),
+          shape = MaterialTheme.shapes.medium,
           color = if (fortressSelected) {
-            MaterialTheme.colorScheme.secondary
+            MaterialTheme.colorScheme.secondaryContainer
           } else {
-            MaterialTheme.colorScheme.outlineVariant
+            MaterialTheme.colorScheme.surface
           },
-        ),
-      ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-            text = stringResource(R.string.create_vault_mode_fortress),
-            style = MaterialTheme.typography.titleSmall,
+          border = BorderStroke(
+            width = if (fortressSelected) 1.5.dp else 1.dp,
             color = if (fortressSelected) {
-              MaterialTheme.colorScheme.onSecondaryContainer
+              MaterialTheme.colorScheme.secondary
             } else {
-              MaterialTheme.colorScheme.onSurface
+              MaterialTheme.colorScheme.outlineVariant
             },
-          )
-          Text(
-            text = stringResource(R.string.create_vault_mode_fortress_sub),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (fortressSelected) {
-              MaterialTheme.colorScheme.onSecondaryContainer
-            } else {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            },
-          )
+          ),
+        ) {
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = stringResource(R.string.vault_label_private),
+              style = MaterialTheme.typography.titleSmall,
+              color = if (fortressSelected) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              } else {
+                MaterialTheme.colorScheme.onSurface
+              },
+            )
+            Text(
+              text = stringResource(R.string.create_vault_mode_fortress_sub),
+              style = MaterialTheme.typography.bodySmall,
+              color = if (fortressSelected) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+            )
+          }
         }
       }
+    }
+    if (uiState.isAddingSecondVault && uiState.allowedModes.size == 1) {
+      Text(
+        text = stringResource(R.string.create_vault_add_missing_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
     if (uiState.selectedMode == SecurityMode.HARDWARE_BOUND) {
       Text(
@@ -361,15 +427,29 @@ private fun EnterPassphraseStep(
   )
 
   uiState.errorType?.let { error ->
+    val standardAllowed = SecurityMode.STANDARD in uiState.allowedModes
     val message = when (error) {
       CreateVaultError.TOO_SHORT -> stringResource(R.string.create_vault_strength_short)
       CreateVaultError.COMMON_PASSWORD -> stringResource(R.string.create_vault_strength_common)
       CreateVaultError.MISMATCH -> stringResource(R.string.create_vault_mismatch)
       CreateVaultError.VAULT_ALREADY_EXISTS -> stringResource(R.string.create_vault_already_exists)
+      CreateVaultError.VAULT_TYPE_ALREADY_EXISTS -> stringResource(R.string.create_vault_type_already_exists)
       CreateVaultError.INTERRUPTED_RESTART -> stringResource(R.string.create_vault_interrupted_restart)
       CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND -> stringResource(R.string.create_vault_created_locked)
-      CreateVaultError.FORTRESS_UNAVAILABLE -> stringResource(R.string.create_vault_fortress_unavailable)
-      CreateVaultError.FORTRESS_TEMPORARY_ERROR -> stringResource(R.string.create_vault_fortress_temporary_error)
+      CreateVaultError.FORTRESS_UNAVAILABLE -> stringResource(
+        if (standardAllowed) {
+          R.string.create_vault_fortress_unavailable
+        } else {
+          R.string.create_vault_private_unavailable_standard_exists
+        },
+      )
+      CreateVaultError.FORTRESS_TEMPORARY_ERROR -> stringResource(
+        if (standardAllowed) {
+          R.string.create_vault_fortress_temporary_error
+        } else {
+          R.string.create_vault_private_temporary_standard_exists
+        },
+      )
       else -> stringResource(R.string.create_vault_error_generic)
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -383,7 +463,7 @@ private fun EnterPassphraseStep(
         },
         modifier = Modifier.testTag("create_vault_error_text"),
       )
-      if (error == CreateVaultError.FORTRESS_UNAVAILABLE) {
+      if (error == CreateVaultError.FORTRESS_UNAVAILABLE && standardAllowed) {
         OutlinedButton(
           onClick = onUseStandardMode,
           enabled = !uiState.isWorking,
@@ -456,10 +536,18 @@ private fun EnterPassphraseStep(
 @Composable
 private fun ShowRecoveryCodeStep(
   selectedMode: SecurityMode,
+  isAddingSecondVault: Boolean,
   recoveryGroups: List<String>,
   onConfirmWrittenDown: () -> Unit,
 ) {
-  EyebrowLabel(text = stringResource(R.string.recovery_display_eyebrow))
+  val targetLabel = stringResource(
+    if (selectedMode == SecurityMode.HARDWARE_BOUND) {
+      R.string.vault_label_private
+    } else {
+      R.string.vault_label_everyday
+    },
+  )
+  EyebrowLabel(text = "$targetLabel · ${stringResource(R.string.recovery_display_eyebrow)}")
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Text(
@@ -472,6 +560,13 @@ private fun ShowRecoveryCodeStep(
       style = MaterialTheme.typography.bodyLarge,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (isAddingSecondVault) {
+      Text(
+        text = stringResource(R.string.create_vault_second_recovery_advice, targetLabel),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.secondary,
+      )
+    }
     if (selectedMode == SecurityMode.HARDWARE_BOUND) {
       Text(
         text = stringResource(R.string.create_vault_fortress_recovery_note),

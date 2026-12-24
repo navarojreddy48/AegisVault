@@ -39,7 +39,11 @@ import kotlinx.coroutines.withContext
 
 enum class BackupError {
   VAULT_LOCKED,
+  SESSION_VAULT_MISMATCH,
   VAULT_ALREADY_EXISTS,
+  VAULT_ID_ALREADY_INSTALLED,
+  VAULT_TYPE_ALREADY_EXISTS,
+  CONVERSION_BLOCKED_STANDARD_EXISTS,
   WRONG_RECOVERY_CODE,
   INVALID_PASSPHRASE,
   COMMON_PASSPHRASE,
@@ -123,6 +127,13 @@ class VaultBackupManager(
   ): BackupResult<BackupPreview> {
     if (!session.isActive) return BackupResult.Failure(BackupError.VAULT_LOCKED)
     if (isCancelled()) return BackupResult.Failure(BackupError.CANCELLED)
+    repository.verifySessionMatchesRepository(session)?.let { err ->
+      return if (err == VaultError.SESSION_VAULT_MISMATCH) {
+        BackupResult.Failure(BackupError.SESSION_VAULT_MISMATCH)
+      } else {
+        BackupResult.Failure(BackupError.VAULT_LOCKED)
+      }
+    }
 
     val vaultHeader = when (val res = repository.readHeaderForInspection()) {
       is VaultOperationResult.Success -> res.value
@@ -363,11 +374,12 @@ class VaultBackupManager(
   suspend fun inspectBackupAsync(
     inputStreamProvider: () -> InputStream?,
     recoveryCodeInput: CharArray,
+    registry: VaultRegistry? = null,
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
     runBackupIoSafely {
       val stream = inputStreamProvider() ?: return@runBackupIoSafely BackupResult.Failure(BackupError.IO_ERROR)
       stream.use { input ->
-        inspectBackup(input, recoveryCodeInput)
+        inspectBackup(input, recoveryCodeInput, registry)
       }
     }
   }
@@ -379,19 +391,38 @@ class VaultBackupManager(
   fun inspectBackup(
     input: InputStream,
     recoveryCodeInput: CharArray,
+    registry: VaultRegistry? = null,
   ): BackupResult<BackupPreview> {
     val parsed = openHeaderAndManifestWithRecovery(input, recoveryCodeInput)
     return when (parsed) {
       is BackupResult.Success -> {
-        parsed.value.close()
-        BackupResult.Success(
-          BackupPreview(
-            createdAtEpochMs = parsed.value.manifest.createdAtEpochMs,
-            itemCount = parsed.value.manifest.items.size,
-            indexRevision = parsed.value.manifest.indexRevision,
-            securityMode = parsed.value.header.securityMode,
-          ),
-        )
+        val opened = parsed.value
+        try {
+          if (registry != null) {
+            val checkErr = synchronized(registry.registryLock) {
+              checkBackupCompatibilityLocked(
+                registry = registry,
+                vaultId = opened.header.vaultId,
+                backupMode = opened.header.securityMode,
+                allowFortressDowngradeToStandard = false,
+                checkFreeSlot = true,
+              )
+            }
+            if (checkErr != null) {
+              return BackupResult.Failure(checkErr)
+            }
+          }
+          BackupResult.Success(
+            BackupPreview(
+              createdAtEpochMs = opened.manifest.createdAtEpochMs,
+              itemCount = opened.manifest.items.size,
+              indexRevision = opened.manifest.indexRevision,
+              securityMode = opened.header.securityMode,
+            ),
+          )
+        } finally {
+          opened.close()
+        }
       }
       is BackupResult.Failure -> parsed
     }
@@ -481,6 +512,7 @@ class VaultBackupManager(
     newPassphrase: CharArray,
     targetVaultDir: File,
     allowFortressDowngradeToStandard: Boolean = false,
+    registry: VaultRegistry? = null,
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
@@ -493,6 +525,7 @@ class VaultBackupManager(
           newPassphrase = newPassphrase,
           targetVaultDir = targetVaultDir,
           allowFortressDowngradeToStandard = allowFortressDowngradeToStandard,
+          registry = registry,
           isCancelled = isCancelled,
           onProgress = onProgress,
         )
@@ -519,6 +552,7 @@ class VaultBackupManager(
     newPassphrase: CharArray,
     targetVaultDir: File,
     allowFortressDowngradeToStandard: Boolean = false,
+    registry: VaultRegistry? = null,
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
   ): BackupResult<BackupPreview> {
@@ -551,6 +585,25 @@ class VaultBackupManager(
     var recoverySecretForReseal: ByteArray? = null
 
     return try {
+      // Compare the backup's vault ID and type against EVERY installed vault BEFORE any Keystore op.
+      if (registry != null) {
+        val preCheckError = synchronized(registry.registryLock) {
+          when {
+            hasExistingVaultData(targetVaultDir) -> BackupError.VAULT_ALREADY_EXISTS
+            else -> checkBackupCompatibilityLocked(
+              registry = registry,
+              vaultId = opened.header.vaultId,
+              backupMode = opened.header.securityMode,
+              allowFortressDowngradeToStandard = allowFortressDowngradeToStandard,
+              checkFreeSlot = false,
+            )
+          }
+        }
+        if (preCheckError != null) {
+          return BackupResult.Failure(preCheckError)
+        }
+      }
+
       val targetMode: SecurityMode
       val isDowngrading: Boolean
       if (opened.header.securityMode == SecurityMode.HARDWARE_BOUND) {
@@ -736,25 +789,45 @@ class VaultBackupManager(
         indexCiphertext,
       )
 
-      // Final guard: never overwrite or recursively delete an existing vault directory.
-      if (hasExistingVaultData(targetVaultDir)) {
-        return BackupResult.Failure(BackupError.VAULT_ALREADY_EXISTS)
+      // Final guard under lock: never overwrite an existing vault directory or collide with any
+      // installed vault's ID or security mode.
+      val finalLock = registry?.registryLock ?: Any()
+      val moveError = synchronized(finalLock) {
+        if (hasExistingVaultData(targetVaultDir)) {
+          return@synchronized BackupError.VAULT_ALREADY_EXISTS
+        }
+        if (registry != null) {
+          if (registry.hasVaultWithIdLocked(opened.header.vaultId)) {
+            return@synchronized BackupError.VAULT_ID_ALREADY_INSTALLED
+          }
+          if (registry.hasVaultWithModeLocked(targetMode)) {
+            return@synchronized if (isDowngrading) {
+              BackupError.CONVERSION_BLOCKED_STANDARD_EXISTS
+            } else {
+              BackupError.VAULT_TYPE_ALREADY_EXISTS
+            }
+          }
+        }
+        if (targetVaultDir.exists() && !targetVaultDir.delete()) {
+          return@synchronized BackupError.VAULT_ALREADY_EXISTS
+        }
+        try {
+          Files.move(
+            stagingDir.toPath(),
+            targetVaultDir.toPath(),
+            StandardCopyOption.ATOMIC_MOVE,
+          )
+        } catch (_: AtomicMoveNotSupportedException) {
+          Files.move(stagingDir.toPath(), targetVaultDir.toPath())
+        }
+        committed = true
+        null
       }
-      if (targetVaultDir.exists() && !targetVaultDir.delete()) {
-        return BackupResult.Failure(BackupError.VAULT_ALREADY_EXISTS)
+      if (moveError != null) {
+        return BackupResult.Failure(moveError)
       }
-
-      try {
-        Files.move(
-          stagingDir.toPath(),
-          targetVaultDir.toPath(),
-          StandardCopyOption.ATOMIC_MOVE,
-        )
-      } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(stagingDir.toPath(), targetVaultDir.toPath())
-      }
-      committed = true
-      val restoredRepo = VaultRepository(targetVaultDir, engine, biometricKeyDeleter, fortressKeyProvider)
+      val restoredRepo = registry?.repositoryForDir(targetVaultDir)
+        ?: VaultRepository(targetVaultDir, engine, biometricKeyDeleter, fortressKeyProvider)
       restoredRepo.deleteBiometricEnrollment(opened.header.vaultId)
       restoredRepo.recordPassphraseTypedNow()
 
@@ -794,8 +867,36 @@ class VaultBackupManager(
     return children == null || children.isNotEmpty()
   }
 
+  private fun checkBackupCompatibilityLocked(
+    registry: VaultRegistry,
+    vaultId: ByteArray,
+    backupMode: SecurityMode,
+    allowFortressDowngradeToStandard: Boolean,
+    checkFreeSlot: Boolean,
+  ): BackupError? {
+    if (registry.hasVaultWithIdLocked(vaultId)) {
+      return BackupError.VAULT_ID_ALREADY_INSTALLED
+    }
+    if (backupMode == SecurityMode.STANDARD && registry.hasVaultWithModeLocked(SecurityMode.STANDARD)) {
+      return BackupError.VAULT_TYPE_ALREADY_EXISTS
+    }
+    if (backupMode == SecurityMode.HARDWARE_BOUND) {
+      if (allowFortressDowngradeToStandard && registry.hasVaultWithModeLocked(SecurityMode.STANDARD)) {
+        return BackupError.CONVERSION_BLOCKED_STANDARD_EXISTS
+      }
+      if (!allowFortressDowngradeToStandard && registry.hasVaultWithModeLocked(SecurityMode.HARDWARE_BOUND)) {
+        return BackupError.VAULT_TYPE_ALREADY_EXISTS
+      }
+    }
+    if (checkFreeSlot && registry.findFreeSlot() == null) {
+      return BackupError.VAULT_ALREADY_EXISTS
+    }
+    return null
+  }
+
   fun saveLastTestRestoreTimestamp(session: VaultSession, vaultDir: File, epochMs: Long): Boolean {
     if (!session.isActive) return false
+    if (VaultRepository(vaultDir, engine).verifySessionMatchesRepository(session) != null) return false
     val payload = ByteBuffer.allocate(Long.SIZE_BYTES).putLong(epochMs).array()
     val vaultId = session.copyVaultId()
     val ad = AssociatedDataBuilder.build(
@@ -826,6 +927,7 @@ class VaultBackupManager(
 
   fun loadLastTestRestoreTimestamp(session: VaultSession, vaultDir: File): Long? {
     if (!session.isActive) return null
+    if (VaultRepository(vaultDir, engine).verifySessionMatchesRepository(session) != null) return null
     val file = File(vaultDir, VaultConstants.BACKUP_TEST_TS_FILE_NAME)
     if (!file.exists() || !file.isFile) return null
     val ciphertext = AtomicFileWriter.readBounded(file, 1024) ?: return null

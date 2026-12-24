@@ -2,6 +2,7 @@ package com.aegisvault.app.navigation
 
 sealed class AegisRoute(val route: String) {
   data object Welcome : AegisRoute(ROUTE_WELCOME)
+  data object VaultChooser : AegisRoute(ROUTE_VAULT_CHOOSER)
   data object CreateVault : AegisRoute(ROUTE_CREATE_VAULT)
   data object Unlock : AegisRoute(ROUTE_UNLOCK)
   data object Dashboard : AegisRoute(ROUTE_DASHBOARD)
@@ -15,6 +16,7 @@ sealed class AegisRoute(val route: String) {
 
   companion object {
     const val ROUTE_WELCOME = "welcome"
+    const val ROUTE_VAULT_CHOOSER = "vault_chooser"
     const val ROUTE_CREATE_VAULT = "create_vault"
     const val ROUTE_UNLOCK = "unlock"
     const val ROUTE_DASHBOARD = "dashboard"
@@ -28,6 +30,7 @@ sealed class AegisRoute(val route: String) {
 
     private val UNPROTECTED_ROUTES = setOf(
       ROUTE_WELCOME,
+      ROUTE_VAULT_CHOOSER,
       ROUTE_CREATE_VAULT,
       ROUTE_UNLOCK,
       ROUTE_RESTORE_VAULT,

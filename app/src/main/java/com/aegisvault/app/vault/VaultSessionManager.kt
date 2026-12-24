@@ -20,8 +20,22 @@ enum class SystemPickerKind {
   BACKUP,
 }
 
+data class SessionBinding(
+  val session: VaultSession,
+  val repository: VaultRepository,
+)
+
+data class PickerReturnResult(
+  val session: VaultSession?,
+  val repository: VaultRepository?,
+  val expired: Boolean,
+  val stillMatchesActiveSession: Boolean,
+)
+
 data class VaultSessionState(
   val isUnlocked: Boolean = false,
+  val activeVaultSlotId: String? = null,
+  val activeVaultSecurityMode: com.aegisvault.app.crypto.SecurityMode? = null,
   val requireNewPassphrase: Boolean = false,
   val recoveryWithoutPassphraseNotice: Boolean = false,
   val autoLockTimeout: AutoLockTimeout = AutoLockTimeout.DEFAULT,
@@ -46,14 +60,18 @@ class VaultSessionManager(
 ) {
   private val lockObj = Any()
   private var activeSession: VaultSession? = null
+  private var activeRepository: VaultRepository? = null
   private var isForeground: Boolean = true
   private var lifecycleEpoch: Long = 0L
   private var lastInteractionElapsedMs: Long = clockMs()
   private var pickerExceptionDeadlineMs: Long? = null
   private var activePickerKind: SystemPickerKind = SystemPickerKind.NONE
+  private var activePickerSession: VaultSession? = null
+  private var activePickerRepository: VaultRepository? = null
   private var inactivityJob: Job? = null
   private var pickerTimeoutJob: Job? = null
   private var beforeLockHook: ((VaultSession) -> Unit)? = null
+  private var beforeLockHookWithRepository: ((VaultSession, VaultRepository?) -> Unit)? = null
   private var invokingBeforeLockHook: Boolean = false
   private var backupInProgress: Boolean = false
   private var hasPendingCreation: Boolean = false
@@ -76,8 +94,24 @@ class VaultSessionManager(
     }
   }
 
+  fun setBeforeLockHookWithRepository(hook: ((VaultSession, VaultRepository?) -> Unit)?) {
+    synchronized(lockObj) {
+      beforeLockHookWithRepository = hook
+    }
+  }
+
   fun currentSession(): VaultSession? = synchronized(lockObj) {
     activeSession?.takeIf { it.isActive }
+  }
+
+  fun currentRepository(): VaultRepository? = synchronized(lockObj) {
+    if (activeSession?.isActive == true) activeRepository else null
+  }
+
+  fun currentBinding(): SessionBinding? = synchronized(lockObj) {
+    val s = activeSession?.takeIf { it.isActive } ?: return@synchronized null
+    val r = activeRepository ?: return@synchronized null
+    SessionBinding(session = s, repository = r)
   }
 
   /**
@@ -145,7 +179,14 @@ class VaultSessionManager(
     session: VaultSession,
     requireNewPassphrase: Boolean = false,
     attemptEpoch: Long? = null,
+    repository: VaultRepository? = null,
   ): Boolean {
+    if (repository != null && repository.vaultExists()) {
+      if (repository.verifySessionMatchesRepository(session) != null) {
+        session.lock()
+        return false
+      }
+    }
     val oldSession: VaultSession?
     val rejected: Boolean
     synchronized(lockObj) {
@@ -155,15 +196,20 @@ class VaultSessionManager(
       } else {
         oldSession = activeSession
         activeSession = session
+        activeRepository = repository
         hasPendingCreation = false
         lastInteractionElapsedMs = clockMs()
         pickerExceptionDeadlineMs = null
         activePickerKind = SystemPickerKind.NONE
+        activePickerSession = null
+        activePickerRepository = null
         pickerTimeoutJob?.cancel()
         pickerTimeoutJob = null
         _state.update {
           it.copy(
             isUnlocked = true,
+            activeVaultSlotId = repository?.slotId,
+            activeVaultSecurityMode = session.securityMode,
             requireNewPassphrase = requireNewPassphrase,
             recoveryWithoutPassphraseNotice = false,
             isPickerExceptionActive = false,
@@ -255,12 +301,20 @@ class VaultSessionManager(
    * Called ONLY when this app launches the system file picker.
    * Allows the app to stay unlocked in the background for at most 2 minutes while the picker is open.
    */
-  fun beginSystemFilePickerException(pickerKind: SystemPickerKind = SystemPickerKind.IMPORT) {
+  fun beginSystemFilePickerException(
+    pickerKind: SystemPickerKind = SystemPickerKind.IMPORT,
+    session: VaultSession? = null,
+    repository: VaultRepository? = null,
+  ) {
     synchronized(lockObj) {
-      if (activeSession?.isActive != true) return
+      val current = activeSession?.takeIf { it.isActive } ?: return
+      val targetSession = session ?: current
+      if (targetSession !== current || !targetSession.isActive) return
       val deadline = clockMs() + VaultConstants.PICKER_EXCEPTION_MAX_MS
       pickerExceptionDeadlineMs = deadline
       activePickerKind = pickerKind
+      activePickerSession = targetSession
+      activePickerRepository = repository ?: activeRepository
       _state.update { it.copy(isPickerExceptionActive = true) }
       pickerTimeoutJob?.cancel()
       pickerTimeoutJob = scope.launch {
@@ -280,12 +334,29 @@ class VaultSessionManager(
    * Must be called as soon as the system file picker returns or is cancelled.
    */
   fun endSystemFilePickerException() {
+    endSystemFilePickerExceptionWithContext()
+  }
+
+  /**
+   * Ends the picker exception and returns the exact session and repository that launched the
+   * picker, along with whether that session is still the currently active unlocked session.
+   */
+  fun endSystemFilePickerExceptionWithContext(): PickerReturnResult {
     val expired: Boolean
+    val capturedSession: VaultSession?
+    val capturedRepository: VaultRepository?
+    val matchesActive: Boolean
     synchronized(lockObj) {
       val deadline = pickerExceptionDeadlineMs
       expired = deadline != null && clockMs() >= deadline
       val wasImport = activePickerKind == SystemPickerKind.IMPORT
       val wasExport = activePickerKind == SystemPickerKind.EXPORT
+      capturedSession = activePickerSession
+      capturedRepository = activePickerRepository
+      matchesActive = !expired &&
+        capturedSession != null &&
+        capturedSession.isActive &&
+        activeSession === capturedSession
       if (expired && wasImport) {
         _state.update { it.copy(importLockedWhilePickerOpen = true) }
       }
@@ -294,6 +365,8 @@ class VaultSessionManager(
       }
       pickerExceptionDeadlineMs = null
       activePickerKind = SystemPickerKind.NONE
+      activePickerSession = null
+      activePickerRepository = null
       pickerTimeoutJob?.cancel()
       pickerTimeoutJob = null
       _state.update { it.copy(isPickerExceptionActive = false) }
@@ -305,6 +378,12 @@ class VaultSessionManager(
     if (expired) {
       lock()
     }
+    return PickerReturnResult(
+      session = capturedSession,
+      repository = capturedRepository,
+      expired = expired,
+      stillMatchesActiveSession = matchesActive,
+    )
   }
 
   fun onAppBackgrounded() {
@@ -383,25 +462,33 @@ class VaultSessionManager(
 
   fun lock(isManual: Boolean = false) {
     val sessionToLock: VaultSession?
+    val repoToLock: VaultRepository?
     val wasUnlocked: Boolean
     val hookToRun: ((VaultSession) -> Unit)?
+    val hookWithRepoToRun: ((VaultSession, VaultRepository?) -> Unit)?
     val interruptedCreation: Boolean
     synchronized(lockObj) {
       sessionToLock = activeSession
+      repoToLock = activeRepository
       wasUnlocked = activeSession != null || _state.value.isUnlocked
       interruptedCreation = hasPendingCreation
       hasPendingCreation = false
       val wasImportPickerOpen = activePickerKind == SystemPickerKind.IMPORT
       val wasExportPickerOpen = activePickerKind == SystemPickerKind.EXPORT
-      hookToRun = if (!invokingBeforeLockHook && sessionToLock?.isActive == true) {
+      if (!invokingBeforeLockHook && sessionToLock?.isActive == true) {
         invokingBeforeLockHook = true
-        beforeLockHook
+        hookWithRepoToRun = beforeLockHookWithRepository
+        hookToRun = if (hookWithRepoToRun == null) beforeLockHook else null
       } else {
-        null
+        hookWithRepoToRun = null
+        hookToRun = null
       }
       activeSession = null
+      activeRepository = null
       pickerExceptionDeadlineMs = null
       activePickerKind = SystemPickerKind.NONE
+      activePickerSession = null
+      activePickerRepository = null
       backupInProgress = false
       inactivityJob?.cancel()
       inactivityJob = null
@@ -410,6 +497,8 @@ class VaultSessionManager(
       _state.update {
         it.copy(
           isUnlocked = false,
+          activeVaultSlotId = null,
+          activeVaultSecurityMode = null,
           requireNewPassphrase = false,
           recoveryWithoutPassphraseNotice = false,
           isPickerExceptionActive = false,
@@ -421,10 +510,13 @@ class VaultSessionManager(
     }
 
     try {
-      // Best-effort encrypted save of dirty notes before wiping session keys.
-      if (hookToRun != null && sessionToLock != null) {
+      // Best-effort encrypted save of dirty notes using the exact session & repository that were open.
+      if (sessionToLock != null) {
         try {
-          hookToRun.invoke(sessionToLock)
+          when {
+            hookWithRepoToRun != null -> hookWithRepoToRun.invoke(sessionToLock, repoToLock)
+            hookToRun != null -> hookToRun.invoke(sessionToLock)
+          }
         } catch (_: Exception) {
           // If saving fails on lock, discard unsaved state and continue locking fail-closed.
         }

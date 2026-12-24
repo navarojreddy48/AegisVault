@@ -56,6 +56,7 @@ import com.aegisvault.app.vault.PassphraseStrength
 fun PassphraseUpdateScreen(
   isRecoveryReset: Boolean,
   uiState: PassphraseUpdateUiState,
+  vaultLabel: String? = null,
   onNavigateBack: (() -> Unit)?,
   onLockVault: () -> Unit,
   onCurrentPassphraseChange: (String) -> Unit,
@@ -66,14 +67,18 @@ fun PassphraseUpdateScreen(
   onContinueWithoutNewPassphrase: () -> Unit = {},
 ) {
   BackHandler(enabled = isRecoveryReset, onBack = onLockVault)
+  val topTitle = when {
+    vaultLabel != null && isRecoveryReset -> stringResource(R.string.recovery_reset_title_vault, vaultLabel)
+    vaultLabel != null -> stringResource(R.string.change_passphrase_title_vault, vaultLabel)
+    isRecoveryReset -> stringResource(R.string.recovery_reset_title)
+    else -> stringResource(R.string.change_passphrase_title)
+  }
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
-        title = stringResource(
-          if (isRecoveryReset) R.string.recovery_reset_title else R.string.change_passphrase_title,
-        ),
+        title = topTitle,
         onNavigateBack = onNavigateBack,
         onLockClick = onLockVault,
       )

@@ -32,6 +32,7 @@ import java.nio.CharBuffer
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -50,6 +51,8 @@ enum class VaultError {
   ITEM_NOT_FOUND,
   DAMAGED_ITEM,
   VAULT_ALREADY_EXISTS,
+  VAULT_TYPE_ALREADY_EXISTS,
+  SESSION_VAULT_MISMATCH,
   VAULT_FULL,
   HARDWARE_KEY_UNAVAILABLE,
   HARDWARE_KEY_TEMPORARY_ERROR,
@@ -87,6 +90,9 @@ class VaultRepository(
   private val biometricKeyDeleter: BiometricKeyDeleter = BiometricKeyManager,
   private val fortressKeyProvider: FortressKeyProvider = AndroidFortressKeyProvider,
   private val wallClockMs: () -> Long = { System.currentTimeMillis() },
+  internal val slotLock: Any = Any(),
+  private val registryConstraint: VaultRegistryConstraint? = null,
+  val slotId: String = vaultDir.name,
 ) {
   private val indexLock = Any()
   private val headerLock = Any()
@@ -215,8 +221,14 @@ class VaultRepository(
       PassphraseValidationResult.CommonPassword -> return VaultOperationResult.Failure(VaultError.COMMON_PASSPHRASE)
       is PassphraseValidationResult.Valid -> Unit
     }
-    if (hasExistingVaultArtifacts()) {
-      return VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
+    val precheckError = synchronized(slotLock) {
+      when {
+        hasExistingVaultDataForCommit() -> VaultError.VAULT_ALREADY_EXISTS
+        else -> registryConstraint?.checkCanCreateMode(vaultDir, securityMode, null)
+      }
+    }
+    if (precheckError != null) {
+      return VaultOperationResult.Failure(precheckError)
     }
 
     val vaultId = engine.generateVaultId()
@@ -348,41 +360,49 @@ class VaultRepository(
    * is never mistaken for a usable vault. Deletes only files/directories created by this call.
    */
   fun commitPreparedVault(prepared: PreparedVault): VaultOperationResult<VaultSession> =
-    synchronized(headerLock) {
-      synchronized(indexLock) {
-        // Encode complete header bytes BEFORE writing any file and guard against concurrent wipe.
-        val headerBytes = prepared.beginCommit()
-          ?: return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    synchronized(slotLock) {
+      synchronized(headerLock) {
+        synchronized(indexLock) {
+          // Encode complete header bytes BEFORE writing any file and guard against concurrent wipe.
+          val headerBytes = prepared.beginCommit()
+            ?: return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
 
-        var createdVaultDir = false
-        var createdObjectsDir = false
-        var wroteIndex = false
-        var wroteHeader = false
-        var succeeded = false
-        try {
-          if (!prepared.session.isActive) {
-            return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
-          }
-          if (hasExistingVaultArtifacts()) {
-            return@synchronized VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
-          }
-          if (!vaultDir.exists()) {
-            if (!vaultDir.mkdirs()) {
-              return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+          var createdVaultDir = false
+          var createdObjectsDir = false
+          var wroteIndex = false
+          var wroteHeader = false
+          var succeeded = false
+          try {
+            if (!prepared.session.isActive) {
+              return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
             }
-            createdVaultDir = true
-          }
-          if (!objectsDir.exists()) {
-            if (!objectsDir.mkdirs()) {
-              return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+            if (hasExistingVaultDataForCommit()) {
+              return@synchronized VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
             }
-            createdObjectsDir = true
-          }
+            registryConstraint?.checkCanCreateMode(
+              targetDir = vaultDir,
+              mode = prepared.header.securityMode,
+              vaultId = prepared.header.vaultId,
+            )?.let { constraintError ->
+              return@synchronized VaultOperationResult.Failure(constraintError)
+            }
+            if (!vaultDir.exists()) {
+              if (!vaultDir.mkdirs()) {
+                return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+              }
+              createdVaultDir = true
+            }
+            if (!objectsDir.exists()) {
+              if (!objectsDir.mkdirs()) {
+                return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+              }
+              createdObjectsDir = true
+            }
 
-          // Re-check inside lock before creating any files.
-          if (hasExistingVaultArtifacts()) {
-            return@synchronized VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
-          }
+            // Re-check inside lock before creating any files.
+            if (hasExistingVaultArtifacts()) {
+              return@synchronized VaultOperationResult.Failure(VaultError.VAULT_ALREADY_EXISTS)
+            }
 
           // Write index FIRST so a partial creation has no header and is not treated as a vault.
           val initialIndex = VaultIndex(revision = 0L, items = emptyList())
@@ -416,6 +436,7 @@ class VaultRepository(
           prepared.finishCommit(succeeded)
         }
       }
+      }
     }
 
   suspend fun createStandardVaultAsync(passphrase: CharArray): VaultOperationResult<CreatedVaultResult> =
@@ -447,10 +468,20 @@ class VaultRepository(
   }
 
   internal fun hasExistingVaultArtifacts(): Boolean {
+    if (vaultDir.exists() && !vaultDir.isDirectory) return true
     if (headerFile.exists() || indexFile.exists()) return true
     if (objectsDir.exists() && objectsDir.isDirectory) {
       val children = objectsDir.listFiles()
       if (children != null && children.isNotEmpty()) return true
+    }
+    return false
+  }
+
+  internal fun hasExistingVaultDataForCommit(): Boolean {
+    if (hasExistingVaultArtifacts()) return true
+    if (vaultDir.exists() && vaultDir.isDirectory) {
+      val children = vaultDir.listFiles()
+      if (children == null || children.isNotEmpty()) return true
     }
     return false
   }
@@ -576,6 +607,19 @@ class VaultRepository(
         decryptedVmk.size != com.aegisvault.app.crypto.CryptoConstants.VMK_SIZE_BYTES
       ) {
         return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+      }
+      val diskHeader = when (val res = readAndParseHeader()) {
+        is VaultOperationResult.Success -> res.value
+        is VaultOperationResult.Failure -> return res
+      }
+      val matchesDiskHeader = try {
+        MessageDigest.isEqual(diskHeader.vaultId, header.vaultId) &&
+          diskHeader.securityMode == header.securityMode
+      } finally {
+        diskHeader.argon2Parameters.wipeSalt()
+      }
+      if (!matchesDiskHeader) {
+        return VaultOperationResult.Failure(VaultError.SESSION_VAULT_MISMATCH)
       }
       val derivedKeys = engine.deriveVaultKeys(decryptedVmk)
       val session = VaultSession(
@@ -803,9 +847,22 @@ class VaultRepository(
         existingHeader.argon2Parameters.wipeSalt()
         return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
       }
+      val sessionVaultId = try {
+        session.copyVaultId()
+      } catch (_: IllegalStateException) {
+        existingHeader.argon2Parameters.wipeSalt()
+        return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+      }
+      if (!MessageDigest.isEqual(sessionVaultId, existingHeader.vaultId) ||
+        session.securityMode != existingHeader.securityMode
+      ) {
+        MemoryWipe.zero(sessionVaultId)
+        existingHeader.argon2Parameters.wipeSalt()
+        return@synchronized VaultOperationResult.Failure(VaultError.SESSION_VAULT_MISMATCH)
+      }
       val newParams = engine.generateArgon2Parameters()
       var regeneratedFortressKey = false
-      val vaultId = session.copyVaultId()
+      val vaultId = sessionVaultId
       var headerCommitted = false
       try {
         if (existingHeader.securityMode == SecurityMode.HARDWARE_BOUND) {
@@ -971,7 +1028,9 @@ class VaultRepository(
   }
 
   fun loadIndex(session: VaultSession): VaultOperationResult<VaultIndex> {
-    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    verifySessionMatchesRepository(session)?.let { err ->
+      return VaultOperationResult.Failure(err)
+    }
     val ciphertext = AtomicFileWriter.readBounded(indexFile, VaultConstants.MAX_INDEX_FILE_BYTES)
       ?: return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
 
@@ -1003,7 +1062,9 @@ class VaultRepository(
   }
 
   fun saveIndex(session: VaultSession, currentIndex: VaultIndex): VaultOperationResult<VaultIndex> {
-    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    verifySessionMatchesRepository(session)?.let { err ->
+      return VaultOperationResult.Failure(err)
+    }
     return synchronized(indexLock) {
       writeEncryptedIndex(session, currentIndex, revision = currentIndex.revision + 1L)
     }
@@ -1068,7 +1129,9 @@ class VaultRepository(
     onBytesRead: (Long) -> Unit = {},
     nowEpochMs: Long = System.currentTimeMillis(),
   ): VaultOperationResult<VaultItemMetadata> {
-    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    verifySessionMatchesRepository(session)?.let { err ->
+      return VaultOperationResult.Failure(err)
+    }
     if (isCancelled()) return VaultOperationResult.Failure(VaultError.IMPORT_CANCELLED)
 
     val sniffBuffer = ByteArray(VaultConstants.IMPORT_SNIFF_BYTES)
@@ -1249,7 +1312,9 @@ class VaultRepository(
     newName: String,
     nowEpochMs: Long = System.currentTimeMillis(),
   ): VaultOperationResult<VaultItemMetadata> {
-    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    verifySessionMatchesRepository(session)?.let { err ->
+      return VaultOperationResult.Failure(err)
+    }
     val trimmed = newName.trim()
     if (!ItemNameSanitizer.isValidRename(trimmed)) {
       return VaultOperationResult.Failure(VaultError.INVALID_NAME)
@@ -1298,7 +1363,9 @@ class VaultRepository(
     session: VaultSession,
     objectIdHex: String,
   ): VaultOperationResult<Unit> {
-    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    verifySessionMatchesRepository(session)?.let { err ->
+      return VaultOperationResult.Failure(err)
+    }
     val removedItem = synchronized(indexLock) {
       val currentIndex = when (val loadRes = loadIndex(session)) {
         is VaultOperationResult.Success -> loadRes.value
@@ -1329,7 +1396,9 @@ class VaultRepository(
     session: VaultSession,
     item: VaultItemMetadata,
   ): VaultOperationResult<ByteArray> {
-    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    verifySessionMatchesRepository(session)?.let { err ->
+      return VaultOperationResult.Failure(err)
+    }
     val objectFile = File(objectsDir, item.objectFileName())
     if (!objectFile.exists() || !objectFile.isFile || objectFile.length() != item.ciphertextLengthBytes) {
       return VaultOperationResult.Failure(VaultError.DAMAGED_ITEM)
@@ -1447,7 +1516,9 @@ class VaultRepository(
     bodyBytes: ByteArray,
     nowEpochMs: Long = System.currentTimeMillis(),
   ): VaultOperationResult<VaultItemMetadata> {
-    if (!session.isActive) return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    verifySessionMatchesRepository(session)?.let { err ->
+      return VaultOperationResult.Failure(err)
+    }
     if (bodyBytes.size > VaultConstants.MAX_NOTE_BODY_BYTES) {
       return VaultOperationResult.Failure(VaultError.FILE_TOO_LARGE)
     }
@@ -1621,7 +1692,9 @@ class VaultRepository(
     item: VaultItemMetadata,
     outputStream: OutputStream,
   ): VaultOperationResult<Unit> = withContext(Dispatchers.IO) {
-    if (!session.isActive) return@withContext VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    verifySessionMatchesRepository(session)?.let { err ->
+      return@withContext VaultOperationResult.Failure(err)
+    }
     val decrypted = when (val res = readDecryptedItemBytes(session, item)) {
       is VaultOperationResult.Success -> res.value
       is VaultOperationResult.Failure -> return@withContext res
@@ -1762,6 +1835,20 @@ class VaultRepository(
       is VaultOperationResult.Failure -> return@synchronized res
     }
     try {
+      val sessionVaultId = try {
+        session.copyVaultId()
+      } catch (_: IllegalStateException) {
+        return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+      }
+      val sessionMatches = try {
+        MessageDigest.isEqual(sessionVaultId, existingHeader.vaultId) &&
+          session.securityMode == existingHeader.securityMode
+      } finally {
+        MemoryWipe.zero(sessionVaultId)
+      }
+      if (!sessionMatches) {
+        return@synchronized VaultOperationResult.Failure(VaultError.SESSION_VAULT_MISMATCH)
+      }
       if (!isSupportedMode(existingHeader.securityMode) ||
         !pending.newRecoveryEnvelope.vaultId.contentEquals(existingHeader.vaultId) ||
         pending.newRecoveryEnvelope.securityMode != existingHeader.securityMode
@@ -2085,6 +2172,34 @@ class VaultRepository(
       }
     } finally {
       MemoryWipe.zero(innerEncoded)
+    }
+  }
+
+  internal fun verifySessionMatchesRepository(session: VaultSession): VaultError? {
+    if (!session.isActive) return VaultError.UNLOCK_FAILED
+    val sessionVaultId = try {
+      session.copyVaultId()
+    } catch (_: IllegalStateException) {
+      return VaultError.UNLOCK_FAILED
+    }
+    val header = when (val res = readAndParseHeader()) {
+      is VaultOperationResult.Success -> res.value
+      is VaultOperationResult.Failure -> {
+        MemoryWipe.zero(sessionVaultId)
+        return res.error
+      }
+    }
+    return try {
+      if (!MessageDigest.isEqual(sessionVaultId, header.vaultId) ||
+        session.securityMode != header.securityMode
+      ) {
+        VaultError.SESSION_VAULT_MISMATCH
+      } else {
+        null
+      }
+    } finally {
+      header.argon2Parameters.wipeSalt()
+      MemoryWipe.zero(sessionVaultId)
     }
   }
 
