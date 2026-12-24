@@ -105,6 +105,7 @@ When field 7 is `0x01` (mandatory for `vmk-envelope`), five additional length-pr
 - `"backup-manifest"`
 - `"small-data"`
 - `"biometric-envelope"`
+- `"fortress-envelope"`
 
 ## 6. Passphrase Envelope Format
 
@@ -127,6 +128,16 @@ Binary serialization produced by `PassphraseEnvelope.encode()`:
 | `ciphertextLen` bytes | `ciphertext` | Tink `XChaCha20Poly1305` output (`24B nonce || 32B VMK || 16B tag`) |
 
 Decoding rejects unknown magic, unsupported format version, unknown security mode, out-of-range Argon2 parameters, malformed lengths, and any trailing unread bytes.
+
+### Fortress Nested Passphrase Envelope (`securityMode = 0x03`, `hardware_bound`)
+
+When a vault uses **Fortress mode** (`SecurityMode.HARDWARE_BOUND`), `VaultHeader.passphraseEnvelope.ciphertext` stores a **two-layer nested envelope** with no change to the outer `VaultHeader` or `PassphraseEnvelope` binary layout:
+
+1. **Inner layer**: standard encoded `PassphraseEnvelope` (`AEGV`, `securityMode = 0x03`) sealing the 32-byte VMK with the Argon2id-derived passphrase key using `purpose = "vmk-envelope"` AD (`HARDWARE_BOUND` + Argon2id parameters).
+2. **Outer layer**: `iv (12 bytes) || aesGcmCiphertext || gcmTag (16 bytes)` encrypting the encoded inner layer with a dedicated, non-exportable, hardware-backed Android Keystore `AES-256-GCM` key (`alias = "aegisvault.fortress.v1." + hex(vaultId)`, StrongBox preferred, falling back to TEE, **no** `setUserAuthenticationRequired`, **no** software fallback or debug override). The Keystore generates the 12-byte GCM nonce (`setRandomizedEncryptionRequired(true)`).
+   - Outer AD uses the canonical length-prefixed encoding (Section 5) with `purpose = "fortress-envelope"`, `formatVersion`, `vaultId`, `securityMode = "hardware_bound"`, empty `objectId`, and `hasArgon2 = 0x01` bound to the exact Argon2id parameters.
+3. Inner `formatVersion`, `vaultId`, `securityMode`, and Argon2id parameters must exactly match the outer `PassphraseEnvelope` and `VaultHeader`; otherwise unlock fails closed.
+4. Normal unlock requires **both** the passphrase and the hardware key. Biometric unlock is disabled in Fortress mode. The recovery envelope opens independently of the device hardware key; recovery reset on the same device creates a fresh hardware key and nested passphrase envelope.
 
 ## 7. Small Data and Wrapped DEK Format
 
@@ -177,12 +188,12 @@ Written atomically (temp file -> `fsync` -> rename). Contains **no** plaintext s
 - Magic: `"AVHD"` (`4B`)
 - `formatVersion`: `uint32_be` (`1`)
 - `vaultIdLen` (`4B`, must equal `16`) + `vaultId` (`16B`)
-- `securityMode`: `1B` (`0x01` = Standard)
+- `securityMode`: `1B` (`0x01` = Standard, `0x03` = Fortress / `hardware_bound`). `0x02` (`passphrase_only`) is rejected at decode time.
 - `argon2Version` (`4B`), `memoryKiB` (`4B`), `iterations` (`4B`), `parallelism` (`4B`), `saltLen` (`4B`, must equal `16`), `salt` (`16B`)
 - `passphraseEnvelopeLen` (`4B`) + `PassphraseEnvelope.encode()`
 - `recoveryEnvelopeLen` (`4B`) + `RecoveryEnvelope.encode()`
 
-Strict parsing enforces `MAX_HEADER_FILE_BYTES = 8192`, rejects unknown versions/modes, rejects out-of-range Argon2 parameters before allocation, rejects trailing bytes, and verifies outer header fields match both inner envelopes.
+Strict parsing enforces `MAX_HEADER_FILE_BYTES = 8192`, rejects unknown versions/modes (including `passphrase_only`), rejects out-of-range Argon2 parameters before allocation, rejects trailing bytes, and verifies outer header fields match both inner envelopes.
 
 ## 11. Encrypted Vault Index (`filesDir/vault/index`)
 
@@ -202,7 +213,7 @@ A `.aegisbackup` file is a self-contained, single-stream portable archive that *
 | `4` bytes | Format version | `uint32_be` (`1`) |
 | `4` bytes | `vaultIdLen` | `uint32_be` length of `vaultId` (must equal `16`) |
 | `16` bytes | `vaultId` | Raw vault identifier bytes |
-| `1` byte | `securityMode` | `0x01` (`standard`), `0x02` (`passphrase_only`), `0x03` (`hardware_bound`) |
+| `1` byte | `securityMode` | `0x01` (`standard`), `0x03` (`hardware_bound`). `0x02` (`passphrase_only`) is rejected. |
 | `4` bytes | `recoveryEnvelopeLen` | `uint32_be` length (`1..2048`) |
 | `recoveryEnvelopeLen` bytes | `recoveryEnvelope` | `RecoveryEnvelope.encode()` (`AEGR`). Outer version, vault ID, and security mode must match inner envelope. |
 | `4` bytes | `manifestCiphertextLen` | `uint32_be` length (`1..33554432`) |
@@ -242,7 +253,8 @@ Followed by `itemCount` consecutive item records:
 2. **Path safety**: object files are named exclusively by lowercase hex of the raw 16-byte `objectId`; `name` and `mimeType` are never used as paths.
 3. **Uniqueness & completeness**: duplicate `objectId`s, malformed UTF-8, length mismatches, SHA-256 mismatches, failed streaming decryption, and trailing EOF bytes all fail closed.
 4. **Post-write backup verification**: after writing a backup via `ACTION_CREATE_DOCUMENT`, the app reopens the URI, validates the header, decrypts the manifest with `backupManifestKey`, checks every object's exact length and SHA-256 hash, and checks EOF before reporting success.
-5. **Staged restore**: restore decrypts every object to its verified end and checks every SHA-256 hash inside a sibling staging folder (`vault.staging-<hex>`), writes the new header (new passphrase envelope + backup recovery envelope) and encrypted index atomically, and renames the staging folder into `filesDir/vault` only as the final step. Existing vaults are never overwritten. On any failure, the staging folder is deleted.
+5. **Staged restore**: restore decrypts every object to its verified end and checks every SHA-256 hash inside a sibling staging folder (`vault.staging-<hex>`), writes the new header (new passphrase envelope + recovery envelope) and encrypted index atomically, and renames the staging folder into `filesDir/vault` only as the final step. Existing vaults are never overwritten. On any failure, the staging folder (and any newly created Fortress key) is deleted.
+   - Restoring a **Fortress** backup generates a new hardware-backed Keystore key on the target device and seals a new nested passphrase envelope. If hardware backing is unavailable, restore fails closed unless the user explicitly confirms downgrading to Standard mode; on confirmed downgrade, every object is decrypted in memory, re-encrypted with a fresh random DEK under `STANDARD` (`DEK_WRAP` and `FILE_STREAM` AD), and both `recoveryEnvelope`, `passphraseEnvelope`, and `index` are sealed under `STANDARD` without ever writing plaintext to disk.
 6. **Freshness disclaimer**: `createdAtEpochMs` records when the backup was created; the app cannot know whether a newer backup exists elsewhere.
 
 ## 13. Last Successful Test-Restore Timestamp (`filesDir/vault/backup_test`)

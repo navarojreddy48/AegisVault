@@ -46,6 +46,7 @@ data class RestoreVaultUiState(
   val restoreProgress: BackupProgress? = null,
   val errorRes: Int? = null,
   val hasUnfinishedSetup: Boolean = false,
+  val showFortressDowngradeDialog: Boolean = false,
 )
 
 class RestoreVaultViewModel(
@@ -162,9 +163,28 @@ class RestoreVaultViewModel(
     _uiState.update { it.copy(showPassphrase = !it.showPassphrase) }
   }
 
+  fun confirmDowngradeAndRestore(
+    contentResolver: ContentResolver,
+    repository: VaultRepository,
+    onRestoreRunningChanged: (Boolean) -> Unit = {},
+  ) {
+    _uiState.update { it.copy(showFortressDowngradeDialog = false) }
+    startRestore(
+      contentResolver = contentResolver,
+      repository = repository,
+      allowFortressDowngradeToStandard = true,
+      onRestoreRunningChanged = onRestoreRunningChanged,
+    )
+  }
+
+  fun dismissFortressDowngradeDialog() {
+    _uiState.update { it.copy(showFortressDowngradeDialog = false) }
+  }
+
   fun startRestore(
     contentResolver: ContentResolver,
     repository: VaultRepository,
+    allowFortressDowngradeToStandard: Boolean = false,
     onRestoreRunningChanged: (Boolean) -> Unit = {},
   ) {
     if (repository.vaultExists()) {
@@ -218,6 +238,7 @@ class RestoreVaultViewModel(
           recoveryCodeInput = codeChars,
           newPassphrase = passChars,
           targetVaultDir = repository.vaultDirForBackup(),
+          allowFortressDowngradeToStandard = allowFortressDowngradeToStandard,
           onProgress = { progress ->
             _uiState.update { it.copy(restoreProgress = progress) }
           },
@@ -231,20 +252,32 @@ class RestoreVaultViewModel(
                 preview = result.value,
                 restoreProgress = null,
                 errorRes = null,
+                showFortressDowngradeDialog = false,
               )
             }
           }
           is BackupResult.Failure -> {
-            val errRes = when (result.error) {
-              BackupError.VAULT_ALREADY_EXISTS -> R.string.restore_error_exists
-              BackupError.WRONG_RECOVERY_CODE -> R.string.restore_error_wrong_code
-              BackupError.LOW_STORAGE -> R.string.restore_error_low_storage
-              BackupError.INVALID_PASSPHRASE -> R.string.restore_error_passphrase_short
-              BackupError.COMMON_PASSPHRASE -> R.string.restore_error_passphrase_common
-              BackupError.CORRUPTED_OR_INVALID_BACKUP -> R.string.restore_error_corrupt
-              else -> R.string.restore_error_io
+            if (result.error == BackupError.FORTRESS_HARDWARE_UNAVAILABLE) {
+              _uiState.update { current ->
+                current.copy(
+                  step = RestoreStep.SET_PASSPHRASE,
+                  restoreProgress = null,
+                  showFortressDowngradeDialog = true,
+                  errorRes = null,
+                )
+              }
+            } else {
+              val errRes = when (result.error) {
+                BackupError.VAULT_ALREADY_EXISTS -> R.string.restore_error_exists
+                BackupError.WRONG_RECOVERY_CODE -> R.string.restore_error_wrong_code
+                BackupError.LOW_STORAGE -> R.string.restore_error_low_storage
+                BackupError.INVALID_PASSPHRASE -> R.string.restore_error_passphrase_short
+                BackupError.COMMON_PASSPHRASE -> R.string.restore_error_passphrase_common
+                BackupError.CORRUPTED_OR_INVALID_BACKUP -> R.string.restore_error_corrupt
+                else -> R.string.restore_error_io
+              }
+              handleRestoreFailure(errRes, vaultExists = result.error == BackupError.VAULT_ALREADY_EXISTS)
             }
-            handleRestoreFailure(errRes, vaultExists = result.error == BackupError.VAULT_ALREADY_EXISTS)
           }
         }
       } catch (e: CancellationException) {

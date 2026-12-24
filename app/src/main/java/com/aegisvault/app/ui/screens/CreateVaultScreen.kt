@@ -1,5 +1,6 @@
 package com.aegisvault.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.viewmodel.CreateVaultError
@@ -56,6 +58,8 @@ import com.aegisvault.app.vault.PassphraseStrength
 fun CreateVaultScreen(
   uiState: CreateVaultUiState,
   onNavigateBack: () -> Unit,
+  onSelectMode: (SecurityMode) -> Unit = {},
+  onUseStandardMode: () -> Unit = {},
   onPassphraseChange: (String) -> Unit,
   onConfirmPassphraseChange: (String) -> Unit,
   onToggleShowPassphrase: () -> Unit,
@@ -66,13 +70,16 @@ fun CreateVaultScreen(
   onChallengeInputChange: (Int, String) -> Unit,
   onVerifyRecoveryAndFinish: () -> Unit,
 ) {
+  // Block Back (including system Back gesture) while committing the vault to disk.
+  BackHandler(enabled = uiState.isCommitting) {}
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       AegisTopAppBar(
         title = stringResource(R.string.create_vault_title),
-        onNavigateBack = onNavigateBack,
+        onNavigateBack = if (uiState.isCommitting) null else onNavigateBack,
       )
     },
   ) { innerPadding ->
@@ -93,6 +100,8 @@ fun CreateVaultScreen(
         when (uiState.step) {
           CreateVaultStep.ENTER_PASSPHRASE -> EnterPassphraseStep(
             uiState = uiState,
+            onSelectMode = onSelectMode,
+            onUseStandardMode = onUseStandardMode,
             onPassphraseChange = onPassphraseChange,
             onConfirmPassphraseChange = onConfirmPassphraseChange,
             onToggleShowPassphrase = onToggleShowPassphrase,
@@ -100,10 +109,13 @@ fun CreateVaultScreen(
             onGoToUnlock = onGoToUnlock,
           )
           CreateVaultStep.SHOW_RECOVERY_CODE -> ShowRecoveryCodeStep(
+            selectedMode = uiState.selectedMode,
             recoveryGroups = uiState.recoveryGroups,
             onConfirmWrittenDown = onProceedToVerification,
           )
           CreateVaultStep.VERIFY_RECOVERY_CODE -> VerifyRecoveryCodeStep(
+            isWorking = uiState.isWorking,
+            isCommitting = uiState.isCommitting,
             challengeGroupIndices = uiState.challengeGroupIndices,
             challengeInputs = uiState.challengeInputs,
             hasError = uiState.errorType == CreateVaultError.RECOVERY_VERIFY_MISMATCH,
@@ -120,13 +132,23 @@ fun CreateVaultScreen(
 @Composable
 private fun EnterPassphraseStep(
   uiState: CreateVaultUiState,
+  onSelectMode: (SecurityMode) -> Unit,
+  onUseStandardMode: () -> Unit,
   onPassphraseChange: (String) -> Unit,
   onConfirmPassphraseChange: (String) -> Unit,
   onToggleShowPassphrase: () -> Unit,
   onSubmitCreateVault: () -> Unit,
   onGoToUnlock: () -> Unit,
 ) {
-  EyebrowLabel(text = stringResource(R.string.create_vault_eyebrow))
+  EyebrowLabel(
+    text = stringResource(
+      if (uiState.selectedMode == SecurityMode.HARDWARE_BOUND) {
+        R.string.create_vault_mode_fortress
+      } else {
+        R.string.create_vault_eyebrow
+      },
+    ),
+  )
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Text(
@@ -139,6 +161,115 @@ private fun EnterPassphraseStep(
       style = MaterialTheme.typography.bodyLarge,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text(
+      text = stringResource(R.string.create_vault_mode_label),
+      style = MaterialTheme.typography.labelLarge,
+      color = MaterialTheme.colorScheme.onBackground,
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      val standardSelected = uiState.selectedMode == SecurityMode.STANDARD
+      Surface(
+        onClick = { onSelectMode(SecurityMode.STANDARD) },
+        enabled = !uiState.isWorking,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 48.dp)
+          .testTag("create_vault_mode_standard"),
+        shape = MaterialTheme.shapes.medium,
+        color = if (standardSelected) {
+          MaterialTheme.colorScheme.secondaryContainer
+        } else {
+          MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+          width = if (standardSelected) 1.5.dp else 1.dp,
+          color = if (standardSelected) {
+            MaterialTheme.colorScheme.secondary
+          } else {
+            MaterialTheme.colorScheme.outlineVariant
+          },
+        ),
+      ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = stringResource(R.string.create_vault_mode_standard),
+            style = MaterialTheme.typography.titleSmall,
+            color = if (standardSelected) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurface
+            },
+          )
+          Text(
+            text = stringResource(R.string.create_vault_mode_standard_sub),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (standardSelected) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          )
+        }
+      }
+
+      val fortressSelected = uiState.selectedMode == SecurityMode.HARDWARE_BOUND
+      Surface(
+        onClick = { onSelectMode(SecurityMode.HARDWARE_BOUND) },
+        enabled = !uiState.isWorking,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 48.dp)
+          .testTag("create_vault_mode_fortress"),
+        shape = MaterialTheme.shapes.medium,
+        color = if (fortressSelected) {
+          MaterialTheme.colorScheme.secondaryContainer
+        } else {
+          MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+          width = if (fortressSelected) 1.5.dp else 1.dp,
+          color = if (fortressSelected) {
+            MaterialTheme.colorScheme.secondary
+          } else {
+            MaterialTheme.colorScheme.outlineVariant
+          },
+        ),
+      ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = stringResource(R.string.create_vault_mode_fortress),
+            style = MaterialTheme.typography.titleSmall,
+            color = if (fortressSelected) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurface
+            },
+          )
+          Text(
+            text = stringResource(R.string.create_vault_mode_fortress_sub),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (fortressSelected) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          )
+        }
+      }
+    }
+    if (uiState.selectedMode == SecurityMode.HARDWARE_BOUND) {
+      Text(
+        text = stringResource(R.string.create_vault_fortress_recovery_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
   }
 
   val visualTransformation = if (uiState.showPassphrase) {
@@ -237,17 +368,34 @@ private fun EnterPassphraseStep(
       CreateVaultError.VAULT_ALREADY_EXISTS -> stringResource(R.string.create_vault_already_exists)
       CreateVaultError.INTERRUPTED_RESTART -> stringResource(R.string.create_vault_interrupted_restart)
       CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND -> stringResource(R.string.create_vault_created_locked)
+      CreateVaultError.FORTRESS_UNAVAILABLE -> stringResource(R.string.create_vault_fortress_unavailable)
       else -> stringResource(R.string.create_vault_error_generic)
     }
-    Text(
-      text = message,
-      style = MaterialTheme.typography.bodySmall,
-      color = if (error == CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND) {
-        MaterialTheme.colorScheme.secondary
-      } else {
-        MaterialTheme.colorScheme.error
-      },
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (error == CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND) {
+          MaterialTheme.colorScheme.secondary
+        } else {
+          MaterialTheme.colorScheme.error
+        },
+        modifier = Modifier.testTag("create_vault_error_text"),
+      )
+      if (error == CreateVaultError.FORTRESS_UNAVAILABLE) {
+        OutlinedButton(
+          onClick = onUseStandardMode,
+          enabled = !uiState.isWorking,
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("create_vault_use_standard_button"),
+          shape = MaterialTheme.shapes.medium,
+        ) {
+          Text(text = stringResource(R.string.create_vault_use_standard_mode))
+        }
+      }
+    }
   }
 
   Spacer(modifier = Modifier.height(4.dp))
@@ -306,6 +454,7 @@ private fun EnterPassphraseStep(
 
 @Composable
 private fun ShowRecoveryCodeStep(
+  selectedMode: SecurityMode,
   recoveryGroups: List<String>,
   onConfirmWrittenDown: () -> Unit,
 ) {
@@ -322,6 +471,13 @@ private fun ShowRecoveryCodeStep(
       style = MaterialTheme.typography.bodyLarge,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (selectedMode == SecurityMode.HARDWARE_BOUND) {
+      Text(
+        text = stringResource(R.string.create_vault_fortress_recovery_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
     Text(
       text = stringResource(R.string.recovery_leave_restarts_warning),
       style = MaterialTheme.typography.bodySmall,
@@ -429,6 +585,8 @@ private fun ShowRecoveryCodeStep(
 
 @Composable
 private fun VerifyRecoveryCodeStep(
+  isWorking: Boolean,
+  isCommitting: Boolean,
   challengeGroupIndices: List<Int>,
   challengeInputs: List<String>,
   hasError: Boolean,
@@ -460,6 +618,7 @@ private fun VerifyRecoveryCodeStep(
     OutlinedTextField(
       value = challengeInputs.getOrElse(pos) { "" },
       onValueChange = { onChallengeInputChange(pos, it) },
+      enabled = !isWorking,
       modifier = Modifier
         .fillMaxWidth()
         .testTag("recovery_verify_input_$pos"),
@@ -476,6 +635,14 @@ private fun VerifyRecoveryCodeStep(
     )
   }
 
+  if (isCommitting) {
+    Text(
+      text = stringResource(R.string.create_vault_committing_wait),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.secondary,
+    )
+  }
+
   if (hasError) {
     Text(
       text = stringResource(R.string.recovery_verify_mismatch),
@@ -486,6 +653,7 @@ private fun VerifyRecoveryCodeStep(
 
   Button(
     onClick = onVerifyAndFinish,
+    enabled = !isWorking,
     modifier = Modifier
       .fillMaxWidth()
       .heightIn(min = 56.dp)
@@ -496,6 +664,14 @@ private fun VerifyRecoveryCodeStep(
       contentColor = MaterialTheme.colorScheme.onPrimary,
     ),
   ) {
+    if (isCommitting) {
+      CircularProgressIndicator(
+        modifier = Modifier.size(20.dp),
+        strokeWidth = 2.dp,
+        color = MaterialTheme.colorScheme.onPrimary,
+      )
+      Spacer(modifier = Modifier.size(10.dp))
+    }
     Text(
       text = stringResource(R.string.action_finish),
       style = MaterialTheme.typography.labelLarge,
@@ -504,6 +680,7 @@ private fun VerifyRecoveryCodeStep(
 
   OutlinedButton(
     onClick = onReturnToDisplay,
+    enabled = !isWorking,
     modifier = Modifier
       .fillMaxWidth()
       .heightIn(min = 52.dp)

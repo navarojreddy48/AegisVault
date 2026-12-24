@@ -75,6 +75,9 @@ class BackupHeader(
 
         val securityMode = SecurityMode.fromWireValue(data.readByte())
           ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+        if (securityMode == SecurityMode.PASSPHRASE_ONLY) {
+          return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+        }
 
         val recEnvLen = data.readInt()
         if (recEnvLen <= 0 || recEnvLen > VaultConstants.MAX_ENVELOPE_BYTES) {

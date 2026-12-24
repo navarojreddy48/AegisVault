@@ -87,6 +87,8 @@ class NoteEditorViewModel(
   private var latestSavedTitle: String = ""
   private var latestSavedBody: String = ""
   private var hasSavedSnapshot: Boolean = false
+  private var hasLeftEditingSession: Boolean = false
+  private var backSaveInFlight: Boolean = false
   var onObjectIdCommitted: ((String) -> Unit)? = null
 
   // In-memory only undo snapshot captured when opening an existing note. Wiped in clearAll().
@@ -125,6 +127,8 @@ class NoteEditorViewModel(
       latestSavedTitle = ""
       latestSavedBody = ""
       hasSavedSnapshot = false
+      hasLeftEditingSession = false
+      backSaveInFlight = false
       openedTitle = null
       openedBody = null
       pendingSaveAfterCurrent = false
@@ -147,6 +151,8 @@ class NoteEditorViewModel(
     val epoch = clearEpoch.incrementAndGet()
     cancelAutosaveTimers()
     activeEditingSessionId = editingSessionId
+    hasLeftEditingSession = false
+    backSaveInFlight = false
     exportAuthorizedItemId = null
     exportPausedAutosave = false
     activeSaveRepo = repository
@@ -634,16 +640,14 @@ class NoteEditorViewModel(
       return
     }
 
-    // Brand-new empty note: never create anything, just leave.
+    // Brand-new empty note: never create anything, just leave once.
     if (!state.isExistingNote && !state.hasContent) {
-      clearAll()
-      onConfirmLeave()
+      leaveOnce(onConfirmLeave)
       return
     }
 
     if (!state.isDirty) {
-      clearAll()
-      onConfirmLeave()
+      leaveOnce(onConfirmLeave)
       return
     }
 
@@ -651,15 +655,24 @@ class NoteEditorViewModel(
       val repo = repository ?: activeSaveRepo
       val sess = session ?: activeSaveSession
       if (repo != null && sess != null && sess.isActive) {
+        val alreadyLeaving = synchronized(saveLock) {
+          if (hasLeftEditingSession || backSaveInFlight) {
+            true
+          } else {
+            backSaveInFlight = true
+            false
+          }
+        }
+        if (alreadyLeaving) return
         saveNote(
           repository = repo,
           session = sess,
           allowEmpty = false,
           onSaved = {
-            clearAll()
-            onConfirmLeave()
+            leaveOnce(onConfirmLeave)
           },
           onFailed = {
+            synchronized(saveLock) { backSaveInFlight = false }
             _uiState.update { it.copy(showLeaveFailedDialog = true) }
           },
         )
@@ -669,6 +682,21 @@ class NoteEditorViewModel(
     } else {
       _uiState.update { it.copy(showUnsavedDialog = true) }
     }
+  }
+
+  private fun leaveOnce(onConfirmLeave: () -> Unit) {
+    val shouldLeave = synchronized(saveLock) {
+      if (hasLeftEditingSession) {
+        false
+      } else {
+        hasLeftEditingSession = true
+        backSaveInFlight = false
+        true
+      }
+    }
+    if (!shouldLeave) return
+    clearAll()
+    onConfirmLeave()
   }
 
   fun dismissEmptyExistingNoteDialog() {
@@ -1025,6 +1053,7 @@ class NoteEditorViewModel(
     latestSavedTitle = ""
     latestSavedBody = ""
     hasSavedSnapshot = false
+    backSaveInFlight = false
     openedTitle = null
     openedBody = null
     pendingSaveAfterCurrent = false

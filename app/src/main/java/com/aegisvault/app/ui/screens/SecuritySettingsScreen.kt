@@ -53,7 +53,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.runtime.remember
 import com.aegisvault.app.R
+import com.aegisvault.app.crypto.HardwareSecurityLevel
+import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.debug.DebugSettingsSection
 import com.aegisvault.app.platform.BiometricAvailability
 import com.aegisvault.app.ui.components.AegisTopAppBar
@@ -62,6 +70,9 @@ import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.components.SectionCard
 import com.aegisvault.app.ui.viewmodel.SecuritySettingsUiState
 import com.aegisvault.app.vault.AutoLockTimeout
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SecuritySettingsScreen(
@@ -164,9 +175,11 @@ fun SecuritySettingsScreen(
           color = MaterialTheme.colorScheme.onBackground,
         )
 
-        val biometricCanEnable =
+        val isFortress = uiState.vaultSecurityMode == SecurityMode.HARDWARE_BOUND
+        val biometricCanEnable = !isFortress &&
           uiState.biometricAvailability == BiometricAvailability.AVAILABLE && !uiState.biometricHardwareKeyFailed
         val biometricSubtitle = when {
+          isFortress -> stringResource(R.string.settings_biometric_unavailable_fortress)
           uiState.biometricEnabled -> stringResource(R.string.settings_biometric_on)
           uiState.biometricHardwareKeyFailed -> stringResource(R.string.settings_biometric_unavailable_keystore)
           uiState.biometricAvailability == BiometricAvailability.NO_HARDWARE ->
@@ -208,9 +221,9 @@ fun SecuritySettingsScreen(
               )
             }
             Switch(
-              checked = uiState.biometricEnabled,
+              checked = !isFortress && uiState.biometricEnabled,
               onCheckedChange = onToggleBiometric,
-              enabled = uiState.isUnlocked && (uiState.biometricEnabled || biometricCanEnable),
+              enabled = !isFortress && uiState.isUnlocked && (uiState.biometricEnabled || biometricCanEnable),
               modifier = Modifier.testTag("settings_biometric_switch"),
             )
           }
@@ -265,6 +278,71 @@ fun SecuritySettingsScreen(
             } else {
               MaterialTheme.colorScheme.secondary
             },
+          )
+        }
+
+        val dateFormatter = remember {
+          DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
+        }
+        Text(
+          text = stringResource(R.string.settings_section_vault_facts),
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onBackground,
+        )
+        SectionCard {
+          DetailRow(
+            icon = Icons.Outlined.Shield,
+            title = stringResource(R.string.settings_fact_mode_title),
+            subtitle = stringResource(
+              if (isFortress) R.string.settings_fact_mode_fortress else R.string.settings_fact_mode_standard,
+            ),
+            showDivider = true,
+          )
+          DetailRow(
+            icon = Icons.Outlined.Lock,
+            title = stringResource(R.string.settings_fact_hw_title),
+            subtitle = stringResource(
+              when (uiState.measuredHardwareLevel) {
+                HardwareSecurityLevel.STRONGBOX -> R.string.settings_fact_hw_strongbox
+                HardwareSecurityLevel.TEE -> R.string.settings_fact_hw_tee
+                HardwareSecurityLevel.NONE -> R.string.settings_fact_hw_none
+              },
+            ),
+            showDivider = true,
+          )
+          val argon2Text = if (uiState.argon2MemoryKiB != null &&
+            uiState.argon2Iterations != null &&
+            uiState.argon2Parallelism != null
+          ) {
+            stringResource(
+              R.string.settings_fact_argon2_value,
+              uiState.argon2MemoryKiB,
+              uiState.argon2Iterations,
+              uiState.argon2Parallelism,
+            )
+          } else {
+            stringResource(R.string.settings_fact_argon2_unavailable)
+          }
+          DetailRow(
+            icon = Icons.Outlined.Memory,
+            title = stringResource(R.string.settings_fact_argon2_title),
+            subtitle = argon2Text,
+            showDivider = true,
+          )
+          DetailRow(
+            icon = Icons.Outlined.Schedule,
+            title = stringResource(R.string.settings_fact_autolock_title),
+            subtitle = stringResource(R.string.settings_fact_autolock_value, uiState.autoLockTimeout.minutes),
+            showDivider = true,
+          )
+          val lastBackupText = uiState.lastBackupTestEpochMs?.let { ts ->
+            dateFormatter.format(Date(ts))
+          } ?: stringResource(R.string.settings_fact_last_backup_test_never)
+          DetailRow(
+            icon = Icons.Outlined.VerifiedUser,
+            title = stringResource(R.string.settings_fact_last_backup_test_title),
+            subtitle = lastBackupText,
+            showDivider = false,
           )
         }
 

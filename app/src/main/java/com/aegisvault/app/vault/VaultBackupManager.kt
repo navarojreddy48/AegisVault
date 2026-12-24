@@ -3,12 +3,19 @@ package com.aegisvault.app.vault
 import com.aegisvault.app.crypto.AdPurpose
 import com.aegisvault.app.crypto.AssociatedDataBuilder
 import com.aegisvault.app.crypto.AssociatedDataContext
+import com.aegisvault.app.crypto.AndroidFortressKeyProvider
 import com.aegisvault.app.crypto.BiometricKeyDeleter
 import com.aegisvault.app.crypto.BiometricKeyManager
+import com.aegisvault.app.crypto.CryptoConstants
 import com.aegisvault.app.crypto.CryptoEngine
 import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
+import com.aegisvault.app.crypto.FortressCryptoResult
+import com.aegisvault.app.crypto.FortressKeyProvider
+import com.aegisvault.app.crypto.HardwareSecurityLevel
 import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.crypto.PassphraseEnvelope
+import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.crypto.Sha256Hasher
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -41,6 +48,7 @@ enum class BackupError {
   LOW_STORAGE,
   IO_ERROR,
   VERIFICATION_FAILED,
+  FORTRESS_HARDWARE_UNAVAILABLE,
 }
 
 sealed class BackupResult<out T> {
@@ -53,6 +61,7 @@ data class BackupPreview(
   val itemCount: Int,
   val indexRevision: Long,
   val belongsToOtherVault: Boolean = false,
+  val securityMode: SecurityMode = SecurityMode.STANDARD,
 )
 
 data class BackupProgress(
@@ -77,6 +86,7 @@ data class BackupProgress(
 class VaultBackupManager(
   private val engine: CryptoEngine = DefaultCryptoEngine(),
   private val biometricKeyDeleter: BiometricKeyDeleter = BiometricKeyManager,
+  private val fortressKeyProvider: FortressKeyProvider = AndroidFortressKeyProvider,
 ) {
   suspend fun createAndVerifyBackupAsync(
     repository: VaultRepository,
@@ -236,6 +246,7 @@ class VaultBackupManager(
             createdAtEpochMs = nowEpochMs,
             itemCount = manifestItems.size,
             indexRevision = index.revision,
+            securityMode = vaultHeader.securityMode,
           ),
         )
         is BackupResult.Failure -> verifyRes
@@ -376,6 +387,7 @@ class VaultBackupManager(
             createdAtEpochMs = parsed.value.manifest.createdAtEpochMs,
             itemCount = parsed.value.manifest.items.size,
             indexRevision = parsed.value.manifest.indexRevision,
+            securityMode = parsed.value.header.securityMode,
           ),
         )
       }
@@ -451,6 +463,7 @@ class VaultBackupManager(
           itemCount = manifest.items.size,
           indexRevision = manifest.indexRevision,
           belongsToOtherVault = belongsToOtherVault,
+          securityMode = opened.header.securityMode,
         ),
       )
     } catch (_: IOException) {
@@ -465,13 +478,22 @@ class VaultBackupManager(
     recoveryCodeInput: CharArray,
     newPassphrase: CharArray,
     targetVaultDir: File,
+    allowFortressDowngradeToStandard: Boolean = false,
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
     runBackupIoSafely {
       val stream = inputStreamProvider() ?: return@runBackupIoSafely BackupResult.Failure(BackupError.IO_ERROR)
       stream.use { input ->
-        restoreBackup(input, recoveryCodeInput, newPassphrase, targetVaultDir, isCancelled, onProgress)
+        restoreBackup(
+          input = input,
+          recoveryCodeInput = recoveryCodeInput,
+          newPassphrase = newPassphrase,
+          targetVaultDir = targetVaultDir,
+          allowFortressDowngradeToStandard = allowFortressDowngradeToStandard,
+          isCancelled = isCancelled,
+          onProgress = onProgress,
+        )
       }
     }
   }
@@ -480,12 +502,21 @@ class VaultBackupManager(
    * Restores a backup into a staging directory, verifying every SHA-256 hash and decrypting every
    * object to its verified end before atomically renaming the staging directory into [targetVaultDir].
    * Never overwrites an existing vault. On any failure, deletes the staging directory.
+   *
+   * For Fortress (`HARDWARE_BOUND`) backups:
+   * - Attempts to create a new hardware-backed Keystore key on this device.
+   * - If hardware backing is unavailable and [allowFortressDowngradeToStandard] is false, fails
+   *   with [BackupError.FORTRESS_HARDWARE_UNAVAILABLE] without creating any vault.
+   * - If [allowFortressDowngradeToStandard] is true, re-encrypts every object in memory with a fresh
+   *   DEK under `STANDARD`, re-seals the recovery envelope and passphrase envelope under `STANDARD`,
+   *   and encrypts the index under `STANDARD` (never writing plaintext to disk).
    */
   fun restoreBackup(
     input: InputStream,
     recoveryCodeInput: CharArray,
     newPassphrase: CharArray,
     targetVaultDir: File,
+    allowFortressDowngradeToStandard: Boolean = false,
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
   ): BackupResult<BackupPreview> {
@@ -513,9 +544,32 @@ class VaultBackupManager(
     val stagingDir = File(parentDir, "${VaultConstants.BACKUP_STAGING_PREFIX}$stagingSuffix")
     val stagingObjectsDir = File(stagingDir, VaultConstants.OBJECTS_DIR_NAME)
     var committed = false
+    var createdFortressKey = false
     var newParams: com.aegisvault.app.crypto.Argon2Parameters? = null
+    var recoverySecretForReseal: ByteArray? = null
 
     return try {
+      val targetMode: SecurityMode
+      val isDowngrading: Boolean
+      if (opened.header.securityMode == SecurityMode.HARDWARE_BOUND) {
+        val keyRes = fortressKeyProvider.generateVerifiedKey(opened.header.vaultId)
+        if (keyRes is FortressCryptoResult.Success && keyRes.value != HardwareSecurityLevel.NONE) {
+          createdFortressKey = true
+          targetMode = SecurityMode.HARDWARE_BOUND
+          isDowngrading = false
+        } else {
+          fortressKeyProvider.deleteKey(opened.header.vaultId)
+          if (!allowFortressDowngradeToStandard) {
+            return BackupResult.Failure(BackupError.FORTRESS_HARDWARE_UNAVAILABLE)
+          }
+          targetMode = SecurityMode.STANDARD
+          isDowngrading = true
+        }
+      } else {
+        targetMode = SecurityMode.STANDARD
+        isDowngrading = false
+      }
+
       if (!stagingObjectsDir.mkdirs()) {
         return BackupResult.Failure(BackupError.IO_ERROR)
       }
@@ -539,19 +593,24 @@ class VaultBackupManager(
           return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
         }
 
-        // Decrypt completely to verified end in memory (never writing plaintext to disk).
-        if (!verifyObjectDecryptsToEnd(opened, item, ciphertext)) {
-          return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
-        }
-
         // Path derived strictly from hex-encoded raw 16-byte objectId, never from item.name.
         val outFile = File(stagingObjectsDir, item.objectFileName())
-        FileOutputStream(outFile).use { fos ->
-          fos.write(ciphertext)
-          fos.flush()
-          fos.fd.sync()
+        val restoredItem = if (isDowngrading) {
+          reencryptObjectInMemoryForStandard(opened, item, ciphertext, outFile)
+            ?: return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+        } else {
+          // Decrypt completely to verified end in memory (never writing plaintext to disk).
+          if (!verifyObjectDecryptsToEnd(opened, item, ciphertext)) {
+            return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+          }
+          FileOutputStream(outFile).use { fos ->
+            fos.write(ciphertext)
+            fos.flush()
+            fos.fd.sync()
+          }
+          item
         }
-        restoredItems.add(item)
+        restoredItems.add(restoredItem)
         onProgress(BackupProgress(completedObjects = i + 1, totalObjects = manifest.items.size, isVerifying = true))
       }
 
@@ -559,14 +618,14 @@ class VaultBackupManager(
         return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
       }
 
-      // Build new VaultHeader with the user's new passphrase envelope + backup's recovery envelope.
+      // Build new VaultHeader with the user's new passphrase envelope + recovery envelope under targetMode.
       val params = engine.generateArgon2Parameters().also { newParams = it }
-      val newPassEnvelope = when (
+      val innerPassEnvelope = when (
         val sealRes = engine.sealVmkWithPassphrase(
           vmk = opened.vmk,
           passphrase = newPassphrase,
           vaultId = opened.header.vaultId,
-          securityMode = opened.header.securityMode,
+          securityMode = targetMode,
           parameters = params,
         )
       ) {
@@ -574,13 +633,62 @@ class VaultBackupManager(
         is CryptoResult.Failure -> return BackupResult.Failure(BackupError.IO_ERROR)
       }
 
+      val finalPassEnvelope = if (targetMode == SecurityMode.HARDWARE_BOUND) {
+        val innerEncoded = innerPassEnvelope.encode()
+        try {
+          val outerAd = AndroidFortressKeyProvider.buildFortressOuterAd(
+            formatVersion = CryptoConstants.FORMAT_VERSION,
+            vaultId = opened.header.vaultId,
+            securityMode = SecurityMode.HARDWARE_BOUND,
+            argon2Parameters = params,
+          )
+          val outerBytes = when (
+            val encRes = fortressKeyProvider.encryptOuter(opened.header.vaultId, innerEncoded, outerAd)
+          ) {
+            is FortressCryptoResult.Success -> encRes.value
+            else -> return BackupResult.Failure(BackupError.FORTRESS_HARDWARE_UNAVAILABLE)
+          }
+          PassphraseEnvelope(
+            formatVersion = CryptoConstants.FORMAT_VERSION,
+            vaultId = opened.header.vaultId,
+            securityMode = SecurityMode.HARDWARE_BOUND,
+            argon2Parameters = params,
+            ciphertext = outerBytes,
+          )
+        } finally {
+          MemoryWipe.zero(innerEncoded)
+        }
+      } else {
+        innerPassEnvelope
+      }
+
+      val finalRecoveryEnvelope = if (isDowngrading) {
+        recoverySecretForReseal = when (val dec = engine.decodeAndVerifyRecoveryCode(recoveryCodeInput)) {
+          is CryptoResult.Success -> dec.value
+          is CryptoResult.Failure -> return BackupResult.Failure(BackupError.WRONG_RECOVERY_CODE)
+        }
+        when (
+          val sealRes = engine.sealVmkWithRecoveryCode(
+            vmk = opened.vmk,
+            recoverySecret = recoverySecretForReseal,
+            vaultId = opened.header.vaultId,
+            securityMode = SecurityMode.STANDARD,
+          )
+        ) {
+          is CryptoResult.Success -> sealRes.value
+          is CryptoResult.Failure -> return BackupResult.Failure(BackupError.IO_ERROR)
+        }
+      } else {
+        opened.header.recoveryEnvelope
+      }
+
       val restoredHeader = VaultHeader(
         formatVersion = opened.header.formatVersion,
         vaultId = opened.header.vaultId,
-        securityMode = opened.header.securityMode,
-        argon2Parameters = newPassEnvelope.argon2Parameters,
-        passphraseEnvelope = newPassEnvelope,
-        recoveryEnvelope = opened.header.recoveryEnvelope,
+        securityMode = targetMode,
+        argon2Parameters = finalPassEnvelope.argon2Parameters,
+        passphraseEnvelope = finalPassEnvelope,
+        recoveryEnvelope = finalRecoveryEnvelope,
       )
       AtomicFileWriter.writeAtomically(
         File(stagingDir, VaultConstants.HEADER_FILE_NAME),
@@ -598,7 +706,7 @@ class VaultBackupManager(
             formatVersion = VaultConstants.FORMAT_VERSION,
             purpose = AdPurpose.INDEX,
             vaultId = opened.header.vaultId,
-            securityMode = opened.header.securityMode,
+            securityMode = targetMode,
           ),
         )
         engine.encryptSmall(opened.derivedKeys.indexKey, indexPlaintext, indexAd)
@@ -628,7 +736,7 @@ class VaultBackupManager(
         Files.move(stagingDir.toPath(), targetVaultDir.toPath())
       }
       committed = true
-      val restoredRepo = VaultRepository(targetVaultDir, engine, biometricKeyDeleter)
+      val restoredRepo = VaultRepository(targetVaultDir, engine, biometricKeyDeleter, fortressKeyProvider)
       restoredRepo.deleteBiometricEnrollment(opened.header.vaultId)
       restoredRepo.recordPassphraseTypedNow()
 
@@ -637,6 +745,7 @@ class VaultBackupManager(
           createdAtEpochMs = manifest.createdAtEpochMs,
           itemCount = restoredItems.size,
           indexRevision = manifest.indexRevision,
+          securityMode = targetMode,
         ),
       )
     } catch (e: IOException) {
@@ -647,7 +756,11 @@ class VaultBackupManager(
         BackupResult.Failure(BackupError.IO_ERROR)
       }
     } finally {
+      MemoryWipe.zero(recoverySecretForReseal)
       newParams?.wipeSalt()
+      if (!committed && createdFortressKey) {
+        fortressKeyProvider.deleteKey(opened.header.vaultId)
+      }
       opened.close()
       if (!committed && stagingDir.exists()) {
         stagingDir.deleteRecursively()
@@ -742,7 +855,9 @@ class VaultBackupManager(
       is CryptoResult.Success -> res.value
       is CryptoResult.Failure -> return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
     }
-    if (header.securityMode != com.aegisvault.app.crypto.SecurityMode.STANDARD) {
+    if (header.securityMode != SecurityMode.STANDARD &&
+      header.securityMode != SecurityMode.HARDWARE_BOUND
+    ) {
       return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
     }
 
@@ -838,6 +953,105 @@ class VaultBackupManager(
       decrypted.size.toLong() == item.plaintextSizeBytes
     } finally {
       MemoryWipe.zero(dek)
+      MemoryWipe.zero(decrypted)
+    }
+  }
+
+  /**
+   * Used exclusively during an explicitly confirmed Fortress -> Standard backup restore downgrade.
+   * Decrypts the object completely in memory under `HARDWARE_BOUND`, re-encrypts directly to
+   * [outFile] with a fresh DEK under `STANDARD`, and re-wraps the new DEK under `STANDARD`.
+   * Never writes plaintext to disk.
+   */
+  private fun reencryptObjectInMemoryForStandard(
+    opened: OpenedBackup,
+    item: VaultItemMetadata,
+    ciphertext: ByteArray,
+    outFile: File,
+  ): VaultItemMetadata? {
+    var oldDek: ByteArray? = null
+    var newDek: ByteArray? = null
+    var decrypted: ByteArray? = null
+    return try {
+      val oldWrapCtx = AssociatedDataContext(
+        formatVersion = opened.header.formatVersion,
+        purpose = AdPurpose.DEK_WRAP,
+        vaultId = opened.header.vaultId,
+        securityMode = opened.header.securityMode,
+        objectId = item.objectId,
+      )
+      oldDek = when (val res = engine.unwrapDek(opened.derivedKeys.dekWrapKey, item.wrappedDek, oldWrapCtx)) {
+        is CryptoResult.Success -> res.value
+        is CryptoResult.Failure -> return null
+      }
+      val oldStreamAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = opened.header.formatVersion,
+          purpose = AdPurpose.FILE_STREAM,
+          vaultId = opened.header.vaultId,
+          securityMode = opened.header.securityMode,
+          objectId = item.objectId,
+        ),
+      )
+      decrypted = when (val dec = engine.decryptStream(oldDek, ciphertext.inputStream(), oldStreamAd)) {
+        is CryptoResult.Success -> dec.value
+        is CryptoResult.Failure -> return null
+      }
+      if (decrypted.size.toLong() != item.plaintextSizeBytes) return null
+
+      newDek = engine.generateDek()
+      val newWrapCtx = AssociatedDataContext(
+        formatVersion = opened.header.formatVersion,
+        purpose = AdPurpose.DEK_WRAP,
+        vaultId = opened.header.vaultId,
+        securityMode = SecurityMode.STANDARD,
+        objectId = item.objectId,
+      )
+      val newWrappedDek = when (val w = engine.wrapDek(opened.derivedKeys.dekWrapKey, newDek, newWrapCtx)) {
+        is CryptoResult.Success -> w.value
+        is CryptoResult.Failure -> return null
+      }
+      val newStreamAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = opened.header.formatVersion,
+          purpose = AdPurpose.FILE_STREAM,
+          vaultId = opened.header.vaultId,
+          securityMode = SecurityMode.STANDARD,
+          objectId = item.objectId,
+        ),
+      )
+      val expectedLen = engine.expectedStreamCiphertextLength(decrypted.size.toLong())
+      FileOutputStream(outFile).use { fos ->
+        val nonClosingOut = object : OutputStream() {
+          override fun write(b: Int) = fos.write(b)
+          override fun write(b: ByteArray, off: Int, len: Int) = fos.write(b, off, len)
+          override fun flush() = fos.flush()
+          override fun close() {
+            // Keep underlying FileOutputStream open so fd.sync() runs before closing.
+          }
+        }
+        val encRes = engine.encryptStream(newDek, decrypted.inputStream(), nonClosingOut, newStreamAd)
+        if (encRes !is CryptoResult.Success || encRes.value != item.plaintextSizeBytes) {
+          return null
+        }
+        fos.flush()
+        fos.fd.sync()
+      }
+      if (outFile.length() != expectedLen) return null
+      VaultItemMetadata(
+        objectId = item.objectId,
+        wrappedDek = newWrappedDek,
+        name = item.name,
+        type = item.type,
+        mimeType = item.mimeType,
+        plaintextSizeBytes = item.plaintextSizeBytes,
+        createdAtEpochMs = item.createdAtEpochMs,
+        updatedAtEpochMs = item.updatedAtEpochMs,
+        ciphertextLengthBytes = expectedLen,
+      )
+    } finally {
+      MemoryWipe.zero(oldDek)
+      MemoryWipe.zero(newDek)
       MemoryWipe.zero(decrypted)
     }
   }

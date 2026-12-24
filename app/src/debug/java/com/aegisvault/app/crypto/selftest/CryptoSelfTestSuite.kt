@@ -5,6 +5,7 @@ import com.aegisvault.app.crypto.Argon2Parameters
 import com.aegisvault.app.crypto.Argon2Primitive
 import com.aegisvault.app.crypto.AssociatedDataBuilder
 import com.aegisvault.app.crypto.AssociatedDataContext
+import com.aegisvault.app.crypto.AndroidFortressKeyProvider
 import com.aegisvault.app.crypto.BiometricKeyManager
 import com.aegisvault.app.crypto.BiometricSelfTestProbeResult
 import com.aegisvault.app.crypto.CryptoConstants
@@ -12,6 +13,7 @@ import com.aegisvault.app.crypto.CryptoEngine
 import com.aegisvault.app.crypto.CryptoErrorReason
 import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
+import com.aegisvault.app.crypto.FortressSelfTestProbeResult
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.vault.AtomicFileWriter
@@ -52,6 +54,7 @@ enum class SelfTestId(val index: Int) {
   VAULT_BACKUP_TRUNCATED_EXTENDED(22),
   VAULT_BACKUP_DUPLICATE_OBJECT_ID(23),
   BIOMETRIC_KEY_REQUIRES_AUTH(24),
+  FORTRESS_HARDWARE_PROTECTION(25),
 }
 
 data class SelfTestCheckResult(
@@ -111,6 +114,7 @@ object CryptoSelfTestSuite {
       runCheck(SelfTestId.NON_DETERMINISM) { checkNonDeterminism(engine) },
     ) + runTempVaultChecks(engine, appPrivateStorageRoots) + listOf(
       runBiometricKeyAuthCheck(),
+      runFortressHardwareCheck(engine),
     )
 
     return SelfTestSuiteResult(
@@ -134,6 +138,28 @@ object CryptoSelfTestSuite {
       )
       is BiometricSelfTestProbeResult.Failed -> SelfTestCheckResult(
         id = SelfTestId.BIOMETRIC_KEY_REQUIRES_AUTH,
+        passed = false,
+        skipped = false,
+        detail = probe.reason,
+      )
+    }
+  }
+
+  private fun runFortressHardwareCheck(engine: CryptoEngine): SelfTestCheckResult {
+    return when (val probe = AndroidFortressKeyProvider.probeFortressRoundTrip(engine)) {
+      is FortressSelfTestProbeResult.Passed -> SelfTestCheckResult(
+        id = SelfTestId.FORTRESS_HARDWARE_PROTECTION,
+        passed = true,
+        detail = probe.detail,
+      )
+      is FortressSelfTestProbeResult.Skipped -> SelfTestCheckResult(
+        id = SelfTestId.FORTRESS_HARDWARE_PROTECTION,
+        passed = false,
+        skipped = true,
+        detail = probe.reason,
+      )
+      is FortressSelfTestProbeResult.Failed -> SelfTestCheckResult(
+        id = SelfTestId.FORTRESS_HARDWARE_PROTECTION,
         passed = false,
         skipped = false,
         detail = probe.reason,

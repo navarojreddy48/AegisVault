@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.ui.components.AegisBrandMark
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.EyebrowLabel
@@ -59,6 +61,7 @@ fun UnlockScreen(
   onSwitchMode: (UnlockMode) -> Unit,
   onUnlockClick: () -> Unit,
   onFingerprintUnlockClick: () -> Unit = {},
+  onDismissExportLockedNotice: () -> Unit = {},
   onGoToCreateVault: () -> Unit,
 ) {
   Scaffold(
@@ -89,6 +92,36 @@ fun UnlockScreen(
 
         EyebrowLabel(text = stringResource(R.string.unlock_eyebrow))
 
+        if (uiState.exportLockedWhilePickerOpen) {
+          Surface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("unlock_export_locked_notice"),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.errorContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+          ) {
+            Column(
+              modifier = Modifier.padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.unlock_export_locked_notice),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              TextButton(
+                onClick = onDismissExportLockedNotice,
+                modifier = Modifier
+                  .align(Alignment.End)
+                  .heightIn(min = 48.dp),
+              ) {
+                Text(text = stringResource(R.string.dashboard_action_dismiss))
+              }
+            }
+          }
+        }
+
         val isRecovery = uiState.mode == UnlockMode.RECOVERY_CODE
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
@@ -98,6 +131,14 @@ fun UnlockScreen(
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
           )
+          if (uiState.vaultSecurityMode == SecurityMode.HARDWARE_BOUND) {
+            Text(
+              text = stringResource(R.string.unlock_mode_fortress_badge),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.testTag("unlock_fortress_badge"),
+            )
+          }
           Text(
             text = stringResource(
               if (isRecovery) R.string.unlock_recovery_description else R.string.unlock_description,
@@ -168,6 +209,7 @@ fun UnlockScreen(
           val msg = when (error) {
             UnlockErrorType.CORRUPTED -> stringResource(R.string.unlock_error_corrupted)
             UnlockErrorType.VAULT_MISSING -> stringResource(R.string.unlock_error_missing)
+            UnlockErrorType.HARDWARE_KEY_MISSING -> stringResource(R.string.unlock_error_hardware_key_missing)
             UnlockErrorType.GENERIC -> stringResource(R.string.unlock_error_generic)
           }
           Text(

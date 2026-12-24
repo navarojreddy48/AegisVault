@@ -8,6 +8,7 @@ import com.aegisvault.app.R
 import com.aegisvault.app.crypto.BiometricCipherResult
 import com.aegisvault.app.crypto.BiometricKeyManager
 import com.aegisvault.app.crypto.CryptoResult
+import com.aegisvault.app.crypto.HardwareSecurityLevel
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.platform.BiometricAvailability
@@ -15,6 +16,7 @@ import com.aegisvault.app.platform.BiometricHelper
 import com.aegisvault.app.platform.BiometricPromptOutcome
 import com.aegisvault.app.platform.WindowSecurityState
 import com.aegisvault.app.vault.AutoLockTimeout
+import com.aegisvault.app.vault.VaultBackupManager
 import com.aegisvault.app.vault.VaultOperationResult
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
@@ -42,6 +44,12 @@ data class SecuritySettingsUiState(
   val biometricDialogErrorRes: Int? = null,
   val biometricStatusRes: Int? = null,
   val biometricStatusIsError: Boolean = false,
+  val vaultSecurityMode: SecurityMode = SecurityMode.STANDARD,
+  val measuredHardwareLevel: HardwareSecurityLevel = HardwareSecurityLevel.NONE,
+  val argon2MemoryKiB: Int? = null,
+  val argon2Iterations: Int? = null,
+  val argon2Parallelism: Int? = null,
+  val lastBackupTestEpochMs: Long? = null,
 )
 
 class SecuritySettingsViewModel : ViewModel() {
@@ -71,14 +79,48 @@ class SecuritySettingsViewModel : ViewModel() {
     context: Context,
     repository: VaultRepository,
     autosaveEnabled: Boolean,
+    session: VaultSession? = null,
+    backupManager: VaultBackupManager? = null,
   ) {
     val availability = BiometricHelper.checkAvailability(context)
-    val enabled = repository.hasBiometricEnvelope()
+    var mode = session?.securityMode ?: SecurityMode.STANDARD
+    var hwLevel = HardwareSecurityLevel.NONE
+    var memKiB: Int? = null
+    var iters: Int? = null
+    var parallel: Int? = null
+    if (repository.vaultExists()) {
+      when (val headerRes = repository.readHeaderForInspection()) {
+        is VaultOperationResult.Success -> {
+          val h = headerRes.value
+          mode = h.securityMode
+          memKiB = h.argon2Parameters.memoryKiB
+          iters = h.argon2Parameters.iterations
+          parallel = h.argon2Parameters.parallelism
+          if (mode == SecurityMode.HARDWARE_BOUND) {
+            hwLevel = repository.measureHardwareSecurityLevel(h.vaultId)
+          }
+          h.argon2Parameters.wipeSalt()
+        }
+        is VaultOperationResult.Failure -> Unit
+      }
+    }
+    val enabled = mode == SecurityMode.STANDARD && repository.hasBiometricEnvelope()
+    val lastTest = if (session != null && session.isActive && backupManager != null) {
+      backupManager.loadLastTestRestoreTimestamp(session, repository.vaultDirForBackup())
+    } else {
+      null
+    }
     _uiState.update {
       it.copy(
         noteAutosaveEnabled = autosaveEnabled,
         biometricAvailability = availability,
         biometricEnabled = enabled,
+        vaultSecurityMode = mode,
+        measuredHardwareLevel = hwLevel,
+        argon2MemoryKiB = memKiB,
+        argon2Iterations = iters,
+        argon2Parallelism = parallel,
+        lastBackupTestEpochMs = lastTest,
       )
     }
   }
@@ -172,7 +214,9 @@ class SecuritySettingsViewModel : ViewModel() {
               isVerifyingBiometricPassphrase = false,
               showBiometricEnableDialog = false,
               biometricPassphraseInput = "",
-              biometricStatusRes = R.string.settings_biometric_enable_failed,
+              biometricEnabled = false,
+              vaultSecurityMode = header.securityMode,
+              biometricStatusRes = R.string.settings_biometric_unavailable_fortress,
               biometricStatusIsError = true,
             )
           }

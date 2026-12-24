@@ -47,12 +47,14 @@ import com.aegisvault.app.ui.viewmodel.UnlockViewModel
 import com.aegisvault.app.ui.viewmodel.VaultDashboardViewModel
 import com.aegisvault.app.ui.viewmodel.WelcomeViewModel
 import com.aegisvault.app.vault.SystemPickerKind
+import com.aegisvault.app.vault.VaultBackupManager
 import com.aegisvault.app.vault.VaultConstants
 import com.aegisvault.app.vault.VaultItemMetadata
 import com.aegisvault.app.vault.VaultItemType
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +142,7 @@ fun AegisVaultApp(
     val session = sessionManager.currentSession()
     if (result.resultCode == Activity.RESULT_OK && uri != null) {
       if (session == null || !session.isActive || target == null) {
+        sessionManager.markExportLockedWhilePickerOpen()
         appScope.launch {
           val deleted = withContext(Dispatchers.IO) {
             runCatching {
@@ -349,6 +352,14 @@ fun AegisVaultApp(
             onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
           )
         },
+        onConfirmFortressDowngrade = {
+          restoreVm.confirmDowngradeAndRestore(
+            contentResolver = context.contentResolver,
+            repository = vaultRepository,
+            onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
+          )
+        },
+        onDismissFortressDowngrade = restoreVm::dismissFortressDowngradeDialog,
         onGoToUnlock = {
           restoreVm.clearAll()
           navController.navigate(AegisRoute.ROUTE_UNLOCK) {
@@ -372,19 +383,44 @@ fun AegisVaultApp(
           createVaultViewModel.onSetupInterrupted()
         }
       }
+      LaunchedEffect(uiState.errorType) {
+        if (uiState.errorType == com.aegisvault.app.ui.viewmodel.CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND &&
+          vaultRepository.vaultExists()
+        ) {
+          createVaultViewModel.clearSensitiveState(lockPendingSession = true)
+          navController.navigate(AegisRoute.ROUTE_UNLOCK) {
+            popUpTo(navController.graph.id) { inclusive = true }
+            launchSingleTop = true
+          }
+        }
+      }
       CreateVaultScreen(
         uiState = uiState,
         onNavigateBack = {
-          createVaultViewModel.clearSensitiveState(lockPendingSession = true)
-          navController.popBackStack()
+          if (!uiState.isCommitting) {
+            createVaultViewModel.clearSensitiveState(lockPendingSession = true)
+            if (vaultRepository.vaultExists()) {
+              navController.navigate(AegisRoute.ROUTE_UNLOCK) {
+                popUpTo(navController.graph.id) { inclusive = true }
+                launchSingleTop = true
+              }
+            } else {
+              navController.popBackStack()
+            }
+          }
         },
+        onSelectMode = createVaultViewModel::selectSecurityMode,
+        onUseStandardMode = createVaultViewModel::switchToStandardMode,
         onPassphraseChange = createVaultViewModel::updatePassphrase,
         onConfirmPassphraseChange = createVaultViewModel::updateConfirmPassphrase,
         onToggleShowPassphrase = createVaultViewModel::toggleShowPassphrase,
         onSubmitCreateVault = { createVaultViewModel.createVault(vaultRepository, sessionManager) },
         onGoToUnlock = {
           createVaultViewModel.clearSensitiveState(lockPendingSession = true)
-          navController.navigate(AegisRoute.ROUTE_UNLOCK) { launchSingleTop = true }
+          navController.navigate(AegisRoute.ROUTE_UNLOCK) {
+            popUpTo(navController.graph.id) { inclusive = true }
+            launchSingleTop = true
+          }
         },
         onProceedToVerification = createVaultViewModel::proceedToVerification,
         onReturnToRecoveryDisplay = createVaultViewModel::returnToRecoveryDisplay,
@@ -400,6 +436,12 @@ fun AegisVaultApp(
     composable(AegisRoute.ROUTE_UNLOCK) {
       val unlockViewModel: UnlockViewModel = viewModel()
       val uiState by unlockViewModel.uiState.collectAsStateWithLifecycle()
+      LaunchedEffect(sessionState.exportLockedWhilePickerOpen) {
+        if (sessionState.exportLockedWhilePickerOpen) {
+          sessionManager.consumeExportLockedNotice()
+          unlockViewModel.showExportLockedNotice()
+        }
+      }
       LaunchedEffect(vaultRepository, context) {
         unlockViewModel.syncBiometricAvailability(context, vaultRepository)
         val wasManualLock = sessionManager.consumeLastLockWasManual()
@@ -450,6 +492,7 @@ fun AegisVaultApp(
             navigateToDashboard()
           }
         },
+        onDismissExportLockedNotice = unlockViewModel::dismissExportLockedNotice,
         onGoToCreateVault = {
           unlockViewModel.clearInput()
           navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
@@ -730,13 +773,18 @@ fun AegisVaultApp(
         }
       }
 
+      val leftEditorOnce = remember(editingSessionId) { AtomicBoolean(false) }
+
       fun leaveNoteEditor() {
+        if (!leftEditorOnce.compareAndSet(false, true)) return
         noteEditorViewModel.clearAll()
         clearNoteSession()
         sessionManager.currentSession()?.let { session ->
           dashboardViewModel.loadItems(vaultRepository, session)
         }
-        navController.popBackStack()
+        if (navController.currentDestination?.route == AegisRoute.ROUTE_NOTE_EDITOR) {
+          navController.popBackStack()
+        }
       }
 
       NoteEditorScreen(
@@ -947,11 +995,14 @@ fun AegisVaultApp(
       val activeSession = sessionManager.currentSession()
       if (!sessionState.isUnlocked || activeSession == null) return@composable
       val uiState by securitySettingsViewModel.uiState.collectAsStateWithLifecycle()
-      LaunchedEffect(context, vaultRepository, sessionHolder.appPreferences) {
+      val settingsBackupManager = remember { VaultBackupManager() }
+      LaunchedEffect(context, vaultRepository, sessionHolder.appPreferences, activeSession) {
         securitySettingsViewModel.syncPreferencesAndBiometricState(
           context = context,
           repository = vaultRepository,
           autosaveEnabled = sessionHolder.appPreferences.isNoteAutosaveEnabled(),
+          session = activeSession,
+          backupManager = settingsBackupManager,
         )
       }
       DisposableEffect(Unit) {

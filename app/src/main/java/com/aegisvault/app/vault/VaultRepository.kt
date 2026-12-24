@@ -6,10 +6,17 @@ import com.aegisvault.app.crypto.AssociatedDataContext
 import com.aegisvault.app.crypto.BiometricEnvelope
 import com.aegisvault.app.crypto.BiometricKeyDeleter
 import com.aegisvault.app.crypto.BiometricKeyManager
+import com.aegisvault.app.crypto.AndroidFortressKeyProvider
+import com.aegisvault.app.crypto.Argon2Parameters
+import com.aegisvault.app.crypto.CryptoConstants
 import com.aegisvault.app.crypto.CryptoEngine
 import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
+import com.aegisvault.app.crypto.FortressCryptoResult
+import com.aegisvault.app.crypto.FortressKeyProvider
+import com.aegisvault.app.crypto.HardwareSecurityLevel
 import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.crypto.PassphraseEnvelope
 import com.aegisvault.app.crypto.SecurityMode
 import java.nio.ByteBuffer
 import java.io.ByteArrayInputStream
@@ -42,6 +49,8 @@ enum class VaultError {
   DAMAGED_ITEM,
   VAULT_ALREADY_EXISTS,
   VAULT_FULL,
+  HARDWARE_KEY_UNAVAILABLE,
+  FORTRESS_HARDWARE_UNAVAILABLE,
 }
 
 enum class VaultItemIntegrity {
@@ -72,6 +81,7 @@ class VaultRepository(
   private val vaultDir: File,
   private val engine: CryptoEngine = DefaultCryptoEngine(),
   private val biometricKeyDeleter: BiometricKeyDeleter = BiometricKeyManager,
+  private val fortressKeyProvider: FortressKeyProvider = AndroidFortressKeyProvider,
   private val wallClockMs: () -> Long = { System.currentTimeMillis() },
 ) {
   private val indexLock = Any()
@@ -95,6 +105,7 @@ class VaultRepository(
     internal val header: VaultHeader,
     val session: VaultSession,
     val recoveryCodeChars: CharArray,
+    private val onAbortCleanup: (() -> Unit)? = null,
   ) {
     private val lifecycleLock = Any()
     private var commitInProgress = false
@@ -131,7 +142,10 @@ class VaultRepository(
       if (runDeferredWipe) {
         MemoryWipe.zero(recoveryCodeChars)
         header.argon2Parameters.wipeSalt()
-        if (lockAfter && !succeeded) {
+        if (!succeeded) {
+          onAbortCleanup?.invoke()
+        }
+        if (lockAfter) {
           session.lock()
         }
       }
@@ -143,6 +157,7 @@ class VaultRepository(
 
     fun wipe(lockSession: Boolean = true) {
       val shouldLockNow: Boolean
+      val shouldAbortCleanup: Boolean
       synchronized(lifecycleLock) {
         if (commitInProgress) {
           // Defer wipe until the commit finishes so we never zero the salt mid-encode or block main thread.
@@ -152,13 +167,18 @@ class VaultRepository(
         }
         if (wiped) {
           shouldLockNow = lockSession && !commitSucceeded
+          shouldAbortCleanup = false
         } else {
           wiped = true
           shouldLockNow = lockSession
+          shouldAbortCleanup = !commitSucceeded
         }
       }
       MemoryWipe.zero(recoveryCodeChars)
       header.argon2Parameters.wipeSalt()
+      if (shouldAbortCleanup) {
+        onAbortCleanup?.invoke()
+      }
       if (shouldLockNow) {
         session.lock()
       }
@@ -166,11 +186,25 @@ class VaultRepository(
   }
 
   suspend fun prepareStandardVaultAsync(passphrase: CharArray): VaultOperationResult<PreparedVault> =
-    withContext(Dispatchers.Default) {
-      prepareStandardVault(passphrase)
-    }
+    prepareVaultAsync(passphrase, SecurityMode.STANDARD)
 
-  fun prepareStandardVault(passphrase: CharArray): VaultOperationResult<PreparedVault> {
+  suspend fun prepareVaultAsync(
+    passphrase: CharArray,
+    securityMode: SecurityMode,
+  ): VaultOperationResult<PreparedVault> = withContext(Dispatchers.Default) {
+    prepareVault(passphrase, securityMode)
+  }
+
+  fun prepareStandardVault(passphrase: CharArray): VaultOperationResult<PreparedVault> =
+    prepareVault(passphrase, SecurityMode.STANDARD)
+
+  fun prepareVault(
+    passphrase: CharArray,
+    securityMode: SecurityMode,
+  ): VaultOperationResult<PreparedVault> {
+    if (securityMode == SecurityMode.PASSPHRASE_ONLY) {
+      return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
     val validation = PassphraseValidator.validate(CharBuffer.wrap(passphrase))
     when (validation) {
       PassphraseValidationResult.TooShort -> return VaultOperationResult.Failure(VaultError.INVALID_PASSPHRASE)
@@ -186,9 +220,32 @@ class VaultRepository(
     val argon2Params = engine.generateArgon2Parameters()
     val recoveryCode = engine.generateRecoveryCode()
     var recoverySecret: ByteArray? = null
+    var createdFortressKey = false
     var succeeded = false
 
     return try {
+      if (securityMode == SecurityMode.HARDWARE_BOUND) {
+        when (val keyRes = fortressKeyProvider.generateVerifiedKey(vaultId)) {
+          is FortressCryptoResult.Success -> {
+            if (keyRes.value == HardwareSecurityLevel.NONE) {
+              fortressKeyProvider.deleteKey(vaultId)
+              MemoryWipe.zero(recoveryCode)
+              return VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
+            }
+            createdFortressKey = true
+          }
+          is FortressCryptoResult.HardwareUnavailable,
+          FortressCryptoResult.KeyMissing,
+          FortressCryptoResult.KeyInvalidated,
+          FortressCryptoResult.AuthenticationFailed,
+          -> {
+            fortressKeyProvider.deleteKey(vaultId)
+            MemoryWipe.zero(recoveryCode)
+            return VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
+          }
+        }
+      }
+
       val decodedRecovery = engine.decodeAndVerifyRecoveryCode(recoveryCode)
       recoverySecret = when (decodedRecovery) {
         is CryptoResult.Success -> decodedRecovery.value
@@ -199,18 +256,18 @@ class VaultRepository(
       }
 
       val passEnvelope = when (
-        val res = engine.sealVmkWithPassphrase(
+        val res = sealPassphraseEnvelopeForMode(
           vmk = vmk,
           passphrase = passphrase,
           vaultId = vaultId,
-          securityMode = SecurityMode.STANDARD,
+          securityMode = securityMode,
           parameters = argon2Params,
         )
       ) {
-        is CryptoResult.Success -> res.value
-        is CryptoResult.Failure -> {
+        is VaultOperationResult.Success -> res.value
+        is VaultOperationResult.Failure -> {
           MemoryWipe.zero(recoveryCode)
-          return VaultOperationResult.Failure(VaultError.IO_ERROR)
+          return res
         }
       }
 
@@ -219,7 +276,7 @@ class VaultRepository(
           vmk = vmk,
           recoverySecret = recoverySecret,
           vaultId = vaultId,
-          securityMode = SecurityMode.STANDARD,
+          securityMode = securityMode,
         )
       ) {
         is CryptoResult.Success -> res.value
@@ -232,7 +289,7 @@ class VaultRepository(
       val header = VaultHeader(
         formatVersion = VaultConstants.FORMAT_VERSION,
         vaultId = vaultId,
-        securityMode = SecurityMode.STANDARD,
+        securityMode = securityMode,
         argon2Parameters = argon2Params,
         passphraseEnvelope = passEnvelope,
         recoveryEnvelope = recoveryEnvelope,
@@ -241,16 +298,24 @@ class VaultRepository(
       val derivedKeys = engine.deriveVaultKeys(vmk)
       val session = VaultSession(
         vaultId = vaultId,
-        securityMode = SecurityMode.STANDARD,
+        securityMode = securityMode,
         vmk = vmk,
         derivedKeys = derivedKeys,
       )
+      val cleanup: (() -> Unit)? = if (createdFortressKey) {
+        val vaultIdCopy = vaultId.copyOf()
+        val action: () -> Unit = { fortressKeyProvider.deleteKey(vaultIdCopy) }
+        action
+      } else {
+        null
+      }
       succeeded = true
       VaultOperationResult.Success(
         PreparedVault(
           header = header,
           session = session,
           recoveryCodeChars = recoveryCode,
+          onAbortCleanup = cleanup,
         ),
       )
     } finally {
@@ -258,6 +323,9 @@ class VaultRepository(
       MemoryWipe.zero(recoverySecret)
       if (!succeeded) {
         argon2Params.wipeSalt()
+        if (createdFortressKey) {
+          fortressKeyProvider.deleteKey(vaultId)
+        }
       }
     }
   }
@@ -334,6 +402,9 @@ class VaultRepository(
             if (wroteIndex && indexFile.exists()) indexFile.delete()
             if (createdObjectsDir && objectsDir.exists()) objectsDir.delete()
             if (createdVaultDir && vaultDir.exists()) vaultDir.delete()
+            if (prepared.header.securityMode == SecurityMode.HARDWARE_BOUND) {
+              fortressKeyProvider.deleteKey(prepared.header.vaultId)
+            }
           }
           prepared.finishCommit(succeeded)
         }
@@ -435,16 +506,16 @@ class VaultRepository(
       is VaultOperationResult.Success -> res.value
       is VaultOperationResult.Failure -> return res
     }
-    if (header.securityMode != SecurityMode.STANDARD) {
+    if (!isSupportedMode(header.securityMode)) {
       header.argon2Parameters.wipeSalt()
       return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
     }
 
-    val vmk = when (val openRes = engine.openVmkWithPassphrase(header.passphraseEnvelope, passphrase)) {
-      is CryptoResult.Success -> openRes.value
-      is CryptoResult.Failure -> {
+    val vmk = when (val openRes = openPassphraseEnvelopeForMode(header, passphrase)) {
+      is VaultOperationResult.Success -> openRes.value
+      is VaultOperationResult.Failure -> {
         header.argon2Parameters.wipeSalt()
-        return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        return openRes
       }
     }
 
@@ -459,6 +530,9 @@ class VaultRepository(
       // Fail closed if the encrypted index is missing, corrupted, or tampered with.
       when (val idxRes = loadIndex(session)) {
         is VaultOperationResult.Success -> {
+          if (header.securityMode == SecurityMode.HARDWARE_BOUND && hasBiometricEnvelope()) {
+            deleteBiometricEnrollment(header.vaultId)
+          }
           cleanupOrphanFiles(idxRes.value)
           recordPassphraseTypedNow()
           VaultOperationResult.Success(session)
@@ -528,6 +602,17 @@ class VaultRepository(
   fun saveBiometricEnvelope(envelope: BiometricEnvelope): VaultOperationResult<Unit> =
     synchronized(biometricLock) {
       return try {
+        val headerRes = readAndParseHeader()
+        if (headerRes is VaultOperationResult.Success) {
+          val mode = headerRes.value.securityMode
+          headerRes.value.argon2Parameters.wipeSalt()
+          if (mode != SecurityMode.STANDARD) {
+            return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+          }
+        }
+        if (envelope.securityMode != SecurityMode.STANDARD) {
+          return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+        }
         val bytes = envelope.encode()
         if (bytes.size > VaultConstants.MAX_BIOMETRIC_FILE_BYTES) {
           return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
@@ -640,7 +725,7 @@ class VaultRepository(
       is VaultOperationResult.Success -> res.value
       is VaultOperationResult.Failure -> return res
     }
-    if (header.securityMode != SecurityMode.STANDARD) {
+    if (!isSupportedMode(header.securityMode)) {
       header.argon2Parameters.wipeSalt()
       return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
     }
@@ -707,15 +792,36 @@ class VaultRepository(
         is VaultOperationResult.Success -> res.value
         is VaultOperationResult.Failure -> return@synchronized res
       }
-      if (existingHeader.securityMode != SecurityMode.STANDARD) {
+      if (!isSupportedMode(existingHeader.securityMode)) {
         existingHeader.argon2Parameters.wipeSalt()
         return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
       }
       val newParams = engine.generateArgon2Parameters()
+      var regeneratedFortressKey = false
+      val vaultId = session.copyVaultId()
+      var headerCommitted = false
       try {
-        val vaultId = session.copyVaultId()
+        if (existingHeader.securityMode == SecurityMode.HARDWARE_BOUND) {
+          when (val keyRes = fortressKeyProvider.generateVerifiedKey(vaultId)) {
+            is FortressCryptoResult.Success -> {
+              if (keyRes.value == HardwareSecurityLevel.NONE) {
+                fortressKeyProvider.deleteKey(vaultId)
+                return@synchronized VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
+              }
+              regeneratedFortressKey = true
+            }
+            is FortressCryptoResult.HardwareUnavailable,
+            FortressCryptoResult.KeyMissing,
+            FortressCryptoResult.KeyInvalidated,
+            FortressCryptoResult.AuthenticationFailed,
+            -> {
+              return@synchronized VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
+            }
+          }
+        }
+
         val newEnvelope = session.useVmk { vmk ->
-          engine.sealVmkWithPassphrase(
+          sealPassphraseEnvelopeForMode(
             vmk = vmk,
             passphrase = newPassphrase,
             vaultId = vaultId,
@@ -724,8 +830,8 @@ class VaultRepository(
           )
         }
         val sealedEnvelope = when (newEnvelope) {
-          is CryptoResult.Success -> newEnvelope.value
-          is CryptoResult.Failure -> return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+          is VaultOperationResult.Success -> newEnvelope.value
+          is VaultOperationResult.Failure -> return@synchronized newEnvelope
         }
 
         val updatedHeader = VaultHeader(
@@ -737,6 +843,7 @@ class VaultRepository(
           recoveryEnvelope = existingHeader.recoveryEnvelope,
         )
         AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+        headerCommitted = true
         deleteBiometricEnrollment(existingHeader.vaultId)
         recordPassphraseTypedNow()
         VaultOperationResult.Success(Unit)
@@ -745,6 +852,9 @@ class VaultRepository(
       } catch (_: IllegalStateException) {
         VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
       } finally {
+        if (regeneratedFortressKey && !headerCommitted) {
+          fortressKeyProvider.deleteKey(vaultId)
+        }
         newParams.wipeSalt()
         existingHeader.argon2Parameters.wipeSalt()
       }
@@ -774,20 +884,20 @@ class VaultRepository(
         is VaultOperationResult.Success -> res.value
         is VaultOperationResult.Failure -> return@synchronized res
       }
-      if (existingHeader.securityMode != SecurityMode.STANDARD) {
+      if (!isSupportedMode(existingHeader.securityMode)) {
         existingHeader.argon2Parameters.wipeSalt()
         return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
       }
       var vmk: ByteArray? = null
       val newParams = engine.generateArgon2Parameters()
       try {
-        vmk = when (val openRes = engine.openVmkWithPassphrase(existingHeader.passphraseEnvelope, currentPassphrase)) {
-          is CryptoResult.Success -> openRes.value
-          is CryptoResult.Failure -> return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        vmk = when (val openRes = openPassphraseEnvelopeForMode(existingHeader, currentPassphrase)) {
+          is VaultOperationResult.Success -> openRes.value
+          is VaultOperationResult.Failure -> return@synchronized openRes
         }
 
         val newEnvelope = when (
-          val sealRes = engine.sealVmkWithPassphrase(
+          val sealRes = sealPassphraseEnvelopeForMode(
             vmk = vmk,
             passphrase = newPassphrase,
             vaultId = existingHeader.vaultId,
@@ -795,8 +905,8 @@ class VaultRepository(
             parameters = newParams,
           )
         ) {
-          is CryptoResult.Success -> sealRes.value
-          is CryptoResult.Failure -> return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+          is VaultOperationResult.Success -> sealRes.value
+          is VaultOperationResult.Failure -> return@synchronized sealRes
         }
 
         val updatedHeader = VaultHeader(
@@ -1261,13 +1371,13 @@ class VaultRepository(
     }
     var vmk: ByteArray? = null
     return try {
-      when (val openRes = engine.openVmkWithPassphrase(header.passphraseEnvelope, passphrase)) {
-        is CryptoResult.Success -> {
+      when (val openRes = openPassphraseEnvelopeForMode(header, passphrase)) {
+        is VaultOperationResult.Success -> {
           vmk = openRes.value
           recordPassphraseTypedNow()
           true
         }
-        is CryptoResult.Failure -> false
+        is VaultOperationResult.Failure -> false
       }
     } finally {
       MemoryWipe.zero(vmk)
@@ -1543,7 +1653,7 @@ class VaultRepository(
       is VaultOperationResult.Success -> res.value
       is VaultOperationResult.Failure -> return res
     }
-    if (existingHeader.securityMode != SecurityMode.STANDARD) {
+    if (!isSupportedMode(existingHeader.securityMode)) {
       existingHeader.argon2Parameters.wipeSalt()
       return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
     }
@@ -1551,11 +1661,11 @@ class VaultRepository(
     val newCode = engine.generateRecoveryCode()
     var newSecret: ByteArray? = null
     return try {
-      vmk = when (val openRes = engine.openVmkWithPassphrase(existingHeader.passphraseEnvelope, currentPassphrase)) {
-        is CryptoResult.Success -> openRes.value
-        is CryptoResult.Failure -> {
+      vmk = when (val openRes = openPassphraseEnvelopeForMode(existingHeader, currentPassphrase)) {
+        is VaultOperationResult.Success -> openRes.value
+        is VaultOperationResult.Failure -> {
           MemoryWipe.zero(newCode)
-          return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+          return openRes
         }
       }
       newSecret = when (val dec = engine.decodeAndVerifyRecoveryCode(newCode)) {
@@ -1613,7 +1723,7 @@ class VaultRepository(
       is VaultOperationResult.Failure -> return@synchronized res
     }
     try {
-      if (existingHeader.securityMode != SecurityMode.STANDARD ||
+      if (!isSupportedMode(existingHeader.securityMode) ||
         !pending.newRecoveryEnvelope.vaultId.contentEquals(existingHeader.vaultId) ||
         pending.newRecoveryEnvelope.securityMode != existingHeader.securityMode
       ) {
@@ -1651,7 +1761,7 @@ class VaultRepository(
       is VaultOperationResult.Success -> res.value
       is VaultOperationResult.Failure -> return@synchronized res
     }
-    if (existingHeader.securityMode != SecurityMode.STANDARD) {
+    if (!isSupportedMode(existingHeader.securityMode)) {
       existingHeader.argon2Parameters.wipeSalt()
       return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
     }
@@ -1659,11 +1769,11 @@ class VaultRepository(
     val newCode = engine.generateRecoveryCode()
     var newSecret: ByteArray? = null
     try {
-      vmk = when (val openRes = engine.openVmkWithPassphrase(existingHeader.passphraseEnvelope, currentPassphrase)) {
-        is CryptoResult.Success -> openRes.value
-        is CryptoResult.Failure -> {
+      vmk = when (val openRes = openPassphraseEnvelopeForMode(existingHeader, currentPassphrase)) {
+        is VaultOperationResult.Success -> openRes.value
+        is VaultOperationResult.Failure -> {
           MemoryWipe.zero(newCode)
-          return@synchronized VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+          return@synchronized openRes
         }
       }
       newSecret = when (val dec = engine.decodeAndVerifyRecoveryCode(newCode)) {
@@ -1798,6 +1908,133 @@ class VaultRepository(
       VaultOperationResult.Failure(VaultError.IO_ERROR)
     } finally {
       MemoryWipe.zero(encoded)
+    }
+  }
+
+  fun measureHardwareSecurityLevel(vaultId: ByteArray): HardwareSecurityLevel =
+    fortressKeyProvider.measureKeyLevel(vaultId)
+
+  internal fun hasFortressKey(vaultId: ByteArray): Boolean = fortressKeyProvider.hasKey(vaultId)
+
+  internal fun deleteFortressKey(vaultId: ByteArray) = fortressKeyProvider.deleteKey(vaultId)
+
+  private fun isSupportedMode(mode: SecurityMode): Boolean =
+    mode == SecurityMode.STANDARD || mode == SecurityMode.HARDWARE_BOUND
+
+  private fun sealPassphraseEnvelopeForMode(
+    vmk: ByteArray,
+    passphrase: CharArray,
+    vaultId: ByteArray,
+    securityMode: SecurityMode,
+    parameters: Argon2Parameters,
+  ): VaultOperationResult<PassphraseEnvelope> {
+    if (!isSupportedMode(securityMode)) {
+      return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
+    val innerEnvelope = when (
+      val innerRes = engine.sealVmkWithPassphrase(
+        vmk = vmk,
+        passphrase = passphrase,
+        vaultId = vaultId,
+        securityMode = securityMode,
+        parameters = parameters,
+      )
+    ) {
+      is CryptoResult.Success -> innerRes.value
+      is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.IO_ERROR)
+    }
+    if (securityMode == SecurityMode.STANDARD) {
+      return VaultOperationResult.Success(innerEnvelope)
+    }
+    val innerEncoded = innerEnvelope.encode()
+    return try {
+      val outerAd = AndroidFortressKeyProvider.buildFortressOuterAd(
+        formatVersion = CryptoConstants.FORMAT_VERSION,
+        vaultId = vaultId,
+        securityMode = SecurityMode.HARDWARE_BOUND,
+        argon2Parameters = parameters,
+      )
+      val outerBytes = when (val encRes = fortressKeyProvider.encryptOuter(vaultId, innerEncoded, outerAd)) {
+        is FortressCryptoResult.Success -> encRes.value
+        is FortressCryptoResult.HardwareUnavailable,
+        FortressCryptoResult.KeyMissing,
+        FortressCryptoResult.KeyInvalidated,
+        -> return VaultOperationResult.Failure(VaultError.FORTRESS_HARDWARE_UNAVAILABLE)
+        FortressCryptoResult.AuthenticationFailed -> return VaultOperationResult.Failure(VaultError.IO_ERROR)
+      }
+      VaultOperationResult.Success(
+        PassphraseEnvelope(
+          formatVersion = CryptoConstants.FORMAT_VERSION,
+          vaultId = vaultId,
+          securityMode = SecurityMode.HARDWARE_BOUND,
+          argon2Parameters = parameters,
+          ciphertext = outerBytes,
+        ),
+      )
+    } finally {
+      MemoryWipe.zero(innerEncoded)
+    }
+  }
+
+  private fun openPassphraseEnvelopeForMode(
+    header: VaultHeader,
+    passphrase: CharArray,
+  ): VaultOperationResult<ByteArray> {
+    if (!isSupportedMode(header.securityMode)) {
+      return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
+    if (header.securityMode == SecurityMode.STANDARD) {
+      return when (val res = engine.openVmkWithPassphrase(header.passphraseEnvelope, passphrase)) {
+        is CryptoResult.Success -> VaultOperationResult.Success(res.value)
+        is CryptoResult.Failure -> VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+      }
+    }
+    val outerAd = AndroidFortressKeyProvider.buildFortressOuterAd(
+      formatVersion = header.formatVersion,
+      vaultId = header.vaultId,
+      securityMode = SecurityMode.HARDWARE_BOUND,
+      argon2Parameters = header.argon2Parameters,
+    )
+    val innerEncoded = when (
+      val decRes = fortressKeyProvider.decryptOuter(
+        vaultId = header.vaultId,
+        outerCiphertext = header.passphraseEnvelope.ciphertext,
+        associatedData = outerAd,
+      )
+    ) {
+      is FortressCryptoResult.Success -> decRes.value
+      is FortressCryptoResult.HardwareUnavailable,
+      FortressCryptoResult.KeyMissing,
+      FortressCryptoResult.KeyInvalidated,
+      -> return VaultOperationResult.Failure(VaultError.HARDWARE_KEY_UNAVAILABLE)
+      FortressCryptoResult.AuthenticationFailed -> return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+    }
+    return try {
+      val innerEnvelope = when (val parsed = PassphraseEnvelope.decode(innerEncoded)) {
+        is CryptoResult.Success -> parsed.value
+        is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+      }
+      try {
+        val paramsMatch =
+          innerEnvelope.formatVersion == header.formatVersion &&
+            innerEnvelope.securityMode == SecurityMode.HARDWARE_BOUND &&
+            innerEnvelope.vaultId.contentEquals(header.vaultId) &&
+            innerEnvelope.argon2Parameters.memoryKiB == header.argon2Parameters.memoryKiB &&
+            innerEnvelope.argon2Parameters.iterations == header.argon2Parameters.iterations &&
+            innerEnvelope.argon2Parameters.parallelism == header.argon2Parameters.parallelism &&
+            innerEnvelope.argon2Parameters.salt.contentEquals(header.argon2Parameters.salt)
+        if (!paramsMatch) {
+          return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+        }
+        when (val openRes = engine.openVmkWithPassphrase(innerEnvelope, passphrase)) {
+          is CryptoResult.Success -> VaultOperationResult.Success(openRes.value)
+          is CryptoResult.Failure -> VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        }
+      } finally {
+        innerEnvelope.argon2Parameters.wipeSalt()
+      }
+    } finally {
+      MemoryWipe.zero(innerEncoded)
     }
   }
 

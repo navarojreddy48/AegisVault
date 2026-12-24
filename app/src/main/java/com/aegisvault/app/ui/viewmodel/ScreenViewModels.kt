@@ -23,6 +23,7 @@ import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,11 +40,13 @@ enum class CreateVaultStep {
 
 data class CreateVaultUiState(
   val step: CreateVaultStep = CreateVaultStep.ENTER_PASSPHRASE,
+  val selectedMode: SecurityMode = SecurityMode.STANDARD,
   val passphrase: String = "",
   val confirmPassphrase: String = "",
   val showPassphrase: Boolean = false,
   val strength: PassphraseStrength = PassphraseStrength.TOO_SHORT,
   val isWorking: Boolean = false,
+  val isCommitting: Boolean = false,
   val errorType: CreateVaultError? = null,
   val recoveryGroups: List<String> = emptyList(),
   val challengeGroupIndices: List<Int> = emptyList(), // 0-based indices into 9 groups
@@ -59,6 +62,7 @@ enum class CreateVaultError {
   VAULT_ALREADY_EXISTS,
   INTERRUPTED_RESTART,
   CREATED_LOCKED_AFTER_BACKGROUND,
+  FORTRESS_UNAVAILABLE,
 }
 
 class CreateVaultViewModel : ViewModel() {
@@ -73,6 +77,19 @@ class CreateVaultViewModel : ViewModel() {
   private var isCommitting: Boolean = false
   @Volatile
   private var interruptedDuringCommit: Boolean = false
+
+  fun selectSecurityMode(mode: SecurityMode) {
+    if (mode == SecurityMode.PASSPHRASE_ONLY) return
+    val current = _uiState.value
+    if (current.isWorking || current.step != CreateVaultStep.ENTER_PASSPHRASE) return
+    _uiState.update { it.copy(selectedMode = mode, errorType = null) }
+  }
+
+  fun switchToStandardMode() {
+    val current = _uiState.value
+    if (current.isWorking || current.step != CreateVaultStep.ENTER_PASSPHRASE) return
+    _uiState.update { it.copy(selectedMode = SecurityMode.STANDARD, errorType = null) }
+  }
 
   fun updatePassphrase(value: String) {
     _uiState.update {
@@ -130,11 +147,12 @@ class CreateVaultViewModel : ViewModel() {
     }
 
     val passChars = state.passphrase.toCharArray()
+    val chosenMode = state.selectedMode
     _uiState.update { it.copy(isWorking = true, errorType = null) }
 
     viewModelScope.launch {
       try {
-        when (val result = repository.prepareStandardVaultAsync(passChars)) {
+        when (val result = repository.prepareVaultAsync(passChars, chosenMode)) {
           is VaultOperationResult.Success -> {
             val prepared = result.value
             if (sessionManager != null && attemptEpoch != null && sessionManager.beginUnlockAttempt() != attemptEpoch) {
@@ -151,6 +169,7 @@ class CreateVaultViewModel : ViewModel() {
             sessionManager?.beginPendingCreation()
             _uiState.value = CreateVaultUiState(
               step = CreateVaultStep.SHOW_RECOVERY_CODE,
+              selectedMode = chosenMode,
               recoveryGroups = groups,
               challengeGroupIndices = chosen,
               challengeInputs = listOf("", "", ""),
@@ -161,6 +180,7 @@ class CreateVaultViewModel : ViewModel() {
               VaultError.INVALID_PASSPHRASE -> CreateVaultError.TOO_SHORT
               VaultError.COMMON_PASSPHRASE -> CreateVaultError.COMMON_PASSWORD
               VaultError.VAULT_ALREADY_EXISTS -> CreateVaultError.VAULT_ALREADY_EXISTS
+              VaultError.FORTRESS_HARDWARE_UNAVAILABLE -> CreateVaultError.FORTRESS_UNAVAILABLE
               else -> CreateVaultError.CREATE_FAILED
             }
             _uiState.update { it.copy(isWorking = false, errorType = err) }
@@ -245,10 +265,12 @@ class CreateVaultViewModel : ViewModel() {
 
     isCommitting = true
     interruptedDuringCommit = false
-    _uiState.update { it.copy(isWorking = true, errorType = null) }
+    _uiState.update { it.copy(isWorking = true, isCommitting = true, errorType = null) }
     viewModelScope.launch {
       val commitResult = try {
-        repository.commitPreparedVaultAsync(prepared)
+        withContext(NonCancellable) {
+          repository.commitPreparedVaultAsync(prepared)
+        }
       } finally {
         isCommitting = false
       }
@@ -260,7 +282,7 @@ class CreateVaultViewModel : ViewModel() {
           if (wasInterrupted) {
             // Vault was fully written and verified; keep it, lock the session, and tell user to unlock.
             session.lock()
-            prepared.wipe(lockSession = false)
+            prepared.wipe(lockSession = true)
             preparedVault = null
             clearSensitiveState(lockPendingSession = false)
             _uiState.value = CreateVaultUiState(errorType = CreateVaultError.CREATED_LOCKED_AFTER_BACKGROUND)
@@ -274,7 +296,7 @@ class CreateVaultViewModel : ViewModel() {
             )
             if (!started) {
               // Vault was written to disk and startSession already locked the session.
-              prepared.wipe(lockSession = false)
+              prepared.wipe(lockSession = true)
               preparedVault = null
               MemoryWipe.zero(recoveryCodeChars)
               recoveryCodeChars = null
@@ -295,7 +317,7 @@ class CreateVaultViewModel : ViewModel() {
             else -> CreateVaultError.CREATE_FAILED
           }
           clearSensitiveState(lockPendingSession = true)
-          _uiState.update { it.copy(isWorking = false, errorType = err) }
+          _uiState.update { it.copy(isWorking = false, isCommitting = false, errorType = err) }
         }
       }
     }
@@ -304,14 +326,14 @@ class CreateVaultViewModel : ViewModel() {
   /**
    * Called when the app leaves the foreground, screen turns off, or inactivity timeout fires
    * while vault creation is active. If a commit is currently writing to disk, defers the wipe
-   * without blocking the main thread so the header is never damaged and waits for the commit
-   * outcome to show the right message.
+   * (with session lock enabled) without blocking the main thread so the header is never damaged
+   * and no session is ever left unlocked if nobody takes it over.
    */
   fun onSetupInterrupted() {
     sessionManagerRef?.endPendingCreation()
     if (isCommitting) {
       interruptedDuringCommit = true
-      preparedVault?.wipe(lockSession = false)
+      preparedVault?.wipe(lockSession = true)
       MemoryWipe.zero(recoveryCodeChars)
       recoveryCodeChars = null
       createAttemptEpoch = null
@@ -347,8 +369,13 @@ class CreateVaultViewModel : ViewModel() {
   fun clearSensitiveState(lockPendingSession: Boolean = true) {
     sessionManagerRef?.endPendingCreation()
     if (lockPendingSession) {
+      if (isCommitting) {
+        interruptedDuringCommit = true
+      }
       preparedVault?.wipe(lockSession = true)
-      preparedVault = null
+      if (!isCommitting) {
+        preparedVault = null
+      }
     }
     createAttemptEpoch = null
     MemoryWipe.zero(recoveryCodeChars)
@@ -357,6 +384,9 @@ class CreateVaultViewModel : ViewModel() {
   }
 
   override fun onCleared() {
+    if (isCommitting) {
+      interruptedDuringCommit = true
+    }
     clearSensitiveState(lockPendingSession = true)
     super.onCleared()
   }
@@ -371,10 +401,12 @@ enum class UnlockErrorType {
   GENERIC,
   CORRUPTED,
   VAULT_MISSING,
+  HARDWARE_KEY_MISSING,
 }
 
 data class UnlockUiState(
   val mode: UnlockMode = UnlockMode.PASSPHRASE,
+  val vaultSecurityMode: SecurityMode = SecurityMode.STANDARD,
   val input: String = "",
   val showInput: Boolean = false,
   val isWorking: Boolean = false,
@@ -385,6 +417,7 @@ data class UnlockUiState(
   val passphraseReminderDue: Boolean = false,
   val biometricNoticeRes: Int? = null,
   val biometricNoticeIsError: Boolean = false,
+  val exportLockedWhilePickerOpen: Boolean = false,
 )
 
 class UnlockViewModel : ViewModel() {
@@ -400,15 +433,37 @@ class UnlockViewModel : ViewModel() {
     _uiState.update { it.copy(vaultExists = exists) }
   }
 
+  fun showExportLockedNotice() {
+    _uiState.update { it.copy(exportLockedWhilePickerOpen = true) }
+  }
+
+  fun dismissExportLockedNotice() {
+    _uiState.update { it.copy(exportLockedWhilePickerOpen = false) }
+  }
+
   fun syncBiometricAvailability(context: Context, repository: VaultRepository) {
     val exists = repository.vaultExists()
-    val hasEnv = exists && repository.hasBiometricEnvelope()
+    val headerMode = if (exists) {
+      when (val h = repository.readHeaderForInspection()) {
+        is VaultOperationResult.Success -> {
+          val mode = h.value.securityMode
+          h.value.argon2Parameters.wipeSalt()
+          mode
+        }
+        is VaultOperationResult.Failure -> SecurityMode.STANDARD
+      }
+    } else {
+      SecurityMode.STANDARD
+    }
+    val isStandard = headerMode == SecurityMode.STANDARD
+    val hasEnv = exists && isStandard && repository.hasBiometricEnvelope()
     val avail = if (hasEnv) BiometricHelper.checkAvailability(context) else BiometricAvailability.NO_HARDWARE
     val reminderDue = hasEnv && repository.isPassphraseReminderDue()
     val canUse = hasEnv && avail == BiometricAvailability.AVAILABLE && !reminderDue
     _uiState.update {
       it.copy(
         vaultExists = exists,
+        vaultSecurityMode = headerMode,
         canUseBiometric = canUse,
         passphraseReminderDue = reminderDue && avail == BiometricAvailability.AVAILABLE,
         biometricNoticeRes = if (reminderDue && avail == BiometricAvailability.AVAILABLE) {
@@ -707,6 +762,7 @@ class UnlockViewModel : ViewModel() {
             val errType = when (result.error) {
               VaultError.VAULT_NOT_FOUND -> UnlockErrorType.VAULT_MISSING
               VaultError.CORRUPTED_OR_INVALID_VAULT -> UnlockErrorType.CORRUPTED
+              VaultError.HARDWARE_KEY_UNAVAILABLE -> UnlockErrorType.HARDWARE_KEY_MISSING
               else -> UnlockErrorType.GENERIC
             }
             val delayMs = backoffTracker.recordFailure()
@@ -757,6 +813,7 @@ enum class PassphraseUpdateError {
   COMMON_PASSWORD,
   MISMATCH,
   FAILED,
+  HARDWARE_UNAVAILABLE,
 }
 
 data class PassphraseUpdateUiState(
@@ -819,7 +876,7 @@ class PassphraseUpdateViewModel : ViewModel() {
     _uiState.update { it.copy(isWorking = true, error = null) }
     viewModelScope.launch {
       try {
-        when (repository.setNewPassphraseForSessionAsync(session, newChars)) {
+        when (val res = repository.setNewPassphraseForSessionAsync(session, newChars)) {
           is VaultOperationResult.Success -> {
             clear()
             onDone()
@@ -828,7 +885,14 @@ class PassphraseUpdateViewModel : ViewModel() {
             }
           }
           is VaultOperationResult.Failure -> {
-            _uiState.update { it.copy(isWorking = false, error = PassphraseUpdateError.FAILED) }
+            val err = if (res.error == VaultError.FORTRESS_HARDWARE_UNAVAILABLE ||
+              res.error == VaultError.HARDWARE_KEY_UNAVAILABLE
+            ) {
+              PassphraseUpdateError.HARDWARE_UNAVAILABLE
+            } else {
+              PassphraseUpdateError.FAILED
+            }
+            _uiState.update { it.copy(isWorking = false, error = err) }
           }
         }
       } finally {
@@ -851,12 +915,19 @@ class PassphraseUpdateViewModel : ViewModel() {
     _uiState.update { it.copy(isWorking = true, error = null, succeeded = false, biometricTurnedOff = false) }
     viewModelScope.launch {
       try {
-        when (repository.changePassphraseAsync(currentChars, newChars)) {
+        when (val res = repository.changePassphraseAsync(currentChars, newChars)) {
           is VaultOperationResult.Success -> {
             _uiState.value = PassphraseUpdateUiState(succeeded = true, biometricTurnedOff = hadBiometric)
           }
           is VaultOperationResult.Failure -> {
-            _uiState.update { it.copy(isWorking = false, error = PassphraseUpdateError.FAILED) }
+            val err = if (res.error == VaultError.FORTRESS_HARDWARE_UNAVAILABLE ||
+              res.error == VaultError.HARDWARE_KEY_UNAVAILABLE
+            ) {
+              PassphraseUpdateError.HARDWARE_UNAVAILABLE
+            } else {
+              PassphraseUpdateError.FAILED
+            }
+            _uiState.update { it.copy(isWorking = false, error = err) }
           }
         }
       } finally {

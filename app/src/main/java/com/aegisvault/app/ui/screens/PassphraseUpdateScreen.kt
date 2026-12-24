@@ -257,6 +257,7 @@ fun PassphraseUpdateScreen(
             PassphraseUpdateError.TOO_SHORT -> stringResource(R.string.create_vault_strength_short)
             PassphraseUpdateError.COMMON_PASSWORD -> stringResource(R.string.create_vault_strength_common)
             PassphraseUpdateError.MISMATCH -> stringResource(R.string.create_vault_mismatch)
+            PassphraseUpdateError.HARDWARE_UNAVAILABLE -> stringResource(R.string.change_passphrase_hardware_unavailable)
             PassphraseUpdateError.FAILED -> stringResource(R.string.change_passphrase_error_generic)
           }
           Text(

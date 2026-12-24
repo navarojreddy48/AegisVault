@@ -19,10 +19,13 @@ class CryptoSelfTestUnitTest {
       "Self-test failures: ${failures.joinToString { "${it.id}: ${it.detail}" }}",
       failures.isEmpty(),
     )
-    assertEquals(24, result.checks.size)
+    assertEquals(25, result.checks.size)
     val bioCheck = result.checks.single { it.id == com.aegisvault.app.crypto.selftest.SelfTestId.BIOMETRIC_KEY_REQUIRES_AUTH }
     assertTrue("Check 24 must either pass on hardware or be explicitly skipped", bioCheck.passed || bioCheck.skipped)
     assertFalse("Check 24 cannot be both passed and skipped", bioCheck.passed && bioCheck.skipped)
+    val fortressCheck = result.checks.single { it.id == com.aegisvault.app.crypto.selftest.SelfTestId.FORTRESS_HARDWARE_PROTECTION }
+    assertTrue("Check 25 must either pass on hardware or be explicitly skipped", fortressCheck.passed || fortressCheck.skipped)
+    assertFalse("Check 25 cannot be both passed and skipped", fortressCheck.passed && fortressCheck.skipped)
     assertTrue("Argon2 duration should be recorded", result.argon2DefaultDurationMs >= 0L)
   }
 

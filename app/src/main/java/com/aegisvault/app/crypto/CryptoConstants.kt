@@ -55,4 +55,8 @@ internal object CryptoConstants {
   const val BIOMETRIC_GCM_TAG_BYTES: Int = 16
   const val MAX_BIOMETRIC_CIPHERTEXT_BYTES: Int = 256
   const val MAX_BIOMETRIC_ENVELOPE_FILE_BYTES: Int = 2048
+
+  const val FORTRESS_GCM_IV_SIZE_BYTES: Int = 12
+  const val FORTRESS_GCM_TAG_BITS: Int = 128
+  const val FORTRESS_GCM_TAG_BYTES: Int = 16
 }

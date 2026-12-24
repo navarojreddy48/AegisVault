@@ -40,4 +40,5 @@
     <string name="debug_check_22_title">22. Truncated and extended backup rejected</string>
     <string name="debug_check_23_title">23. Duplicate object ID backup rejected</string>
     <string name="debug_check_24_title">24. Biometric key requires authentication</string>
+    <string name="debug_check_25_title">25. Fortress hardware key protection</string>
 </resources>

@@ -26,6 +26,7 @@ data class VaultSessionState(
   val autoLockTimeout: AutoLockTimeout = AutoLockTimeout.DEFAULT,
   val isPickerExceptionActive: Boolean = false,
   val importLockedWhilePickerOpen: Boolean = false,
+  val exportLockedWhilePickerOpen: Boolean = false,
   val lastLockWasManual: Boolean = false,
 )
 
@@ -111,6 +112,18 @@ class VaultSessionManager(
   fun consumeImportLockedNotice() {
     synchronized(lockObj) {
       _state.update { it.copy(importLockedWhilePickerOpen = false) }
+    }
+  }
+
+  fun consumeExportLockedNotice() {
+    synchronized(lockObj) {
+      _state.update { it.copy(exportLockedWhilePickerOpen = false) }
+    }
+  }
+
+  fun markExportLockedWhilePickerOpen() {
+    synchronized(lockObj) {
+      _state.update { it.copy(exportLockedWhilePickerOpen = true) }
     }
   }
 
@@ -246,8 +259,12 @@ class VaultSessionManager(
       val deadline = pickerExceptionDeadlineMs
       expired = deadline != null && clockMs() >= deadline
       val wasImport = activePickerKind == SystemPickerKind.IMPORT
+      val wasExport = activePickerKind == SystemPickerKind.EXPORT
       if (expired && wasImport) {
         _state.update { it.copy(importLockedWhilePickerOpen = true) }
+      }
+      if (expired && wasExport) {
+        _state.update { it.copy(exportLockedWhilePickerOpen = true) }
       }
       pickerExceptionDeadlineMs = null
       activePickerKind = SystemPickerKind.NONE
@@ -349,6 +366,7 @@ class VaultSessionManager(
       interruptedCreation = hasPendingCreation
       hasPendingCreation = false
       val wasImportPickerOpen = activePickerKind == SystemPickerKind.IMPORT
+      val wasExportPickerOpen = activePickerKind == SystemPickerKind.EXPORT
       hookToRun = if (!invokingBeforeLockHook && sessionToLock?.isActive == true) {
         invokingBeforeLockHook = true
         beforeLockHook
@@ -369,6 +387,7 @@ class VaultSessionManager(
           requireNewPassphrase = false,
           isPickerExceptionActive = false,
           importLockedWhilePickerOpen = it.importLockedWhilePickerOpen || wasImportPickerOpen,
+          exportLockedWhilePickerOpen = it.exportLockedWhilePickerOpen || wasExportPickerOpen,
           lastLockWasManual = isManual || it.lastLockWasManual,
         )
       }

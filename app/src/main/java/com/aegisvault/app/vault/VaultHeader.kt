@@ -79,6 +79,9 @@ class VaultHeader(
 
           val securityMode = SecurityMode.fromWireValue(input.readByte())
             ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          if (securityMode == SecurityMode.PASSPHRASE_ONLY) {
+            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          }
 
           val argon2Version = input.readInt()
           val memoryKiB = input.readInt()

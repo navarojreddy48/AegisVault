@@ -285,4 +285,5 @@ private fun titleForCheck(id: SelfTestId): Int = when (id) {
   SelfTestId.VAULT_BACKUP_TRUNCATED_EXTENDED -> R.string.debug_check_22_title
   SelfTestId.VAULT_BACKUP_DUPLICATE_OBJECT_ID -> R.string.debug_check_23_title
   SelfTestId.BIOMETRIC_KEY_REQUIRES_AUTH -> R.string.debug_check_24_title
+  SelfTestId.FORTRESS_HARDWARE_PROTECTION -> R.string.debug_check_25_title
 }

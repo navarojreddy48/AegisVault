@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.components.SectionCard
@@ -76,6 +79,8 @@ fun RestoreVaultScreen(
   onConfirmPassphraseChange: (String) -> Unit,
   onToggleShowPassphrase: () -> Unit,
   onStartRestore: () -> Unit,
+  onConfirmFortressDowngrade: () -> Unit = {},
+  onDismissFortressDowngrade: () -> Unit = {},
   onGoToUnlock: () -> Unit,
 ) {
   val dateFormatter = remember {
@@ -302,6 +307,18 @@ fun RestoreVaultScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                   )
                   if (preview != null) {
+                    if (preview.securityMode == SecurityMode.HARDWARE_BOUND) {
+                      Text(
+                        text = stringResource(R.string.restore_fortress_badge),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary,
+                      )
+                      Text(
+                        text = stringResource(R.string.restore_fortress_recovery_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
                     Text(
                       text = stringResource(
                         R.string.restore_review_date,
@@ -552,6 +569,44 @@ fun RestoreVaultScreen(
         }
       }
     }
+  }
+
+  if (uiState.showFortressDowngradeDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissFortressDowngrade,
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = {
+        Text(
+          text = stringResource(R.string.restore_fortress_downgrade_title),
+          style = MaterialTheme.typography.titleLarge,
+        )
+      },
+      text = {
+        Text(
+          text = stringResource(R.string.restore_fortress_downgrade_body),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = onConfirmFortressDowngrade,
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("restore_fortress_downgrade_confirm"),
+        ) {
+          Text(text = stringResource(R.string.restore_fortress_downgrade_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = onDismissFortressDowngrade,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(text = stringResource(R.string.action_cancel))
+        }
+      },
+    )
   }
 }
 
