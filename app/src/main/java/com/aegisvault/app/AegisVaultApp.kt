@@ -204,6 +204,7 @@ fun AegisVaultApp(
       itemViewerViewModel.clearExportPassphraseInput()
       noteEditorViewModel.clearExportPassphraseInput()
       backupRecoveryViewModel.clearTypedSecrets()
+      securitySettingsViewModel.clearSecrets()
     }
   }
 
@@ -218,10 +219,11 @@ fun AegisVaultApp(
     }
   }
 
-  fun lockVault() {
+  fun lockVault(isManual: Boolean = true) {
     backupRecoveryViewModel.cancelBackup()
+    securitySettingsViewModel.cancelActivePrompt()
     // Call sessionManager.lock() FIRST so beforeLockHook can save a dirty note before keys wipe.
-    sessionManager.lock()
+    sessionManager.lock(isManual = isManual)
     clearDecryptedState()
   }
 
@@ -347,12 +349,23 @@ fun AegisVaultApp(
     composable(AegisRoute.ROUTE_UNLOCK) {
       val unlockViewModel: UnlockViewModel = viewModel()
       val uiState by unlockViewModel.uiState.collectAsStateWithLifecycle()
-      LaunchedEffect(vaultRepository) {
-        unlockViewModel.syncVaultExists(vaultRepository.vaultExists())
+      LaunchedEffect(vaultRepository, context) {
+        unlockViewModel.syncBiometricAvailability(context, vaultRepository)
+        val wasManualLock = sessionManager.consumeLastLockWasManual()
+        if (unlockViewModel.shouldAutoPromptBiometric(wasManualLock)) {
+          unlockViewModel.startBiometricUnlock(context, vaultRepository, sessionManager) {
+            navigateToDashboard()
+          }
+        }
       }
       LaunchedEffect(sessionManager) {
         sessionManager.backgroundEvents.collect {
           unlockViewModel.clearInput()
+        }
+      }
+      DisposableEffect(Unit) {
+        onDispose {
+          unlockViewModel.cancelBiometricPrompt()
         }
       }
       val canGoBack = navController.previousBackStackEntry != null
@@ -381,6 +394,11 @@ fun AegisVaultApp(
             }
           }
         },
+        onFingerprintUnlockClick = {
+          unlockViewModel.startBiometricUnlock(context, vaultRepository, sessionManager) {
+            navigateToDashboard()
+          }
+        },
         onGoToCreateVault = {
           unlockViewModel.clearInput()
           navController.navigate(AegisRoute.ROUTE_CREATE_VAULT) { launchSingleTop = true }
@@ -404,9 +422,18 @@ fun AegisVaultApp(
           vm.clear()
           lockVault()
         },
-        onCurrentPassphraseChange = vm::updateCurrentPassphrase,
-        onNewPassphraseChange = vm::updateNewPassphrase,
-        onConfirmPassphraseChange = vm::updateConfirmPassphrase,
+        onCurrentPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          vm.updateCurrentPassphrase(value)
+        },
+        onNewPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          vm.updateNewPassphrase(value)
+        },
+        onConfirmPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          vm.updateConfirmPassphrase(value)
+        },
         onToggleShowPassphrase = vm::toggleShowPassphrase,
         onSubmit = {
           val session = sessionManager.currentSession()
@@ -441,9 +468,18 @@ fun AegisVaultApp(
           vm.clear()
           lockVault()
         },
-        onCurrentPassphraseChange = vm::updateCurrentPassphrase,
-        onNewPassphraseChange = vm::updateNewPassphrase,
-        onConfirmPassphraseChange = vm::updateConfirmPassphrase,
+        onCurrentPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          vm.updateCurrentPassphrase(value)
+        },
+        onNewPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          vm.updateNewPassphrase(value)
+        },
+        onConfirmPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          vm.updateConfirmPassphrase(value)
+        },
         onToggleShowPassphrase = vm::toggleShowPassphrase,
         onSubmit = { vm.changePassphrase(vaultRepository) },
       )
@@ -493,7 +529,10 @@ fun AegisVaultApp(
         uiState = uiState,
         importLockedNotice = sessionState.importLockedWhilePickerOpen,
         onDismissImportLockedNotice = sessionManager::consumeImportLockedNotice,
-        onSearchQueryChange = dashboardViewModel::updateSearchQuery,
+        onSearchQueryChange = { value ->
+          sessionManager.recordUserInteraction()
+          dashboardViewModel.updateSearchQuery(value)
+        },
         onClearSearch = dashboardViewModel::clearSearchQuery,
         onSelectCategory = dashboardViewModel::selectCategory,
         onSelectSortOrder = dashboardViewModel::selectSortOrder,
@@ -508,7 +547,10 @@ fun AegisVaultApp(
         },
         onDismissBannerError = dashboardViewModel::dismissBannerError,
         onRequestRename = dashboardViewModel::openRenameDialog,
-        onRenameInputChange = dashboardViewModel::updateRenameInput,
+        onRenameInputChange = { value ->
+          sessionManager.recordUserInteraction()
+          dashboardViewModel.updateRenameInput(value)
+        },
         onConfirmRename = {
           sessionManager.currentSession()?.let { session ->
             dashboardViewModel.confirmRename(vaultRepository, session)
@@ -588,7 +630,10 @@ fun AegisVaultApp(
         },
         onRequestExport = itemViewerViewModel::requestExport,
         onContinueExportWarning = itemViewerViewModel::proceedToExportReauth,
-        onExportPassphraseChange = itemViewerViewModel::updateExportPassphrase,
+        onExportPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          itemViewerViewModel.updateExportPassphrase(value)
+        },
         onToggleExportPassphraseVisibility = itemViewerViewModel::toggleExportPassphraseVisibility,
         onSubmitExportReauth = {
           itemViewerViewModel.verifyPassphraseForExport(vaultRepository) { item ->
@@ -605,6 +650,10 @@ fun AegisVaultApp(
       if (!sessionState.isUnlocked || activeSession == null) return@composable
       val uiState by noteEditorViewModel.uiState.collectAsStateWithLifecycle()
       val noteId = selectedNoteItemId
+
+      LaunchedEffect(sessionHolder.appPreferences) {
+        noteEditorViewModel.setAutosaveEnabled(sessionHolder.appPreferences.isNoteAutosaveEnabled())
+      }
 
       LaunchedEffect(activeSession, noteId) {
         if (noteId != null) {
@@ -625,33 +674,76 @@ fun AegisVaultApp(
 
       NoteEditorScreen(
         uiState = uiState,
-        onTitleChange = noteEditorViewModel::updateTitle,
-        onBodyChange = noteEditorViewModel::updateBody,
+        onTitleChange = { value ->
+          sessionManager.recordUserInteraction()
+          noteEditorViewModel.updateTitle(value, vaultRepository, sessionManager.currentSession())
+        },
+        onBodyChange = { value ->
+          sessionManager.recordUserInteraction()
+          noteEditorViewModel.updateBody(value, vaultRepository, sessionManager.currentSession())
+        },
         onSaveClick = {
           val session = sessionManager.currentSession() ?: return@NoteEditorScreen
-          noteEditorViewModel.saveNote(vaultRepository, session) {
-            sessionManager.currentSession()?.let { active ->
-              dashboardViewModel.loadItems(vaultRepository, active)
-            }
-          }
+          noteEditorViewModel.saveNote(
+            repository = vaultRepository,
+            session = session,
+            onSaved = {
+              sessionManager.currentSession()?.let { active ->
+                dashboardViewModel.loadItems(vaultRepository, active)
+              }
+            },
+          )
+        },
+        onRetryAutosave = {
+          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
+          noteEditorViewModel.retryAutosave(vaultRepository, session)
         },
         onBackClick = {
-          noteEditorViewModel.requestBack { leaveNoteEditor() }
+          noteEditorViewModel.requestBack(vaultRepository, sessionManager.currentSession()) {
+            leaveNoteEditor()
+          }
         },
         onSaveAndLeave = {
           val session = sessionManager.currentSession() ?: return@NoteEditorScreen
-          noteEditorViewModel.saveNote(vaultRepository, session) {
-            leaveNoteEditor()
-          }
+          noteEditorViewModel.saveNote(
+            repository = vaultRepository,
+            session = session,
+            onSaved = { leaveNoteEditor() },
+          )
         },
         onDiscardAndLeave = {
           noteEditorViewModel.discardAndLeave { leaveNoteEditor() }
         },
         onDismissUnsavedDialog = noteEditorViewModel::dismissUnsavedDialog,
+        onRequestRestoreOpenedVersion = noteEditorViewModel::requestRestoreOpenedVersion,
+        onConfirmRestoreOpenedVersion = {
+          noteEditorViewModel.confirmRestoreOpenedVersion(vaultRepository, sessionManager.currentSession())
+        },
+        onDismissRestoreVersionDialog = noteEditorViewModel::dismissRestoreVersionDialog,
+        onKeepPreviousVersionAndLeave = {
+          noteEditorViewModel.keepPreviousVersionAndLeave { leaveNoteEditor() }
+        },
+        onSaveEmptyNoteAndLeave = {
+          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
+          noteEditorViewModel.saveEmptyNoteAndLeave(vaultRepository, session) { leaveNoteEditor() }
+        },
+        onDeleteNoteAndLeave = {
+          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
+          noteEditorViewModel.deleteNoteAndLeave(vaultRepository, session) { leaveNoteEditor() }
+        },
+        onDismissEmptyExistingNoteDialog = noteEditorViewModel::dismissEmptyExistingNoteDialog,
+        onRetrySaveAndLeave = {
+          val session = sessionManager.currentSession() ?: return@NoteEditorScreen
+          noteEditorViewModel.retrySaveAndLeave(vaultRepository, session) { leaveNoteEditor() }
+        },
+        onDismissLeaveFailedDialog = noteEditorViewModel::dismissLeaveFailedDialog,
         onLockVault = { lockVault() },
         onRequestExport = noteEditorViewModel::requestExport,
         onContinueExportWarning = noteEditorViewModel::proceedToExportReauth,
-        onExportPassphraseChange = noteEditorViewModel::updateExportPassphrase,
+        onExportPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          noteEditorViewModel.updateExportPassphrase(value)
+        },
         onToggleExportPassphraseVisibility = noteEditorViewModel::toggleExportPassphraseVisibility,
         onSubmitExportReauth = {
           noteEditorViewModel.verifyPassphraseForExport(vaultRepository) { item ->
@@ -741,7 +833,10 @@ fun AegisVaultApp(
         onCreateBackupClick = { launchCreateBackupPicker() },
         onCancelBackupClick = backupRecoveryViewModel::cancelBackup,
         onTestRestoreClick = { launchTestRestorePicker() },
-        onTestRecoveryInputChange = backupRecoveryViewModel::updateTestRecoveryInput,
+        onTestRecoveryInputChange = { value ->
+          sessionManager.recordUserInteraction()
+          backupRecoveryViewModel.updateTestRecoveryInput(value)
+        },
         onToggleShowTestRecovery = backupRecoveryViewModel::toggleShowTestRecoveryInput,
         onSubmitTestRestore = {
           sessionManager.currentSession()?.let { session ->
@@ -754,7 +849,10 @@ fun AegisVaultApp(
         },
         onDismissTestRestoreDialog = backupRecoveryViewModel::dismissTestRestoreDialog,
         onRotateRecoveryClick = backupRecoveryViewModel::openRotateRecoveryDialog,
-        onRotatePassphraseChange = backupRecoveryViewModel::updateRotatePassphrase,
+        onRotatePassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          backupRecoveryViewModel.updateRotatePassphrase(value)
+        },
         onToggleShowRotatePassphrase = backupRecoveryViewModel::toggleShowRotatePassphrase,
         onSubmitRotateReauth = {
           sessionManager.currentSession()?.let { session ->
@@ -763,7 +861,10 @@ fun AegisVaultApp(
         },
         onProceedToRotateVerify = backupRecoveryViewModel::proceedToRotateVerify,
         onReturnToRotateDisplay = backupRecoveryViewModel::returnToRotateDisplay,
-        onRotateChallengeChange = backupRecoveryViewModel::updateRotateChallengeInput,
+        onRotateChallengeChange = { idx, value ->
+          sessionManager.recordUserInteraction()
+          backupRecoveryViewModel.updateRotateChallengeInput(idx, value)
+        },
         onVerifyRotateAndFinish = {
           sessionManager.currentSession()?.let { session ->
             backupRecoveryViewModel.verifyRotateAndFinish(vaultRepository, session)
@@ -777,10 +878,45 @@ fun AegisVaultApp(
       val activeSession = sessionManager.currentSession()
       if (!sessionState.isUnlocked || activeSession == null) return@composable
       val uiState by securitySettingsViewModel.uiState.collectAsStateWithLifecycle()
+      LaunchedEffect(context, vaultRepository, sessionHolder.appPreferences) {
+        securitySettingsViewModel.syncPreferencesAndBiometricState(
+          context = context,
+          repository = vaultRepository,
+          autosaveEnabled = sessionHolder.appPreferences.isNoteAutosaveEnabled(),
+        )
+      }
+      DisposableEffect(Unit) {
+        onDispose {
+          securitySettingsViewModel.cancelActivePrompt()
+        }
+      }
       SecuritySettingsScreen(
         uiState = uiState,
         onNavigateBack = { navController.popBackStack() },
         onSelectAutoLockTimeout = sessionManager::setAutoLockTimeout,
+        onToggleBiometric = { enable ->
+          if (enable) {
+            securitySettingsViewModel.openEnableBiometricDialog()
+          } else {
+            securitySettingsViewModel.disableBiometric(vaultRepository)
+          }
+        },
+        onBiometricPassphraseChange = { value ->
+          sessionManager.recordUserInteraction()
+          securitySettingsViewModel.updateBiometricPassphraseInput(value)
+        },
+        onToggleShowBiometricPassphrase = securitySettingsViewModel::toggleShowBiometricPassphrase,
+        onSubmitEnableBiometric = {
+          sessionManager.currentSession()?.let { session ->
+            securitySettingsViewModel.submitEnableBiometric(context, vaultRepository, session)
+          }
+        },
+        onDismissEnableBiometric = securitySettingsViewModel::dismissEnableBiometricDialog,
+        onToggleNoteAutosave = { enabled ->
+          sessionHolder.appPreferences.setNoteAutosaveEnabled(enabled)
+          securitySettingsViewModel.updateNoteAutosaveEnabled(enabled)
+          noteEditorViewModel.setAutosaveEnabled(enabled)
+        },
         onOpenChangePassphrase = {
           navController.navigate(AegisRoute.ROUTE_CHANGE_PASSPHRASE) { launchSingleTop = true }
         },

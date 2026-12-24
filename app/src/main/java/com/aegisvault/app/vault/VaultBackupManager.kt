@@ -3,6 +3,8 @@ package com.aegisvault.app.vault
 import com.aegisvault.app.crypto.AdPurpose
 import com.aegisvault.app.crypto.AssociatedDataBuilder
 import com.aegisvault.app.crypto.AssociatedDataContext
+import com.aegisvault.app.crypto.BiometricKeyDeleter
+import com.aegisvault.app.crypto.BiometricKeyManager
 import com.aegisvault.app.crypto.CryptoEngine
 import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
@@ -72,6 +74,7 @@ data class BackupProgress(
  */
 class VaultBackupManager(
   private val engine: CryptoEngine = DefaultCryptoEngine(),
+  private val biometricKeyDeleter: BiometricKeyDeleter = BiometricKeyManager,
 ) {
   suspend fun createAndVerifyBackupAsync(
     repository: VaultRepository,
@@ -588,6 +591,9 @@ class VaultBackupManager(
         Files.move(stagingDir.toPath(), targetVaultDir.toPath())
       }
       committed = true
+      val restoredRepo = VaultRepository(targetVaultDir, engine, biometricKeyDeleter)
+      restoredRepo.deleteBiometricEnrollment(opened.header.vaultId)
+      restoredRepo.recordPassphraseTypedNow()
 
       BackupResult.Success(
         BackupPreview(

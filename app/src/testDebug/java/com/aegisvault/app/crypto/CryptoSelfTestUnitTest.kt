@@ -14,12 +14,15 @@ class CryptoSelfTestUnitTest {
   @Test
   fun allSelfTestChecksPass() {
     val result = CryptoSelfTestSuite.runAll(engine)
-    val failures = result.checks.filterNot { it.passed }
+    val failures = result.checks.filterNot { it.passed || it.skipped }
     assertTrue(
       "Self-test failures: ${failures.joinToString { "${it.id}: ${it.detail}" }}",
       failures.isEmpty(),
     )
-    assertEquals(23, result.checks.size)
+    assertEquals(24, result.checks.size)
+    val bioCheck = result.checks.single { it.id == com.aegisvault.app.crypto.selftest.SelfTestId.BIOMETRIC_KEY_REQUIRES_AUTH }
+    assertTrue("Check 24 must either pass on hardware or be explicitly skipped", bioCheck.passed || bioCheck.skipped)
+    assertFalse("Check 24 cannot be both passed and skipped", bioCheck.passed && bioCheck.skipped)
     assertTrue("Argon2 duration should be recorded", result.argon2DefaultDurationMs >= 0L)
   }
 

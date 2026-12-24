@@ -2,7 +2,17 @@ package com.aegisvault.app.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.Context
+import android.os.CancellationSignal
+import com.aegisvault.app.R
+import com.aegisvault.app.crypto.BiometricCipherResult
+import com.aegisvault.app.crypto.BiometricKeyManager
+import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.crypto.SecurityMode
+import com.aegisvault.app.platform.BiometricAvailability
+import com.aegisvault.app.platform.BiometricHelper
+import com.aegisvault.app.platform.BiometricPromptOutcome
 import com.aegisvault.app.vault.PassphraseStrength
 import com.aegisvault.app.vault.PassphraseValidationResult
 import com.aegisvault.app.vault.PassphraseValidator
@@ -11,7 +21,9 @@ import com.aegisvault.app.vault.VaultError
 import com.aegisvault.app.vault.VaultOperationResult
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -338,17 +350,247 @@ data class UnlockUiState(
   val errorType: UnlockErrorType? = null,
   val cooldownSeconds: Int = 0,
   val vaultExists: Boolean = true,
+  val canUseBiometric: Boolean = false,
+  val passphraseReminderDue: Boolean = false,
+  val biometricNoticeRes: Int? = null,
+  val biometricNoticeIsError: Boolean = false,
 )
 
 class UnlockViewModel : ViewModel() {
   private val backoffTracker = UnlockBackoffTracker { System.nanoTime() / 1_000_000L }
   private var cooldownJob: Job? = null
+  private var activePromptCancellation: CancellationSignal? = null
+  private var autoPromptAttemptedForScreen: Boolean = false
 
   private val _uiState = MutableStateFlow(UnlockUiState())
   val uiState: StateFlow<UnlockUiState> = _uiState.asStateFlow()
 
   fun syncVaultExists(exists: Boolean) {
     _uiState.update { it.copy(vaultExists = exists) }
+  }
+
+  fun syncBiometricAvailability(context: Context, repository: VaultRepository) {
+    val exists = repository.vaultExists()
+    val hasEnv = exists && repository.hasBiometricEnvelope()
+    val avail = if (hasEnv) BiometricHelper.checkAvailability(context) else BiometricAvailability.NO_HARDWARE
+    val reminderDue = hasEnv && repository.isPassphraseReminderDue()
+    val canUse = hasEnv && avail == BiometricAvailability.AVAILABLE && !reminderDue
+    _uiState.update {
+      it.copy(
+        vaultExists = exists,
+        canUseBiometric = canUse,
+        passphraseReminderDue = reminderDue && avail == BiometricAvailability.AVAILABLE,
+        biometricNoticeRes = if (reminderDue && avail == BiometricAvailability.AVAILABLE) {
+          R.string.unlock_passphrase_reminder
+        } else {
+          it.biometricNoticeRes
+        },
+        biometricNoticeIsError = if (reminderDue && avail == BiometricAvailability.AVAILABLE) {
+          false
+        } else {
+          it.biometricNoticeIsError
+        },
+      )
+    }
+  }
+
+  fun shouldAutoPromptBiometric(wasManualLock: Boolean): Boolean {
+    if (wasManualLock) {
+      autoPromptAttemptedForScreen = true
+      return false
+    }
+    if (autoPromptAttemptedForScreen) return false
+    val state = _uiState.value
+    if (!state.canUseBiometric || state.passphraseReminderDue || state.isWorking) return false
+    autoPromptAttemptedForScreen = true
+    return true
+  }
+
+  fun startBiometricUnlock(
+    context: Context,
+    repository: VaultRepository,
+    sessionManager: com.aegisvault.app.vault.VaultSessionManager,
+    onUnlocked: (VaultSession) -> Unit,
+  ) {
+    val state = _uiState.value
+    if (state.isWorking || !state.canUseBiometric) return
+    val attemptEpoch = sessionManager.beginUnlockAttempt()
+    if (attemptEpoch < 0L) return
+
+    viewModelScope.launch {
+      val headerRes = withContext(Dispatchers.IO) { repository.readHeaderForInspection() }
+      val header = when (headerRes) {
+        is VaultOperationResult.Success -> headerRes.value
+        is VaultOperationResult.Failure -> {
+          _uiState.update {
+            it.copy(
+              canUseBiometric = false,
+              biometricNoticeRes = R.string.unlock_biometric_error,
+              biometricNoticeIsError = true,
+            )
+          }
+          return@launch
+        }
+      }
+      if (header.securityMode != SecurityMode.STANDARD) {
+        header.argon2Parameters.wipeSalt()
+        _uiState.update { it.copy(canUseBiometric = false) }
+        return@launch
+      }
+
+      val envRes = withContext(Dispatchers.IO) { repository.readBiometricEnvelope(header.vaultId) }
+      val envelope = when (envRes) {
+        is VaultOperationResult.Success -> envRes.value
+        is VaultOperationResult.Failure -> {
+          header.argon2Parameters.wipeSalt()
+          _uiState.update {
+            it.copy(
+              canUseBiometric = false,
+              biometricNoticeRes = R.string.unlock_biometric_corrupted,
+              biometricNoticeIsError = true,
+            )
+          }
+          return@launch
+        }
+      }
+
+      val cipherRes = withContext(Dispatchers.Default) {
+        BiometricKeyManager.createDecryptCipher(header.vaultId, envelope)
+      }
+      when (cipherRes) {
+        is BiometricCipherResult.Ready -> {
+          cancelBiometricPrompt()
+          if (sessionManager.beginUnlockAttempt() != attemptEpoch) {
+            header.argon2Parameters.wipeSalt()
+            return@launch
+          }
+          activePromptCancellation = BiometricHelper.authenticateWithCryptoObject(
+            context = context,
+            title = context.getString(R.string.biometric_prompt_unlock_title),
+            subtitle = context.getString(R.string.biometric_prompt_unlock_subtitle),
+            cipher = cipherRes.cipher,
+          ) { outcome ->
+            activePromptCancellation = null
+            when (outcome) {
+              is BiometricPromptOutcome.Authenticated -> {
+                _uiState.update { it.copy(isWorking = true, errorType = null, biometricNoticeRes = null) }
+                viewModelScope.launch {
+                  val vmkRes = withContext(Dispatchers.Default) {
+                    BiometricKeyManager.decryptVmkWithCipher(outcome.cipher, envelope, header.vaultId)
+                  }
+                  val decryptedVmk = when (vmkRes) {
+                    is CryptoResult.Success -> vmkRes.value
+                    is CryptoResult.Failure -> {
+                      header.argon2Parameters.wipeSalt()
+                      _uiState.update {
+                        it.copy(
+                          isWorking = false,
+                          biometricNoticeRes = R.string.unlock_biometric_error,
+                          biometricNoticeIsError = true,
+                        )
+                      }
+                      return@launch
+                    }
+                  }
+                  when (val unlockRes = repository.unlockWithDecryptedVmkAsync(header, decryptedVmk)) {
+                    is VaultOperationResult.Success -> {
+                      val started = sessionManager.startSession(
+                        session = unlockRes.value,
+                        requireNewPassphrase = false,
+                        attemptEpoch = attemptEpoch,
+                      )
+                      if (!started) {
+                        _uiState.update { it.copy(isWorking = false) }
+                        return@launch
+                      }
+                      backoffTracker.reset()
+                      cooldownJob?.cancel()
+                      _uiState.update {
+                        it.copy(
+                          input = "",
+                          showInput = false,
+                          isWorking = false,
+                          errorType = null,
+                          cooldownSeconds = 0,
+                          biometricNoticeRes = null,
+                        )
+                      }
+                      onUnlocked(unlockRes.value)
+                    }
+                    is VaultOperationResult.Failure -> {
+                      _uiState.update {
+                        it.copy(
+                          isWorking = false,
+                          errorType = UnlockErrorType.CORRUPTED,
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+              BiometricPromptOutcome.Cancelled -> {
+                header.argon2Parameters.wipeSalt()
+              }
+              BiometricPromptOutcome.Lockout -> {
+                header.argon2Parameters.wipeSalt()
+                _uiState.update {
+                  it.copy(
+                    biometricNoticeRes = R.string.unlock_biometric_lockout,
+                    biometricNoticeIsError = true,
+                  )
+                }
+              }
+              BiometricPromptOutcome.Error -> {
+                header.argon2Parameters.wipeSalt()
+                _uiState.update {
+                  it.copy(
+                    biometricNoticeRes = R.string.unlock_biometric_error,
+                    biometricNoticeIsError = true,
+                  )
+                }
+              }
+            }
+          }
+        }
+        BiometricCipherResult.KeyInvalidated,
+        BiometricCipherResult.KeyMissing,
+        -> {
+          val vaultIdCopy = header.vaultId.copyOf()
+          header.argon2Parameters.wipeSalt()
+          withContext(Dispatchers.IO) {
+            repository.deleteBiometricEnrollment(vaultIdCopy)
+          }
+          _uiState.update {
+            it.copy(
+              canUseBiometric = false,
+              biometricNoticeRes = R.string.unlock_biometric_invalidated,
+              biometricNoticeIsError = true,
+            )
+          }
+        }
+        BiometricCipherResult.HardwareUnavailable,
+        BiometricCipherResult.Failed,
+        -> {
+          header.argon2Parameters.wipeSalt()
+          _uiState.update {
+            it.copy(
+              canUseBiometric = false,
+              biometricNoticeRes = R.string.unlock_biometric_error,
+              biometricNoticeIsError = true,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun cancelBiometricPrompt() {
+    try {
+      activePromptCancellation?.cancel()
+    } catch (_: Exception) {
+      // Ignore cancellation errors.
+    }
+    activePromptCancellation = null
   }
 
   fun updateInput(value: String) {
@@ -360,6 +602,7 @@ class UnlockViewModel : ViewModel() {
   }
 
   fun switchMode(mode: UnlockMode) {
+    cancelBiometricPrompt()
     _uiState.update {
       it.copy(
         mode = mode,
@@ -371,6 +614,7 @@ class UnlockViewModel : ViewModel() {
   }
 
   fun clearInput() {
+    cancelBiometricPrompt()
     _uiState.update { it.copy(input = "", showInput = false, errorType = null) }
   }
 
@@ -471,6 +715,7 @@ class UnlockViewModel : ViewModel() {
 
   override fun onCleared() {
     cooldownJob?.cancel()
+    cancelBiometricPrompt()
     clearInput()
     super.onCleared()
   }
@@ -492,6 +737,7 @@ data class PassphraseUpdateUiState(
   val isWorking: Boolean = false,
   val error: PassphraseUpdateError? = null,
   val succeeded: Boolean = false,
+  val biometricTurnedOff: Boolean = false,
 )
 
 class PassphraseUpdateViewModel : ViewModel() {
@@ -538,6 +784,7 @@ class PassphraseUpdateViewModel : ViewModel() {
       return
     }
     val newChars = state.newPassphrase.toCharArray()
+    val hadBiometric = repository.hasBiometricEnvelope()
     _uiState.update { it.copy(isWorking = true, error = null) }
     viewModelScope.launch {
       try {
@@ -545,6 +792,9 @@ class PassphraseUpdateViewModel : ViewModel() {
           is VaultOperationResult.Success -> {
             clear()
             onDone()
+            if (hadBiometric) {
+              _uiState.update { it.copy(biometricTurnedOff = true) }
+            }
           }
           is VaultOperationResult.Failure -> {
             _uiState.update { it.copy(isWorking = false, error = PassphraseUpdateError.FAILED) }
@@ -566,12 +816,13 @@ class PassphraseUpdateViewModel : ViewModel() {
     }
     val currentChars = state.currentPassphrase.toCharArray()
     val newChars = state.newPassphrase.toCharArray()
-    _uiState.update { it.copy(isWorking = true, error = null, succeeded = false) }
+    val hadBiometric = repository.hasBiometricEnvelope()
+    _uiState.update { it.copy(isWorking = true, error = null, succeeded = false, biometricTurnedOff = false) }
     viewModelScope.launch {
       try {
         when (repository.changePassphraseAsync(currentChars, newChars)) {
           is VaultOperationResult.Success -> {
-            _uiState.value = PassphraseUpdateUiState(succeeded = true)
+            _uiState.value = PassphraseUpdateUiState(succeeded = true, biometricTurnedOff = hadBiometric)
           }
           is VaultOperationResult.Failure -> {
             _uiState.update { it.copy(isWorking = false, error = PassphraseUpdateError.FAILED) }

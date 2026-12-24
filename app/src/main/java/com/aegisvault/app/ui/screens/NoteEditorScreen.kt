@@ -2,6 +2,7 @@ package com.aegisvault.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.AlertDialog
@@ -53,6 +55,7 @@ import com.aegisvault.app.R
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.ExportDialogsHost
 import com.aegisvault.app.ui.viewmodel.NoteEditorUiState
+import com.aegisvault.app.ui.viewmodel.NoteSaveStatus
 
 @Composable
 fun NoteEditorScreen(
@@ -60,10 +63,20 @@ fun NoteEditorScreen(
   onTitleChange: (String) -> Unit,
   onBodyChange: (String) -> Unit,
   onSaveClick: () -> Unit,
+  onRetryAutosave: () -> Unit,
   onBackClick: () -> Unit,
   onSaveAndLeave: () -> Unit,
   onDiscardAndLeave: () -> Unit,
   onDismissUnsavedDialog: () -> Unit,
+  onRequestRestoreOpenedVersion: () -> Unit,
+  onConfirmRestoreOpenedVersion: () -> Unit,
+  onDismissRestoreVersionDialog: () -> Unit,
+  onKeepPreviousVersionAndLeave: () -> Unit,
+  onSaveEmptyNoteAndLeave: () -> Unit,
+  onDeleteNoteAndLeave: () -> Unit,
+  onDismissEmptyExistingNoteDialog: () -> Unit,
+  onRetrySaveAndLeave: () -> Unit,
+  onDismissLeaveFailedDialog: () -> Unit,
   onLockVault: () -> Unit,
   onRequestExport: () -> Unit,
   onContinueExportWarning: () -> Unit,
@@ -85,7 +98,7 @@ fun NoteEditorScreen(
         onNavigateBack = onBackClick,
         onLockClick = onLockVault,
         extraActions = {
-          if (!uiState.loadError && !uiState.isLoading) {
+          if (!uiState.autosaveEnabled && !uiState.loadError && !uiState.isLoading) {
             Button(
               onClick = onSaveClick,
               enabled = !uiState.isSaving && uiState.hasContent && (uiState.isDirty || uiState.savedMetadata == null),
@@ -120,7 +133,7 @@ fun NoteEditorScreen(
               }
             }
           }
-          if (uiState.savedMetadata != null) {
+          if (uiState.savedMetadata != null || uiState.canRestoreOpenedVersion) {
             Box {
               IconButton(
                 onClick = { menuExpanded = true },
@@ -135,14 +148,27 @@ fun NoteEditorScreen(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
               ) {
-                DropdownMenuItem(
-                  text = { Text(stringResource(R.string.export_action)) },
-                  leadingIcon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
-                  onClick = {
-                    menuExpanded = false
-                    onRequestExport()
-                  },
-                )
+                if (uiState.canRestoreOpenedVersion) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.note_menu_restore_opened)) },
+                    leadingIcon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onRequestRestoreOpenedVersion()
+                    },
+                    modifier = Modifier.testTag("note_menu_restore_opened"),
+                  )
+                }
+                if (uiState.savedMetadata != null) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.export_action)) },
+                    leadingIcon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onRequestExport()
+                    },
+                  )
+                }
               }
             }
           }
@@ -212,14 +238,9 @@ fun NoteEditorScreen(
               .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            val statusRes = uiState.export.statusMessageRes ?: uiState.statusMessageRes
-            val isError = if (uiState.export.statusMessageRes != null) {
-              uiState.export.statusIsError
-            } else {
-              uiState.statusIsError
-            }
-
-            if (statusRes != null) {
+            // Compact save status indicator (always tappable to retry on failure).
+            if (uiState.export.statusMessageRes != null) {
+              val isError = uiState.export.statusIsError
               Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.small,
@@ -245,7 +266,7 @@ fun NoteEditorScreen(
                     modifier = Modifier.size(16.dp),
                   )
                   Text(
-                    text = stringResource(statusRes),
+                    text = stringResource(uiState.export.statusMessageRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isError) {
                       MaterialTheme.colorScheme.onErrorContainer
@@ -255,21 +276,47 @@ fun NoteEditorScreen(
                   )
                 }
               }
-            } else if (uiState.isDirty && uiState.hasContent) {
-              Text(
-                text = stringResource(R.string.note_editor_unsaved_indicator),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.secondary,
-              )
+            } else {
+              val statusLabelRes = when (uiState.saveStatus) {
+                NoteSaveStatus.SAVING -> R.string.note_status_saving
+                NoteSaveStatus.SAVED -> R.string.note_status_saved
+                NoteSaveStatus.FAILED -> R.string.note_status_not_saved_retry
+                NoteSaveStatus.IDLE -> if (!uiState.autosaveEnabled && uiState.isDirty && uiState.hasContent) {
+                  R.string.note_editor_unsaved_indicator
+                } else {
+                  null
+                }
+              }
+              if (statusLabelRes != null) {
+                val isFailed = uiState.saveStatus == NoteSaveStatus.FAILED
+                Text(
+                  text = stringResource(statusLabelRes),
+                  style = MaterialTheme.typography.labelMedium,
+                  color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                  modifier = Modifier
+                    .then(
+                      if (isFailed) {
+                        Modifier
+                          .heightIn(min = 48.dp)
+                          .clickable(onClick = onRetryAutosave)
+                          .padding(vertical = 12.dp)
+                      } else {
+                        Modifier
+                      },
+                    )
+                    .testTag("note_editor_save_status"),
+                )
+              }
             }
 
+            // NEVER disable text fields during autosave so typing, cursor, and keyboard are undisturbed.
             OutlinedTextField(
               value = uiState.title,
               onValueChange = onTitleChange,
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("note_editor_title_input"),
-              enabled = !uiState.isSaving,
+              enabled = true,
               singleLine = true,
               label = { Text(stringResource(R.string.note_editor_title_label)) },
               shape = MaterialTheme.shapes.medium,
@@ -288,7 +335,7 @@ fun NoteEditorScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .testTag("note_editor_body_input"),
-              enabled = !uiState.isSaving,
+              enabled = true,
               label = { Text(stringResource(R.string.note_editor_body_label)) },
               placeholder = { Text(stringResource(R.string.note_editor_body_placeholder)) },
               shape = MaterialTheme.shapes.medium,
@@ -350,6 +397,140 @@ fun NoteEditorScreen(
             modifier = Modifier.heightIn(min = 48.dp),
           ) {
             Text(text = stringResource(R.string.note_editor_unsaved_stay))
+          }
+        }
+      },
+    )
+  }
+
+  if (uiState.showRestoreVersionDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissRestoreVersionDialog,
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = { Text(stringResource(R.string.note_restore_opened_title)) },
+      text = {
+        Text(
+          text = stringResource(R.string.note_restore_opened_body),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = onConfirmRestoreOpenedVersion,
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("note_restore_opened_confirm"),
+        ) {
+          Text(stringResource(R.string.note_restore_opened_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = onDismissRestoreVersionDialog,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(stringResource(R.string.note_restore_opened_cancel))
+        }
+      },
+    )
+  }
+
+  if (uiState.showEmptyExistingNoteDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissEmptyExistingNoteDialog,
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = { Text(stringResource(R.string.note_empty_existing_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = stringResource(R.string.note_empty_existing_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedButton(
+            onClick = onSaveEmptyNoteAndLeave,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("note_empty_save_empty"),
+          ) {
+            Text(stringResource(R.string.note_empty_save_empty))
+          }
+          OutlinedButton(
+            onClick = onDeleteNoteAndLeave,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("note_empty_delete"),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+          ) {
+            Text(stringResource(R.string.note_empty_delete))
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = onKeepPreviousVersionAndLeave,
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("note_empty_keep_previous"),
+        ) {
+          Text(stringResource(R.string.note_empty_keep_previous))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = onDismissEmptyExistingNoteDialog,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(stringResource(R.string.note_editor_unsaved_stay))
+        }
+      },
+    )
+  }
+
+  if (uiState.showLeaveFailedDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissLeaveFailedDialog,
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = { Text(stringResource(R.string.note_leave_failed_title)) },
+      text = {
+        Text(
+          text = stringResource(R.string.note_leave_failed_body),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = onRetrySaveAndLeave,
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("note_leave_failed_retry"),
+        ) {
+          Text(stringResource(R.string.note_leave_failed_retry))
+        }
+      },
+      dismissButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          TextButton(
+            onClick = onDiscardAndLeave,
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("note_leave_failed_leave"),
+          ) {
+            Text(
+              text = stringResource(R.string.note_leave_failed_leave),
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+          TextButton(
+            onClick = onDismissLeaveFailedDialog,
+            modifier = Modifier.heightIn(min = 48.dp),
+          ) {
+            Text(stringResource(R.string.note_leave_failed_stay))
           }
         }
       },

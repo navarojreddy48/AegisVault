@@ -3,6 +3,7 @@ package com.aegisvault.app
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.aegisvault.app.vault.AppPreferences
 import com.aegisvault.app.vault.VaultConstants
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSessionManager
@@ -18,6 +19,7 @@ import java.io.File
 class VaultSessionHolder(application: Application) : AndroidViewModel(application) {
   val vaultRepository = VaultRepository(File(application.filesDir, VaultConstants.VAULT_DIR_NAME))
   val sessionManager = VaultSessionManager(scope = viewModelScope)
+  val appPreferences = AppPreferences(application)
 
   // Held strictly in process memory across configuration changes; never persisted.
   @Volatile

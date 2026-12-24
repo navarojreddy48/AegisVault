@@ -26,6 +26,7 @@ data class VaultSessionState(
   val autoLockTimeout: AutoLockTimeout = AutoLockTimeout.DEFAULT,
   val isPickerExceptionActive: Boolean = false,
   val importLockedWhilePickerOpen: Boolean = false,
+  val lastLockWasManual: Boolean = false,
 )
 
 /**
@@ -113,6 +114,14 @@ class VaultSessionManager(
     }
   }
 
+  fun consumeLastLockWasManual(): Boolean = synchronized(lockObj) {
+    val wasManual = _state.value.lastLockWasManual
+    if (wasManual) {
+      _state.update { it.copy(lastLockWasManual = false) }
+    }
+    wasManual
+  }
+
   /**
    * Starts [session] ONLY if the app is currently in the foreground and (when [attemptEpoch] is
    * provided) has not been backgrounded or had the screen turned off since the attempt began.
@@ -143,6 +152,7 @@ class VaultSessionManager(
             isUnlocked = true,
             requireNewPassphrase = requireNewPassphrase,
             isPickerExceptionActive = false,
+            lastLockWasManual = false,
           )
         }
         scheduleInactivityCheckLocked()
@@ -328,7 +338,7 @@ class VaultSessionManager(
     }
   }
 
-  fun lock() {
+  fun lock(isManual: Boolean = false) {
     val sessionToLock: VaultSession?
     val wasUnlocked: Boolean
     val hookToRun: ((VaultSession) -> Unit)?
@@ -359,6 +369,7 @@ class VaultSessionManager(
           requireNewPassphrase = false,
           isPickerExceptionActive = false,
           importLockedWhilePickerOpen = it.importLockedWhilePickerOpen || wasImportPickerOpen,
+          lastLockWasManual = isManual || it.lastLockWasManual,
         )
       }
     }

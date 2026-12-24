@@ -5,6 +5,8 @@ import com.aegisvault.app.crypto.Argon2Parameters
 import com.aegisvault.app.crypto.Argon2Primitive
 import com.aegisvault.app.crypto.AssociatedDataBuilder
 import com.aegisvault.app.crypto.AssociatedDataContext
+import com.aegisvault.app.crypto.BiometricKeyManager
+import com.aegisvault.app.crypto.BiometricSelfTestProbeResult
 import com.aegisvault.app.crypto.CryptoConstants
 import com.aegisvault.app.crypto.CryptoEngine
 import com.aegisvault.app.crypto.CryptoErrorReason
@@ -49,19 +51,22 @@ enum class SelfTestId(val index: Int) {
   VAULT_BACKUP_MODIFIED(21),
   VAULT_BACKUP_TRUNCATED_EXTENDED(22),
   VAULT_BACKUP_DUPLICATE_OBJECT_ID(23),
+  BIOMETRIC_KEY_REQUIRES_AUTH(24),
 }
 
 data class SelfTestCheckResult(
   val id: SelfTestId,
   val passed: Boolean,
   val detail: String,
+  val skipped: Boolean = false,
 )
 
 data class SelfTestSuiteResult(
   val checks: List<SelfTestCheckResult>,
   val argon2DefaultDurationMs: Long,
 ) {
-  val allPassed: Boolean get() = checks.all { it.passed }
+  // Skipped checks are shown as SKIPPED (never PASS) and do not fail the runnable suite.
+  val allPassed: Boolean get() = checks.all { it.passed || it.skipped }
 }
 
 object CryptoSelfTestSuite {
@@ -104,12 +109,36 @@ object CryptoSelfTestSuite {
       runCheck(SelfTestId.CONTEXT_AND_KEY_MISMATCH) { checkContextAndKeyMismatch(engine) },
       runCheck(SelfTestId.ARGON2_BOUNDS) { checkArgon2Bounds(engine) },
       runCheck(SelfTestId.NON_DETERMINISM) { checkNonDeterminism(engine) },
-    ) + runTempVaultChecks(engine, appPrivateStorageRoots)
+    ) + runTempVaultChecks(engine, appPrivateStorageRoots) + listOf(
+      runBiometricKeyAuthCheck(),
+    )
 
     return SelfTestSuiteResult(
       checks = results,
       argon2DefaultDurationMs = argon2DurationMs,
     )
+  }
+
+  private fun runBiometricKeyAuthCheck(): SelfTestCheckResult {
+    return when (val probe = BiometricKeyManager.probeUnauthenticatedUseRejected()) {
+      is BiometricSelfTestProbeResult.Passed -> SelfTestCheckResult(
+        id = SelfTestId.BIOMETRIC_KEY_REQUIRES_AUTH,
+        passed = true,
+        detail = "Hardware-backed (${probe.backingLabel}) biometric key rejected use without authentication.",
+      )
+      is BiometricSelfTestProbeResult.Skipped -> SelfTestCheckResult(
+        id = SelfTestId.BIOMETRIC_KEY_REQUIRES_AUTH,
+        passed = false,
+        skipped = true,
+        detail = probe.reason,
+      )
+      is BiometricSelfTestProbeResult.Failed -> SelfTestCheckResult(
+        id = SelfTestId.BIOMETRIC_KEY_REQUIRES_AUTH,
+        passed = false,
+        skipped = false,
+        detail = probe.reason,
+      )
+    }
   }
 
   private fun runCheck(id: SelfTestId, block: () -> String): SelfTestCheckResult {

@@ -8,13 +8,14 @@
     <string name="debug_self_test_run">Run self-test</string>
     <string name="debug_self_test_rerun">Run self-test again</string>
     <string name="debug_self_test_running">Running checks</string>
-    <string name="debug_self_test_summary_pass">All 23 checks passed</string>
+    <string name="debug_self_test_summary_pass">All executed checks passed</string>
     <string name="debug_self_test_summary_fail">One or more checks failed</string>
     <string name="debug_self_test_argon2_time_label">Argon2id derivation time</string>
     <string name="debug_self_test_argon2_params">65536 KiB, 3 iterations, 4 lanes</string>
     <string name="debug_self_test_ms_value">%1$d ms</string>
     <string name="debug_self_test_status_pass">PASS</string>
     <string name="debug_self_test_status_fail">FAIL</string>
+    <string name="debug_self_test_status_skipped">SKIPPED</string>
     <string name="debug_check_1_title">1. Argon2id RFC 9106 vector</string>
     <string name="debug_check_2_title">2. HKDF-SHA-256 RFC 5869 vector</string>
     <string name="debug_check_3_title">3. Streaming round trips</string>
@@ -38,4 +39,5 @@
     <string name="debug_check_21_title">21. Modified backup rejected</string>
     <string name="debug_check_22_title">22. Truncated and extended backup rejected</string>
     <string name="debug_check_23_title">23. Duplicate object ID backup rejected</string>
+    <string name="debug_check_24_title">24. Biometric key requires authentication</string>
 </resources>

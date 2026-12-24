@@ -13,31 +13,49 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Screenshot
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
 import com.aegisvault.app.debug.DebugSettingsSection
+import com.aegisvault.app.platform.BiometricAvailability
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DetailRow
 import com.aegisvault.app.ui.components.EyebrowLabel
@@ -50,6 +68,12 @@ fun SecuritySettingsScreen(
   uiState: SecuritySettingsUiState,
   onNavigateBack: () -> Unit,
   onSelectAutoLockTimeout: (AutoLockTimeout) -> Unit,
+  onToggleBiometric: (Boolean) -> Unit,
+  onBiometricPassphraseChange: (String) -> Unit,
+  onToggleShowBiometricPassphrase: () -> Unit,
+  onSubmitEnableBiometric: () -> Unit,
+  onDismissEnableBiometric: () -> Unit,
+  onToggleNoteAutosave: (Boolean) -> Unit,
   onOpenChangePassphrase: () -> Unit,
   onOpenBackupRecovery: () -> Unit,
   onOpenDebugSelfTest: () -> Unit = {},
@@ -135,6 +159,116 @@ fun SecuritySettingsScreen(
         )
 
         Text(
+          text = stringResource(R.string.settings_section_controls),
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onBackground,
+        )
+
+        val biometricCanEnable =
+          uiState.biometricAvailability == BiometricAvailability.AVAILABLE && !uiState.biometricHardwareKeyFailed
+        val biometricSubtitle = when {
+          uiState.biometricEnabled -> stringResource(R.string.settings_biometric_on)
+          uiState.biometricHardwareKeyFailed -> stringResource(R.string.settings_biometric_unavailable_keystore)
+          uiState.biometricAvailability == BiometricAvailability.NO_HARDWARE ->
+            stringResource(R.string.settings_biometric_unavailable_no_hw)
+          uiState.biometricAvailability == BiometricAvailability.NONE_ENROLLED ->
+            stringResource(R.string.settings_biometric_unavailable_none_enrolled)
+          uiState.biometricAvailability == BiometricAvailability.NOT_STRONG_ENOUGH ->
+            stringResource(R.string.settings_biometric_unavailable_not_strong)
+          else -> stringResource(R.string.settings_biometric_off)
+        }
+
+        SectionCard {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Fingerprint,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.size(22.dp),
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.settings_biometric_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = biometricSubtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = uiState.biometricEnabled,
+              onCheckedChange = onToggleBiometric,
+              enabled = uiState.isUnlocked && (uiState.biometricEnabled || biometricCanEnable),
+              modifier = Modifier.testTag("settings_biometric_switch"),
+            )
+          }
+
+          HorizontalDivider(
+            modifier = Modifier.padding(start = 50.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+          )
+
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.EditNote,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.size(22.dp),
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.settings_note_autosave_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = stringResource(R.string.settings_note_autosave_sub),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = uiState.noteAutosaveEnabled,
+              onCheckedChange = onToggleNoteAutosave,
+              modifier = Modifier.testTag("settings_autosave_switch"),
+            )
+          }
+        }
+
+        uiState.biometricStatusRes?.let { statusRes ->
+          Text(
+            text = stringResource(statusRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (uiState.biometricStatusIsError) {
+              MaterialTheme.colorScheme.error
+            } else {
+              MaterialTheme.colorScheme.secondary
+            },
+          )
+        }
+
+        Text(
           text = stringResource(R.string.settings_section_runtime),
           style = MaterialTheme.typography.titleMedium,
           color = MaterialTheme.colorScheme.onBackground,
@@ -163,21 +297,6 @@ fun SecuritySettingsScreen(
             icon = Icons.Outlined.CloudOff,
             title = stringResource(R.string.settings_backup_manifest_title),
             subtitle = stringResource(R.string.settings_backup_manifest_value),
-            showDivider = false,
-          )
-        }
-
-        Text(
-          text = stringResource(R.string.settings_section_planned),
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onBackground,
-        )
-
-        SectionCard {
-          DetailRow(
-            icon = Icons.Outlined.Fingerprint,
-            title = stringResource(R.string.settings_planned_biometric_title),
-            subtitle = stringResource(R.string.settings_planned_biometric_body),
             showDivider = false,
           )
         }
@@ -238,5 +357,99 @@ fun SecuritySettingsScreen(
         Spacer(modifier = Modifier.height(8.dp))
       }
     }
+  }
+
+  if (uiState.showBiometricEnableDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissEnableBiometric,
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = {
+        Text(
+          text = stringResource(R.string.settings_biometric_enable_title),
+          style = MaterialTheme.typography.titleLarge,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Text(
+            text = stringResource(R.string.settings_biometric_tradeoff),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedTextField(
+            value = uiState.biometricPassphraseInput,
+            onValueChange = onBiometricPassphraseChange,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("settings_biometric_passphrase_input"),
+            enabled = !uiState.isVerifyingBiometricPassphrase,
+            singleLine = true,
+            label = { Text(stringResource(R.string.settings_biometric_passphrase_label)) },
+            visualTransformation = if (uiState.showBiometricPassphrase) {
+              VisualTransformation.None
+            } else {
+              PasswordVisualTransformation()
+            },
+            keyboardOptions = KeyboardOptions(
+              keyboardType = KeyboardType.Password,
+              autoCorrectEnabled = false,
+            ),
+            trailingIcon = {
+              IconButton(onClick = onToggleShowBiometricPassphrase) {
+                Icon(
+                  imageVector = if (uiState.showBiometricPassphrase) {
+                    Icons.Outlined.VisibilityOff
+                  } else {
+                    Icons.Outlined.Visibility
+                  },
+                  contentDescription = stringResource(
+                    if (uiState.showBiometricPassphrase) {
+                      R.string.action_hide_passphrase
+                    } else {
+                      R.string.action_show_passphrase
+                    },
+                  ),
+                )
+              }
+            },
+          )
+          uiState.biometricDialogErrorRes?.let { errRes ->
+            Text(
+              text = stringResource(errRes),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = onSubmitEnableBiometric,
+          enabled = !uiState.isVerifyingBiometricPassphrase && uiState.biometricPassphraseInput.isNotEmpty(),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("settings_biometric_enable_confirm"),
+        ) {
+          if (uiState.isVerifyingBiometricPassphrase) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+          } else {
+            Text(stringResource(R.string.settings_biometric_continue))
+          }
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = onDismissEnableBiometric,
+          enabled = !uiState.isVerifyingBiometricPassphrase,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(stringResource(R.string.settings_biometric_cancel))
+        }
+      },
+    )
   }
 }

@@ -51,4 +51,10 @@ object VaultConstants {
   const val BACKUP_TEST_TS_FILE_NAME: String = "backup_test"
   const val BACKUP_MIME_TYPE: String = "application/octet-stream"
   const val BACKUP_FILE_EXTENSION: String = ".aegisbackup"
+
+  const val BIOMETRIC_FILE_NAME: String = "biometric"
+  const val MAX_BIOMETRIC_FILE_BYTES: Int = 2048
+  // Memory aid only (helps the user remember their passphrase); NOT a security control.
+  const val PASSPHRASE_CHECK_FILE_NAME: String = "passphrase_check"
+  const val PASSPHRASE_MEMORY_AID_INTERVAL_MS: Long = 7L * 24L * 60L * 60L * 1000L
 }

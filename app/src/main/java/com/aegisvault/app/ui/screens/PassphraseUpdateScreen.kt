@@ -284,7 +284,13 @@ fun PassphraseUpdateScreen(
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
               )
               Text(
-                text = stringResource(R.string.change_passphrase_success),
+                text = stringResource(
+                  if (uiState.biometricTurnedOff) {
+                    R.string.passphrase_changed_biometric_off
+                  } else {
+                    R.string.change_passphrase_success
+                  },
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
               )

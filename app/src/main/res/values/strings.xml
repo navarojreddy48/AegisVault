@@ -357,11 +357,64 @@
     <string name="settings_network_value">No INTERNET permission declared.</string>
     <string name="settings_backup_manifest_title">System backup</string>
     <string name="settings_backup_manifest_value">Disabled in manifest and extraction rules.</string>
-    <string name="settings_planned_biometric_title">Biometric unlock factor</string>
-    <string name="settings_planned_biometric_body">Not yet implemented.</string>
+    <string name="settings_section_controls">Unlock and editing</string>
+    <string name="settings_biometric_title">Fingerprint unlock</string>
+    <string name="settings_biometric_on">Enabled (Strong biometric key in hardware keystore)</string>
+    <string name="settings_biometric_off">Off — unlock with your passphrase</string>
+    <string name="settings_biometric_unavailable_no_hw">Unavailable: no biometric hardware on this device.</string>
+    <string name="settings_biometric_unavailable_none_enrolled">Unavailable: nothing enrolled in device settings.</string>
+    <string name="settings_biometric_unavailable_not_strong">Unavailable: device biometric is not strong enough.</string>
+    <string name="settings_biometric_unavailable_keystore">Unavailable: hardware-backed keystore could not be verified.</string>
+    <string name="settings_biometric_enable_title">Turn on fingerprint unlock</string>
+    <string name="settings_biometric_tradeoff">Faster, but anyone who can use your enrolled fingerprint or face can open this vault on this phone. Your passphrase still works.</string>
+    <string name="settings_biometric_passphrase_label">Current passphrase</string>
+    <string name="settings_biometric_continue">Continue</string>
+    <string name="settings_biometric_cancel">Cancel</string>
+    <string name="settings_biometric_reauth_error">Could not verify passphrase.</string>
+    <string name="settings_biometric_enabled_success">Fingerprint unlock turned on.</string>
+    <string name="settings_biometric_disabled_success">Fingerprint unlock turned off. Your key and biometric file were deleted.</string>
+    <string name="settings_biometric_enable_failed">Could not turn on fingerprint unlock. Hardware biometric key setup failed.</string>
+    <string name="settings_biometric_turned_off_notice">Fingerprint unlock was turned off. Turn it back on in Security settings if wanted.</string>
+    <string name="settings_note_autosave_title">Note autosave</string>
+    <string name="settings_note_autosave_sub">Automatically encrypt and save open notes while editing</string>
     <string name="settings_change_passphrase_title">Change passphrase</string>
     <string name="settings_change_passphrase_sub">Verify current passphrase and rewrap vault key with a new salt</string>
     <string name="settings_disclosure">These settings describe current build configuration only and do not guarantee device security.</string>
+
+    <!-- Biometric unlock -->
+    <string name="biometric_cancel_use_passphrase">Use passphrase</string>
+    <string name="biometric_prompt_enroll_title">Enable fingerprint unlock</string>
+    <string name="biometric_prompt_enroll_subtitle">Confirm your fingerprint to protect the vault key</string>
+    <string name="biometric_prompt_unlock_title">Unlock AegisVault</string>
+    <string name="biometric_prompt_unlock_subtitle">Verify your fingerprint to decrypt this vault</string>
+    <string name="unlock_fingerprint_button">Unlock with fingerprint</string>
+    <string name="unlock_biometric_lockout">Too many attempts. Please enter your passphrase.</string>
+    <string name="unlock_biometric_invalidated">Fingerprint unlock was turned off because your enrolled biometrics changed. Enter your passphrase to unlock; you can turn it back on in Security settings.</string>
+    <string name="unlock_biometric_corrupted">Fingerprint unlock data could not be verified. Enter your passphrase to unlock.</string>
+    <string name="unlock_biometric_error">Fingerprint unlock failed. Please enter your passphrase.</string>
+    <string name="unlock_passphrase_reminder">Please enter your passphrase. It has been 7 days since you last typed it, so this helps you remember it.</string>
+    <string name="passphrase_changed_biometric_off">Passphrase updated. Fingerprint unlock was turned off; turn it back on in Security settings if wanted.</string>
+    <string name="recovery_reset_biometric_off">New passphrase saved. Fingerprint unlock was turned off; turn it back on in Security settings if wanted.</string>
+
+    <!-- Note autosave and restore opened version -->
+    <string name="note_status_saving">Saving…</string>
+    <string name="note_status_saved">Saved</string>
+    <string name="note_status_not_saved_retry">Not saved, tap to retry</string>
+    <string name="note_menu_restore_opened">Restore version from when opened</string>
+    <string name="note_restore_opened_title">Restore previous version?</string>
+    <string name="note_restore_opened_body">This replaces your current edits with the version from when you opened this note. This copy is kept in memory only while the note stays open.</string>
+    <string name="note_restore_opened_confirm">Restore</string>
+    <string name="note_restore_opened_cancel">Cancel</string>
+    <string name="note_empty_existing_title">Note is empty</string>
+    <string name="note_empty_existing_body">You deleted all text from this note. It has not been autosaved empty. Choose what to do before leaving.</string>
+    <string name="note_empty_keep_previous">Keep previous version</string>
+    <string name="note_empty_save_empty">Save empty note</string>
+    <string name="note_empty_delete">Delete note</string>
+    <string name="note_leave_failed_title">Note could not be saved</string>
+    <string name="note_leave_failed_body">Your latest edits could not be encrypted and saved. Retry, leave without saving these edits, or stay in the editor.</string>
+    <string name="note_leave_failed_retry">Retry</string>
+    <string name="note_leave_failed_leave">Leave without saving</string>
+    <string name="note_leave_failed_stay">Stay</string>
 
     <!-- Error generic -->
     <string name="error_generic">An unexpected error occurred. Operation stopped.</string>

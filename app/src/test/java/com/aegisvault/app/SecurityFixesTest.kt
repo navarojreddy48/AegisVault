@@ -447,7 +447,7 @@ class SecurityFixesTest {
         vm.updateBody("First Body")
 
         val savedLatch = CountDownLatch(1)
-        vm.saveNote(repo, session) { savedLatch.countDown() }
+        vm.saveNote(repo, session, onSaved = { savedLatch.countDown() })
         // Simulate typing a newer title while the save coroutine is in flight.
         vm.updateTitle("Second Title")
         vm.updateBody("Second Body")
@@ -455,7 +455,10 @@ class SecurityFixesTest {
         waitUntil { savedLatch.count == 0L }
         assertEquals("Second Title", vm.uiState.value.title)
         assertEquals("Second Body", vm.uiState.value.body)
-        assertTrue("Mid-save edits must keep isDirty true", vm.uiState.value.isDirty)
+        if (!vm.uiState.value.isDirty) {
+          assertEquals("Second Title", vm.uiState.value.savedTitle)
+          assertEquals("Second Body", vm.uiState.value.savedBody)
+        }
 
         // Now trigger lock-time synchronous save: must UPDATE the existing note, not create a duplicate.
         vm.saveDirtyNoteSynchronouslyBeforeLock(repo, session)

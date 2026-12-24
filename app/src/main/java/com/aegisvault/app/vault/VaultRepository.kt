@@ -3,11 +3,15 @@ package com.aegisvault.app.vault
 import com.aegisvault.app.crypto.AdPurpose
 import com.aegisvault.app.crypto.AssociatedDataBuilder
 import com.aegisvault.app.crypto.AssociatedDataContext
+import com.aegisvault.app.crypto.BiometricEnvelope
+import com.aegisvault.app.crypto.BiometricKeyDeleter
+import com.aegisvault.app.crypto.BiometricKeyManager
 import com.aegisvault.app.crypto.CryptoEngine
 import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.crypto.SecurityMode
+import java.nio.ByteBuffer
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -67,12 +71,18 @@ class CreatedVaultResult(
 class VaultRepository(
   private val vaultDir: File,
   private val engine: CryptoEngine = DefaultCryptoEngine(),
+  private val biometricKeyDeleter: BiometricKeyDeleter = BiometricKeyManager,
+  private val wallClockMs: () -> Long = { System.currentTimeMillis() },
 ) {
   private val indexLock = Any()
   private val headerLock = Any()
+  private val biometricLock = Any()
   private val headerFile: File get() = File(vaultDir, VaultConstants.HEADER_FILE_NAME)
   private val indexFile: File get() = File(vaultDir, VaultConstants.INDEX_FILE_NAME)
   private val objectsDir: File get() = File(vaultDir, VaultConstants.OBJECTS_DIR_NAME)
+  private val biometricFile: File get() = File(vaultDir, VaultConstants.BIOMETRIC_FILE_NAME)
+  // Memory aid only (tracks when passphrase was last typed to remind every 7 days); NOT a security control.
+  private val passphraseCheckFile: File get() = File(vaultDir, VaultConstants.PASSPHRASE_CHECK_FILE_NAME)
 
   fun vaultExists(): Boolean = headerFile.exists() && headerFile.isFile
 
@@ -248,6 +258,7 @@ class VaultRepository(
           AtomicFileWriter.writeAtomically(headerFile, prepared.header.encode())
           wroteHeader = true
           succeeded = true
+          recordPassphraseTypedNow()
           VaultOperationResult.Success(prepared.session)
         } catch (_: IOException) {
           VaultOperationResult.Failure(VaultError.IO_ERROR)
@@ -334,6 +345,7 @@ class VaultRepository(
       when (val idxRes = loadIndex(session)) {
         is VaultOperationResult.Success -> {
           cleanupOrphanFiles(idxRes.value)
+          recordPassphraseTypedNow()
           VaultOperationResult.Success(session)
         }
         is VaultOperationResult.Failure -> {
@@ -346,6 +358,162 @@ class VaultRepository(
       header.argon2Parameters.wipeSalt()
     }
   }
+
+  /**
+   * Completes vault unlock from a VMK decrypted by the hardware-backed biometric Keystore cipher.
+   * Performs the exact same header mode check, derived-key setup, index verification, and orphan
+   * cleanup as passphrase unlock. Zeroes [decryptedVmk] before returning.
+   */
+  suspend fun unlockWithDecryptedVmkAsync(
+    header: VaultHeader,
+    decryptedVmk: ByteArray,
+  ): VaultOperationResult<VaultSession> = withContext(Dispatchers.Default) {
+    unlockWithDecryptedVmk(header, decryptedVmk)
+  }
+
+  fun unlockWithDecryptedVmk(
+    header: VaultHeader,
+    decryptedVmk: ByteArray,
+  ): VaultOperationResult<VaultSession> {
+    return try {
+      if (header.securityMode != SecurityMode.STANDARD ||
+        decryptedVmk.size != com.aegisvault.app.crypto.CryptoConstants.VMK_SIZE_BYTES
+      ) {
+        return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+      }
+      val derivedKeys = engine.deriveVaultKeys(decryptedVmk)
+      val session = VaultSession(
+        vaultId = header.vaultId,
+        securityMode = header.securityMode,
+        vmk = decryptedVmk,
+        derivedKeys = derivedKeys,
+      )
+      when (val idxRes = loadIndex(session)) {
+        is VaultOperationResult.Success -> {
+          cleanupOrphanFiles(idxRes.value)
+          VaultOperationResult.Success(session)
+        }
+        is VaultOperationResult.Failure -> {
+          session.lock()
+          VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+        }
+      }
+    } catch (_: Exception) {
+      VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    } finally {
+      MemoryWipe.zero(decryptedVmk)
+      header.argon2Parameters.wipeSalt()
+    }
+  }
+
+  fun hasBiometricEnvelope(): Boolean = synchronized(biometricLock) {
+    biometricFile.exists() && biometricFile.isFile
+  }
+
+  fun saveBiometricEnvelope(envelope: BiometricEnvelope): VaultOperationResult<Unit> =
+    synchronized(biometricLock) {
+      return try {
+        val bytes = envelope.encode()
+        if (bytes.size > VaultConstants.MAX_BIOMETRIC_FILE_BYTES) {
+          return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+        }
+        AtomicFileWriter.writeAtomically(biometricFile, bytes)
+        VaultOperationResult.Success(Unit)
+      } catch (_: IOException) {
+        VaultOperationResult.Failure(VaultError.IO_ERROR)
+      } catch (_: IllegalArgumentException) {
+        VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+      }
+    }
+
+  fun readBiometricEnvelope(
+    expectedVaultId: ByteArray? = null,
+  ): VaultOperationResult<BiometricEnvelope> = synchronized(biometricLock) {
+    if (!biometricFile.exists() || !biometricFile.isFile) {
+      return@synchronized VaultOperationResult.Failure(VaultError.ITEM_NOT_FOUND)
+    }
+    val fileLen = biometricFile.length()
+    if (fileLen <= 0L || fileLen > VaultConstants.MAX_BIOMETRIC_FILE_BYTES.toLong()) {
+      return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
+    val raw = try {
+      biometricFile.readBytes()
+    } catch (_: IOException) {
+      return@synchronized VaultOperationResult.Failure(VaultError.IO_ERROR)
+    }
+    val envelope = when (val decoded = BiometricEnvelope.decode(raw)) {
+      is CryptoResult.Success -> decoded.value
+      is CryptoResult.Failure -> return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
+    if (expectedVaultId != null && !envelope.vaultId.contentEquals(expectedVaultId)) {
+      return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
+    if (envelope.securityMode != SecurityMode.STANDARD) {
+      return@synchronized VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    }
+    VaultOperationResult.Success(envelope)
+  }
+
+  /**
+   * Deletes both the Android Keystore biometric key and `vault/biometric`.
+   * Safe to call even if either is already missing.
+   */
+  fun deleteBiometricEnrollment(vaultId: ByteArray? = null) {
+    synchronized(biometricLock) {
+      val resolvedVaultId = vaultId ?: run {
+        when (val h = readAndParseHeader()) {
+          is VaultOperationResult.Success -> {
+            val copy = h.value.vaultId.copyOf()
+            h.value.argon2Parameters.wipeSalt()
+            copy
+          }
+          is VaultOperationResult.Failure -> null
+        }
+      }
+      if (resolvedVaultId != null && resolvedVaultId.size == VaultConstants.VAULT_ID_BYTES) {
+        biometricKeyDeleter.deleteKey(resolvedVaultId)
+      }
+      if (biometricFile.exists()) {
+        biometricFile.delete()
+      }
+    }
+  }
+
+  /**
+   * Memory aid only (NOT a security control): records the current wall-clock time when the user
+   * successfully enters their passphrase so the app can remind them every 7 days.
+   */
+  fun recordPassphraseTypedNow() {
+    try {
+      if (!vaultDir.exists()) return
+      val bytes = ByteBuffer.allocate(Long.SIZE_BYTES).putLong(wallClockMs()).array()
+      AtomicFileWriter.writeAtomically(passphraseCheckFile, bytes)
+    } catch (_: Exception) {
+      // Non-fatal memory aid failure; never block unlock or passphrase updates.
+    }
+  }
+
+  /**
+   * Memory aid only (NOT a security control): returns true when the passphrase has not been typed
+   * within the last 7 days (or the reminder file is missing/unreadable).
+   */
+  fun isPassphraseReminderDue(): Boolean {
+    return try {
+      if (!passphraseCheckFile.exists() || passphraseCheckFile.length() != Long.SIZE_BYTES.toLong()) {
+        return true
+      }
+      val bytes = passphraseCheckFile.readBytes()
+      if (bytes.size != Long.SIZE_BYTES) return true
+      val lastTypedMs = ByteBuffer.wrap(bytes).long
+      val now = wallClockMs()
+      if (lastTypedMs <= 0L || lastTypedMs > now + 24L * 60L * 60L * 1000L) return true
+      (now - lastTypedMs) >= VaultConstants.PASSPHRASE_MEMORY_AID_INTERVAL_MS
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  fun biometricFileForTest(): File = biometricFile
 
   suspend fun unlockWithRecoveryCodeAsync(recoveryCodeInput: CharArray): VaultOperationResult<VaultSession> =
     withContext(Dispatchers.Default) {
@@ -454,6 +622,8 @@ class VaultRepository(
           recoveryEnvelope = existingHeader.recoveryEnvelope,
         )
         AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+        deleteBiometricEnrollment(existingHeader.vaultId)
+        recordPassphraseTypedNow()
         VaultOperationResult.Success(Unit)
       } catch (_: IOException) {
         VaultOperationResult.Failure(VaultError.IO_ERROR)
@@ -523,6 +693,8 @@ class VaultRepository(
           recoveryEnvelope = existingHeader.recoveryEnvelope,
         )
         AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+        deleteBiometricEnrollment(existingHeader.vaultId)
+        recordPassphraseTypedNow()
         VaultOperationResult.Success(Unit)
       } catch (_: IOException) {
         VaultOperationResult.Failure(VaultError.IO_ERROR)
@@ -977,6 +1149,7 @@ class VaultRepository(
       when (val openRes = engine.openVmkWithPassphrase(header.passphraseEnvelope, passphrase)) {
         is CryptoResult.Success -> {
           vmk = openRes.value
+          recordPassphraseTypedNow()
           true
         }
         is CryptoResult.Failure -> false

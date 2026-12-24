@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -57,6 +58,7 @@ fun UnlockScreen(
   onToggleShowInput: () -> Unit,
   onSwitchMode: (UnlockMode) -> Unit,
   onUnlockClick: () -> Unit,
+  onFingerprintUnlockClick: () -> Unit = {},
   onGoToCreateVault: () -> Unit,
 ) {
   Scaffold(
@@ -183,6 +185,19 @@ fun UnlockScreen(
           )
         }
 
+        uiState.biometricNoticeRes?.let { noticeRes ->
+          Text(
+            text = stringResource(noticeRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (uiState.biometricNoticeIsError) {
+              MaterialTheme.colorScheme.error
+            } else {
+              MaterialTheme.colorScheme.secondary
+            },
+            modifier = Modifier.testTag("unlock_biometric_notice"),
+          )
+        }
+
         Spacer(modifier = Modifier.height(4.dp))
 
         Button(
@@ -214,6 +229,33 @@ fun UnlockScreen(
               text = stringResource(
                 if (isRecovery) R.string.unlock_recovery_submit else R.string.unlock_submit,
               ),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
+        }
+
+        if (!isRecovery && uiState.canUseBiometric && !uiState.passphraseReminderDue) {
+          OutlinedButton(
+            onClick = onFingerprintUnlockClick,
+            enabled = !uiState.isWorking && uiState.cooldownSeconds == 0,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 52.dp)
+              .testTag("unlock_fingerprint_button"),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
+            colors = ButtonDefaults.outlinedButtonColors(
+              contentColor = MaterialTheme.colorScheme.secondary,
+            ),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Fingerprint,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.size(8.dp))
+            Text(
+              text = stringResource(R.string.unlock_fingerprint_button),
               style = MaterialTheme.typography.labelLarge,
             )
           }

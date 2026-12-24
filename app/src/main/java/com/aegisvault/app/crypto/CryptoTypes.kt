@@ -26,6 +26,7 @@ enum class AdPurpose(val adLabel: String) {
   INDEX("index"),
   BACKUP_MANIFEST("backup-manifest"),
   SMALL_DATA("small-data"),
+  BIOMETRIC_ENVELOPE("biometric-envelope"),
 }
 
 enum class CryptoErrorReason {

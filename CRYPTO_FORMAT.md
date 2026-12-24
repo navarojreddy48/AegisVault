@@ -104,6 +104,7 @@ When field 7 is `0x01` (mandatory for `vmk-envelope`), five additional length-pr
 - `"index"`
 - `"backup-manifest"`
 - `"small-data"`
+- `"biometric-envelope"`
 
 ## 6. Passphrase Envelope Format
 
@@ -247,3 +248,33 @@ Followed by `itemCount` consecutive item records:
 ## 13. Last Successful Test-Restore Timestamp (`filesDir/vault/backup_test`)
 
 Stores an 8-byte big-endian UTC epoch millisecond timestamp of the most recent successful **Test restore**, encrypted with `XChaCha20Poly1305` under `backupManifestKey` using length-prefixed AD (`purpose = "small-data"`, `formatVersion`, `vaultId`, `securityMode`, empty `objectId`, `hasArgon2 = 0x00`). Written atomically without using `SharedPreferences`.
+
+## 14. Optional Biometric Envelope (`filesDir/vault/biometric`)
+
+Present only when the user enables optional fingerprint unlock in **Standard** mode. **Never** stored in `vault/header` and **never** included in `.aegisbackup` archives.
+
+Encrypts only the 32-byte **VMK** using a dedicated, non-exportable, hardware-backed Android Keystore `AES-256-GCM` key (`alias = "aegisvault.biometric.v1." + hex(vaultId)`) configured with:
+
+- `setUserAuthenticationRequired(true)`
+- `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`
+- `setInvalidatedByBiometricEnrollment(true)`
+- `setRandomizedEncryptionRequired(true)` (Keystore generates the 12-byte GCM nonce)
+- StrongBox preferred, falling back to TEE; non-hardware-backed keys are deleted and rejected via `KeyInfo`.
+
+Associated data uses the canonical length-prefixed encoding (Section 5) with `purpose = "biometric-envelope"`, `formatVersion = 1`, `vaultId`, `securityMode = "standard"`, empty `objectId`, and `hasArgon2 = 0x00`.
+
+### Binary Layout (`AEGB`)
+
+| Offset / Size | Field | Description |
+| --- | --- | --- |
+| `4` bytes | Magic | ASCII `"AEGB"` (`0x41 0x45 0x47 0x42`) |
+| `4` bytes | Format version | `uint32_be` (`1`) |
+| `4` bytes | `vaultIdLen` | `uint32_be` (must equal `16`) |
+| `16` bytes | `vaultId` | Raw vault identifier bytes (must match `vault/header`) |
+| `1` byte | `securityMode` | `0x01` (`standard` only) |
+| `4` bytes | `ivLen` | `uint32_be` (must equal `12`) |
+| `12` bytes | `iv` | Android Keystore-generated GCM nonce |
+| `4` bytes | `ciphertextLen` | `uint32_be` (must equal `48`: `32B VMK + 16B GCM tag`) |
+| `48` bytes | `ciphertext` | AES-256-GCM ciphertext and 128-bit authentication tag |
+
+Written atomically (temp file -> `fsync` -> rename). Strict parsing enforces `MAX_BIOMETRIC_ENVELOPE_FILE_BYTES = 2048`, exact lengths, and rejects any trailing bytes. Both the Keystore key and `vault/biometric` are deleted on disable, key invalidation, passphrase change, recovery passphrase reset, and vault restore.

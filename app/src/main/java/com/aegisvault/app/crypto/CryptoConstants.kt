@@ -48,4 +48,11 @@ internal object CryptoConstants {
   const val RECOVERY_TOTAL_CHARS: Int = 36
   const val RECOVERY_GROUP_SIZE: Int = 4
   const val RECOVERY_GROUP_COUNT: Int = 9
+
+  val BIOMETRIC_ENVELOPE_MAGIC: ByteArray = byteArrayOf(0x41, 0x45, 0x47, 0x42) // "AEGB"
+  const val BIOMETRIC_GCM_IV_SIZE_BYTES: Int = 12
+  const val BIOMETRIC_GCM_TAG_BITS: Int = 128
+  const val BIOMETRIC_GCM_TAG_BYTES: Int = 16
+  const val MAX_BIOMETRIC_CIPHERTEXT_BYTES: Int = 256
+  const val MAX_BIOMETRIC_ENVELOPE_FILE_BYTES: Int = 2048
 }

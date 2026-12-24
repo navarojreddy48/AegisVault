@@ -197,12 +197,16 @@ private fun SelfTestResultRow(
   showDivider: Boolean,
 ) {
   val statusLabel = stringResource(
-    if (result.passed) R.string.debug_self_test_status_pass else R.string.debug_self_test_status_fail,
+    when {
+      result.skipped -> R.string.debug_self_test_status_skipped
+      result.passed -> R.string.debug_self_test_status_pass
+      else -> R.string.debug_self_test_status_fail
+    },
   )
-  val statusColor = if (result.passed) {
-    MaterialTheme.colorScheme.secondary
-  } else {
-    MaterialTheme.colorScheme.error
+  val statusColor = when {
+    result.skipped -> MaterialTheme.colorScheme.onSurfaceVariant
+    result.passed -> MaterialTheme.colorScheme.secondary
+    else -> MaterialTheme.colorScheme.error
   }
   val title = stringResource(titleForCheck(result.id))
 
@@ -215,7 +219,11 @@ private fun SelfTestResultRow(
       verticalAlignment = Alignment.Top,
     ) {
       Icon(
-        imageVector = if (result.passed) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
+        imageVector = when {
+          result.skipped -> Icons.Outlined.Timer
+          result.passed -> Icons.Outlined.CheckCircle
+          else -> Icons.Outlined.ErrorOutline
+        },
         contentDescription = statusLabel,
         tint = statusColor,
         modifier = Modifier
@@ -276,4 +284,5 @@ private fun titleForCheck(id: SelfTestId): Int = when (id) {
   SelfTestId.VAULT_BACKUP_MODIFIED -> R.string.debug_check_21_title
   SelfTestId.VAULT_BACKUP_TRUNCATED_EXTENDED -> R.string.debug_check_22_title
   SelfTestId.VAULT_BACKUP_DUPLICATE_OBJECT_ID -> R.string.debug_check_23_title
+  SelfTestId.BIOMETRIC_KEY_REQUIRES_AUTH -> R.string.debug_check_24_title
 }
