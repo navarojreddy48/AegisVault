@@ -33,6 +33,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -540,10 +541,23 @@ class VaultRepository(
     }
   }
 
-  suspend fun unlockWithPassphraseAsync(passphrase: CharArray): VaultOperationResult<VaultSession> =
-    withContext(Dispatchers.Default) {
-      unlockWithPassphrase(passphrase)
+  /** If the caller is cancelled while a vault is opening, nobody receives the session, so wipe it. */
+  private suspend fun openSessionOrWipe(
+    open: () -> VaultOperationResult<VaultSession>,
+  ): VaultOperationResult<VaultSession> {
+    var opened: VaultSession? = null
+    return try {
+      withContext(Dispatchers.Default) {
+        open().also { opened = (it as? VaultOperationResult.Success)?.value }
+      }
+    } catch (e: CancellationException) {
+      opened?.lock()
+      throw e
     }
+  }
+
+  suspend fun unlockWithPassphraseAsync(passphrase: CharArray): VaultOperationResult<VaultSession> =
+    openSessionOrWipe { unlockWithPassphrase(passphrase) }
 
   fun unlockWithPassphrase(passphrase: CharArray): VaultOperationResult<VaultSession> {
     val header = when (val res = readAndParseHeader()) {
@@ -572,12 +586,11 @@ class VaultRepository(
         derivedKeys = derivedKeys,
       )
       // Fail closed if the encrypted index is missing, corrupted, or tampered with.
-      when (val idxRes = loadIndex(session)) {
+      when (loadIndexAndCleanUp(session)) {
         is VaultOperationResult.Success -> {
           if (header.securityMode == SecurityMode.HARDWARE_BOUND && hasBiometricEnvelope()) {
             deleteBiometricEnrollment(header.vaultId)
           }
-          cleanupOrphanFiles(idxRes.value)
           recordPassphraseTypedNow()
           VaultOperationResult.Success(session)
         }
@@ -600,9 +613,7 @@ class VaultRepository(
   suspend fun unlockWithDecryptedVmkAsync(
     header: VaultHeader,
     decryptedVmk: ByteArray,
-  ): VaultOperationResult<VaultSession> = withContext(Dispatchers.Default) {
-    unlockWithDecryptedVmk(header, decryptedVmk)
-  }
+  ): VaultOperationResult<VaultSession> = openSessionOrWipe { unlockWithDecryptedVmk(header, decryptedVmk) }
 
   fun unlockWithDecryptedVmk(
     header: VaultHeader,
@@ -634,9 +645,8 @@ class VaultRepository(
         vmk = decryptedVmk,
         derivedKeys = derivedKeys,
       )
-      when (val idxRes = loadIndex(session)) {
+      when (loadIndexAndCleanUp(session)) {
         is VaultOperationResult.Success -> {
-          cleanupOrphanFiles(idxRes.value)
           VaultOperationResult.Success(session)
         }
         is VaultOperationResult.Failure -> {
@@ -773,9 +783,7 @@ class VaultRepository(
   fun biometricFileForTest(): File = biometricFile
 
   suspend fun unlockWithRecoveryCodeAsync(recoveryCodeInput: CharArray): VaultOperationResult<VaultSession> =
-    withContext(Dispatchers.Default) {
-      unlockWithRecoveryCode(recoveryCodeInput)
-    }
+    openSessionOrWipe { unlockWithRecoveryCode(recoveryCodeInput) }
 
   fun unlockWithRecoveryCode(recoveryCodeInput: CharArray): VaultOperationResult<VaultSession> {
     val header = when (val res = readAndParseHeader()) {
@@ -808,9 +816,8 @@ class VaultRepository(
         vmk = vmk,
         derivedKeys = derivedKeys,
       )
-      when (val idxRes = loadIndex(session)) {
+      when (loadIndexAndCleanUp(session)) {
         is VaultOperationResult.Success -> {
-          cleanupOrphanFiles(idxRes.value)
           VaultOperationResult.Success(session)
         }
         is VaultOperationResult.Failure -> {
@@ -1033,7 +1040,14 @@ class VaultRepository(
     }
   }
 
-  fun loadIndex(session: VaultSession): VaultOperationResult<VaultIndex> {
+  fun loadIndex(session: VaultSession): VaultOperationResult<VaultIndex> = try {
+    loadIndexOrThrow(session)
+  } catch (_: IllegalStateException) {
+    // The vault locked while this was running.
+    VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+  }
+
+  private fun loadIndexOrThrow(session: VaultSession): VaultOperationResult<VaultIndex> {
     verifySessionMatchesRepository(session)?.let { err ->
       return VaultOperationResult.Failure(err)
     }
@@ -1764,6 +1778,14 @@ class VaultRepository(
     }
   }
 
+  private fun loadIndexAndCleanUp(session: VaultSession): VaultOperationResult<VaultIndex> =
+    // One lock for both steps, so a save that is just finishing can never lose its new file.
+    synchronized(indexLock) {
+      loadIndex(session).also {
+        if (it is VaultOperationResult.Success) cleanupOrphanFiles(it.value)
+      }
+    }
+
   /**
    * Removes leftover `.partial` files and ciphertext files that are not listed in the verified index.
    * Referenced files with wrong lengths are kept so the dashboard can mark them as damaged.
@@ -2271,15 +2293,15 @@ class VaultRepository(
     } catch (_: IllegalArgumentException) {
       return VaultOperationResult.Failure(VaultError.VAULT_FULL)
     }
-    val indexAd = AssociatedDataBuilder.build(
-      AssociatedDataContext(
-        formatVersion = VaultConstants.FORMAT_VERSION,
-        purpose = AdPurpose.INDEX,
-        vaultId = session.copyVaultId(),
-        securityMode = session.securityMode,
-      ),
-    )
     return try {
+      val indexAd = AssociatedDataBuilder.build(
+        AssociatedDataContext(
+          formatVersion = VaultConstants.FORMAT_VERSION,
+          purpose = AdPurpose.INDEX,
+          vaultId = session.copyVaultId(),
+          securityMode = session.securityMode,
+        ),
+      )
       val encrypted = session.useIndexKey { key ->
         engine.encryptSmall(key, encoded, indexAd)
       }
@@ -2291,6 +2313,9 @@ class VaultRepository(
       VaultOperationResult.Success(updated)
     } catch (_: IOException) {
       VaultOperationResult.Failure(VaultError.IO_ERROR)
+    } catch (_: IllegalStateException) {
+      // The vault locked while this was running.
+      VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
     } finally {
       MemoryWipe.zero(encoded)
     }

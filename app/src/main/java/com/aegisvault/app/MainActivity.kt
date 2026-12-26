@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.aegisvault.app.platform.IncomingShareParser
+import com.aegisvault.app.platform.PrivateKeyboardInput
 import com.aegisvault.app.platform.WindowSecurityPolicy
 import com.aegisvault.app.share.ShareGrantStore
 import com.aegisvault.app.ui.theme.AegisVaultTheme
@@ -50,10 +51,12 @@ class MainActivity : ComponentActivity() {
     if (savedInstanceState == null) acceptIncomingShare(intent)
     setContent {
       AegisVaultTheme(darkTheme = true) {
-        AegisVaultApp(
-          windowSecurityState = windowSecurityState,
-          sessionHolder = sessionHolder,
-        )
+        PrivateKeyboardInput {
+          AegisVaultApp(
+            windowSecurityState = windowSecurityState,
+            sessionHolder = sessionHolder,
+          )
+        }
       }
     }
   }

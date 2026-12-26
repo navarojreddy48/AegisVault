@@ -105,6 +105,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -130,6 +131,8 @@ private fun startRouteForSnapshot(snapshot: VaultRegistrySnapshot): String {
     else -> AegisRoute.ROUTE_VAULT_CHOOSER
   }
 }
+
+private const val LOST_LOCK_EVENT_WAIT_MS = 500L
 
 @Composable
 fun AegisVaultApp(
@@ -469,7 +472,11 @@ fun AegisVaultApp(
       (!sessionState.isUnlocked || sessionManager.currentBinding() == null)
     ) {
       // Wait for lockEvents collector if a manual post-lock route is pending.
-      if (sessionHolder.pendingPostLockRoute != null) return@LaunchedEffect
+      // Navigation cancels this wait. If the lock event was lost to a rotation, continue below.
+      if (sessionHolder.pendingPostLockRoute != null) {
+        delay(LOST_LOCK_EVENT_WAIT_MS)
+        sessionHolder.clearPendingPostLockRoute()
+      }
       clearDecryptedState()
       navigateToUnlockOrChooser()
     }

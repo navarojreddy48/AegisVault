@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.aegisvault.app.platform.protectDialogWindow
 import com.aegisvault.app.R
 import com.aegisvault.app.ui.theme.AegisBgBottom
 import com.aegisvault.app.ui.theme.AegisBgTop
@@ -515,4 +516,5 @@ fun GlassListRow(
 
 @Composable
 fun GlassDialogSurfaceModifier(shape: Shape = AegisCardShape): Modifier = Modifier
+  .protectDialogWindow()
   .border(aegisGlassBorderStroke(), shape)

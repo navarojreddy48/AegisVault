@@ -13,6 +13,16 @@ data class WindowSecurityState(
 object WindowSecurityPolicy {
 
   fun apply(activity: Activity): WindowSecurityState {
+    activity.window.decorView.hideContentFromSystemServices()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      // Stops other apps drawing over AegisVault to trick taps or copy what is typed.
+      try {
+        activity.window.setHideOverlayWindows(true)
+      } catch (_: SecurityException) {
+        // The phone refused. Ignore taps made through another app's window instead.
+        activity.window.decorView.filterTouchesWhenObscured = true
+      }
+    }
     val shouldSkip = BuildConfig.DEBUG && isEmulator()
     return if (shouldSkip) {
       WindowSecurityState(

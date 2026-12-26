@@ -379,7 +379,7 @@
     <string name="settings_section_planned">Planned controls</string>
     <string name="settings_section_actions">Session and navigation</string>
     <string name="settings_flag_secure_title">Screen capture protection</string>
-    <string name="settings_flag_secure_active">FLAG_SECURE is enabled on this window.</string>
+    <string name="settings_flag_secure_active">Android blocks screenshots and screen recording of AegisVault.</string>
     <string name="settings_flag_secure_debug_emulator">Skipped in this debug emulator preview build only. Enabled on physical devices and all release builds.</string>
     <string name="settings_network_title">Network permission</string>
     <string name="settings_network_value">No INTERNET permission declared.</string>

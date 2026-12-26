@@ -31,7 +31,11 @@ object InMemoryImageDecoder {
     maxDimensionPx: Int = VaultConstants.MAX_IMAGE_DECODE_DIMENSION_PX,
     applyExif: Boolean = true,
   ): Bitmap? {
-    val bitmap = decodeWithoutOrientation(bytes, maxDimensionPx) ?: return null
+    val bitmap = try {
+      decodeWithoutOrientation(bytes, maxDimensionPx)
+    } catch (_: OutOfMemoryError) {
+      null // A small file can claim a huge picture. Show it as unreadable.
+    } ?: return null
     val matrix = (if (applyExif) exifMatrix(bytes) else null) ?: return bitmap
     return try {
       Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {

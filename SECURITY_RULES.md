@@ -19,3 +19,4 @@ Re-read this file before every code, dependency, resource, or configuration chan
 15. `CAMERA` is used only while the scan screen is open. Pictures come from CameraX's in-memory callback, are never written to storage or the gallery, and are wiped when saved, discarded, or locked.
 16. Content sent by other apps is untrusted. Accept only `content://` addresses that do not belong to this app, limit their number and size, and save only after the user unlocks a vault and confirms.
 17. Image previews are stored only encrypted, are never included in backups, and are removed with their item. Items in Trash stay encrypted and are deleted for good after 30 days.
+18. Every window that can show vault content or accept a passphrase must be hidden from autofill and content capture services and protected from overlays (`WindowSecurityPolicy`, and `protectDialogWindow` for dialogs). `HIDE_OVERLAY_WINDOWS` is used only for this.
