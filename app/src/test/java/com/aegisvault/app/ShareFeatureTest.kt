@@ -639,8 +639,8 @@ class ShareFeatureTest {
     // AndroidX Core automatically declares app-scoped DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION.
     val nonInternalPermissions = permissions - "${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     assertEquals(
-      "Only USE_BIOMETRIC permission may be requested",
-      setOf("android.permission.USE_BIOMETRIC"),
+      "Only the fingerprint and camera permissions may be requested",
+      setOf("android.permission.USE_BIOMETRIC", "android.permission.CAMERA"),
       nonInternalPermissions,
     )
   }

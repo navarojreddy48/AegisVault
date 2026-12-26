@@ -1,5 +1,6 @@
 package com.aegisvault.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,26 +22,35 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,11 +67,14 @@ import com.aegisvault.app.ui.components.AegisBackground
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DamagedItemDialog
 import com.aegisvault.app.ui.components.DeleteItemDialog
+import com.aegisvault.app.ui.components.FolderFilterRow
 import com.aegisvault.app.ui.components.GlassButton
 import com.aegisvault.app.ui.components.GlassCard
 import com.aegisvault.app.ui.components.GlassDialogSurfaceModifier
 import com.aegisvault.app.ui.components.GlassIconTile
 import com.aegisvault.app.ui.components.ImportBatchDialog
+import com.aegisvault.app.ui.components.OrganizerActions
+import com.aegisvault.app.ui.components.OrganizerMessageBanner
 import com.aegisvault.app.ui.components.RenameItemDialog
 import com.aegisvault.app.ui.components.VaultItemRowCard
 import com.aegisvault.app.ui.model.VaultCategory
@@ -72,6 +85,9 @@ import com.aegisvault.app.ui.theme.AegisTypeImage
 import com.aegisvault.app.ui.theme.AegisTypeNote
 import com.aegisvault.app.ui.theme.AegisTypeVideo
 import com.aegisvault.app.ui.viewmodel.DashboardContentState
+import com.aegisvault.app.ui.viewmodel.ItemFilter
+import com.aegisvault.app.ui.viewmodel.OrganizerDialog
+import com.aegisvault.app.ui.viewmodel.OrganizerUiState
 import com.aegisvault.app.ui.viewmodel.VaultDashboardUiState
 import com.aegisvault.app.ui.viewmodel.VaultSortOrder
 import com.aegisvault.app.vault.DashboardVaultItem
@@ -102,11 +118,17 @@ fun CategoryScreen(
   onOpenItem: (DashboardVaultItem) -> Unit,
   onShareItem: (DashboardVaultItem) -> Unit = {},
   onLockVault: () -> Unit,
+  organizer: OrganizerUiState = OrganizerUiState(),
+  organizerActions: OrganizerActions? = null,
+  canMoveToOtherVault: Boolean = false,
 ) {
+  val selection = organizer.selection
+  val selecting = selection.isNotEmpty()
+  BackHandler(enabled = selecting) { organizerActions?.clearSelection() }
   var sortMenuExpanded by remember { mutableStateOf(false) }
   val activeSort = uiState.sortOrderFor(category)
-  val categoryItems = remember(uiState.contentState, uiState.categorySortOrders, uiState.usageTimes, category) {
-    uiState.itemsForCategory(category)
+  val categoryItems = remember(uiState.contentState, uiState.categorySortOrders, uiState.usageTimes, category, organizer.categoryFilter) {
+    uiState.itemsForCategory(category, organizer.categoryFilter)
   }
   val listState = rememberLazyListState(
     initialFirstVisibleItemIndex = initialScrollIndex,
@@ -131,7 +153,14 @@ fun CategoryScreen(
       containerColor = Color.Transparent,
       contentWindowInsets = WindowInsets.safeDrawing,
       topBar = {
-        AegisTopAppBar(
+        if (selecting && organizerActions != null) {
+          SelectionTopBar(
+            selectedItems = categoryItems.filter { it.id in selection },
+            allIds = categoryItems.map { it.id }.toSet(),
+            canMoveToOtherVault = canMoveToOtherVault,
+            actions = organizerActions,
+          )
+        } else AegisTopAppBar(
           title = stringResource(category.labelRes),
           onNavigateBack = onNavigateBack,
           onLockClick = onLockVault,
@@ -186,6 +215,23 @@ fun CategoryScreen(
         )
       },
       floatingActionButton = {
+        if (!selecting) Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+        if (organizerActions != null && (category == VaultCategory.IMAGES || category == VaultCategory.DOCUMENTS)) {
+          SmallFloatingActionButton(
+            onClick = organizerActions::openCamera,
+            shape = CircleShape,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("category_camera_fab"),
+          ) {
+            Icon(Icons.Outlined.CameraAlt, stringResource(R.string.camera_title))
+          }
+        }
         FloatingActionButton(
           onClick = onAddClick,
           shape = CircleShape,
@@ -199,6 +245,7 @@ fun CategoryScreen(
             imageVector = Icons.Outlined.Add,
             contentDescription = fabContentDesc,
           )
+        }
         }
       },
     ) { innerPadding ->
@@ -221,7 +268,7 @@ fun CategoryScreen(
             start = horizontalPadding,
             end = horizontalPadding,
             top = 18.dp,
-            bottom = 96.dp,
+            bottom = 160.dp,
           ),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -260,6 +307,24 @@ fun CategoryScreen(
                     )
                   }
                 }
+              }
+            }
+          }
+
+          if (organizerActions != null) {
+            organizer.message?.let { message ->
+              item(key = "organizer_message") {
+                OrganizerMessageBanner(message, organizerActions::dismissMessage)
+              }
+            }
+            if (!selecting) {
+              item(key = "folder_filters") {
+                FolderFilterRow(
+                  folders = organizer.folders,
+                  filter = organizer.categoryFilter,
+                  onSelect = organizerActions::setCategoryFilter,
+                  onOpenDialog = organizerActions::openDialog,
+                )
               }
             }
           }
@@ -338,7 +403,18 @@ fun CategoryScreen(
             }
 
             is DashboardContentState.Ready -> {
-              if (categoryItems.isEmpty()) {
+              if (categoryItems.isEmpty() && organizer.categoryFilter != ItemFilter.All) {
+                item(key = "category_filter_empty") {
+                  CategoryStatusCard {
+                    Text(
+                      text = stringResource(R.string.filter_empty),
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      textAlign = TextAlign.Center,
+                    )
+                  }
+                }
+              } else if (categoryItems.isEmpty()) {
                 item(key = "category_empty") {
                   val (icon, tint, titleRes, bodyRes) = when (category) {
                     VaultCategory.NOTES -> EmptyMeta(
@@ -392,10 +468,25 @@ fun CategoryScreen(
                   items = categoryItems,
                   key = { _, item -> item.id },
                 ) { _, item ->
+                  if (organizerActions != null) {
+                    LaunchedEffect(item.id, organizerActions) { organizerActions.loadThumbnail(item) }
+                  }
                   VaultItemRowCard(
                     item = item,
+                    thumbnail = organizer.thumbnails[item.id],
+                    selectionMode = selecting,
+                    selected = item.id in selection,
+                    onLongClick = organizerActions?.let { actions -> { actions.toggleSelected(item.id) } },
+                    onFavouriteClick = organizerActions?.let { actions ->
+                      { actions.setFavourite(setOf(item.id), !item.metadata.isFavourite) }
+                    },
+                    onMoveToFolderClick = organizerActions?.let { actions ->
+                      { actions.openDialog(OrganizerDialog.ChooseFolder(setOf(item.id))) }
+                    },
                     onClick = {
-                      if (item.isDamaged) {
+                      if (selecting) {
+                        organizerActions?.toggleSelected(item.id)
+                      } else if (item.isDamaged) {
                         onDamagedItemClick(item)
                       } else {
                         onOpenItem(item)
@@ -452,6 +543,89 @@ fun CategoryScreen(
       onDismiss = onDismissDamagedDialog,
     )
   }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionTopBar(
+  selectedItems: List<DashboardVaultItem>,
+  allIds: Set<String>,
+  canMoveToOtherVault: Boolean,
+  actions: OrganizerActions,
+) {
+  var menuExpanded by remember { mutableStateOf(false) }
+  val ids = selectedItems.map { it.id }.toSet()
+  val allFavourite = selectedItems.isNotEmpty() && selectedItems.all { it.metadata.isFavourite }
+
+  @Composable
+  fun entry(textRes: Int, tag: String, onClick: () -> Unit) {
+    DropdownMenuItem(
+      text = { Text(stringResource(textRes)) },
+      onClick = {
+        menuExpanded = false
+        onClick()
+      },
+      modifier = Modifier.testTag(tag),
+    )
+  }
+
+  TopAppBar(
+    title = {
+      Text(
+        text = stringResource(R.string.selection_count, ids.size),
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.testTag("selection_count"),
+      )
+    },
+    navigationIcon = {
+      IconButton(onClick = actions::clearSelection) {
+        Icon(Icons.Outlined.Close, stringResource(R.string.selection_clear))
+      }
+    },
+    actions = {
+      IconButton(onClick = { actions.select(allIds) }) {
+        Icon(Icons.Outlined.SelectAll, stringResource(R.string.selection_all))
+      }
+      IconButton(
+        onClick = { actions.openDialog(OrganizerDialog.TrashItems(ids)) },
+        modifier = Modifier.testTag("selection_trash"),
+      ) {
+        Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.action_move_to_trash))
+      }
+      Box {
+        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.testTag("selection_menu")) {
+          Icon(Icons.Outlined.MoreVert, stringResource(R.string.selection_more))
+        }
+        DropdownMenu(
+          expanded = menuExpanded,
+          onDismissRequest = { menuExpanded = false },
+          containerColor = AegisDialogSurface,
+        ) {
+          entry(
+            if (allFavourite) R.string.action_remove_favourite else R.string.action_add_favourite,
+            "selection_favourite",
+          ) { actions.setFavourite(ids, !allFavourite) }
+          entry(R.string.action_move_to_folder, "selection_folder") {
+            actions.openDialog(OrganizerDialog.ChooseFolder(ids))
+          }
+          if (canMoveToOtherVault) {
+            entry(R.string.action_move_to_vault, "selection_vault") {
+              actions.openDialog(OrganizerDialog.MoveToVault(ids))
+            }
+          }
+          entry(R.string.action_export_selected, "selection_export") {
+            actions.openDialog(OrganizerDialog.ExportItems(ids))
+          }
+        }
+      }
+    },
+    colors = TopAppBarDefaults.topAppBarColors(
+      containerColor = AegisDialogSurface,
+      titleContentColor = MaterialTheme.colorScheme.onBackground,
+      navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+      actionIconContentColor = MaterialTheme.colorScheme.onBackground,
+    ),
+  )
 }
 
 private data class EmptyMeta(

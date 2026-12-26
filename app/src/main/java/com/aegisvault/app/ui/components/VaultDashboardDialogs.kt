@@ -366,13 +366,16 @@ fun DeleteItemDialog(
     },
     title = {
       Text(
-        text = stringResource(R.string.dashboard_delete_title),
+        text = stringResource(if (item.isDamaged) R.string.dashboard_delete_title else R.string.trash_item_title),
         style = MaterialTheme.typography.titleLarge,
       )
     },
     text = {
       Text(
-        text = stringResource(R.string.dashboard_delete_body, item.metadata.name),
+        text = stringResource(
+          if (item.isDamaged) R.string.dashboard_delete_body else R.string.trash_item_body,
+          item.metadata.name,
+        ),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -389,7 +392,7 @@ fun DeleteItemDialog(
           contentColor = MaterialTheme.colorScheme.onError,
         ),
       ) {
-        Text(text = stringResource(R.string.dashboard_delete_confirm))
+        Text(text = stringResource(if (item.isDamaged) R.string.dashboard_delete_confirm else R.string.action_move_to_trash))
       }
     },
     dismissButton = {

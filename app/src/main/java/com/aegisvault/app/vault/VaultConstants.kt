@@ -9,6 +9,18 @@ object VaultConstants {
   const val OBJECTS_DIR_NAME = "objects"
 
   const val FORMAT_VERSION: Int = 1
+
+  // Version 2 of the index and backup manifest *plaintext* only: adds folders, favourites, Trash.
+  const val EXTENDED_LIST_VERSION: Int = 2
+  const val MAX_FOLDER_COUNT: Int = 500
+  const val MAX_FOLDER_NAME_BYTES: Int = 256
+  const val TRASH_RETENTION_MS: Long = 30L * 24L * 60L * 60L * 1000L
+
+  const val MAX_SHARED_TEXT_CHARS: Int = 500_000
+
+  const val THUMBS_DIR_NAME: String = "thumbs"
+  const val THUMBNAIL_SIZE_PX: Int = 256
+  const val MAX_THUMBNAIL_FILE_BYTES: Int = 256 * 1024
   val HEADER_MAGIC: ByteArray = byteArrayOf(0x41, 0x56, 0x48, 0x44) // "AVHD"
   val INDEX_MAGIC: ByteArray = byteArrayOf(0x41, 0x56, 0x49, 0x58) // "AVIX"
 
@@ -23,7 +35,7 @@ object VaultConstants {
   const val MAX_ITEM_MIME_BYTES: Int = 256
   const val MAX_WRAPPED_DEK_BYTES: Int = 256
 
-  const val MIN_PASSPHRASE_LENGTH: Int = 12
+  const val MIN_PASSPHRASE_LENGTH: Int = 8
   const val PICKER_EXCEPTION_MAX_MS: Long = 2L * 60L * 1000L // 2 minutes max
 
   const val MAX_IMPORT_FILE_BYTES: Long = 50L * 1024L * 1024L // 50 MiB exact

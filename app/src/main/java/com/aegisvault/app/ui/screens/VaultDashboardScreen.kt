@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -38,6 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,11 +59,16 @@ import com.aegisvault.app.ui.components.AegisBackground
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DamagedItemDialog
 import com.aegisvault.app.ui.components.DeleteItemDialog
+import com.aegisvault.app.ui.components.DetailRow
+import com.aegisvault.app.ui.components.FolderFilterRow
 import com.aegisvault.app.ui.components.GlassButton
 import com.aegisvault.app.ui.components.GlassCard
 import com.aegisvault.app.ui.components.GlassIconTile
 import com.aegisvault.app.ui.components.GlassTextField
+import com.aegisvault.app.ui.components.OrganizerActions
+import com.aegisvault.app.ui.components.OrganizerMessageBanner
 import com.aegisvault.app.ui.components.RenameItemDialog
+import com.aegisvault.app.ui.components.SectionCard
 import com.aegisvault.app.ui.components.ShareGrantActiveBanner
 import com.aegisvault.app.ui.components.VaultItemRowCard
 import com.aegisvault.app.ui.components.aegisGlassBorderStroke
@@ -73,6 +81,9 @@ import com.aegisvault.app.ui.theme.AegisTypeImage
 import com.aegisvault.app.ui.theme.AegisTypeNote
 import com.aegisvault.app.ui.theme.AegisTypeVideo
 import com.aegisvault.app.ui.viewmodel.DashboardContentState
+import com.aegisvault.app.ui.viewmodel.ItemFilter
+import com.aegisvault.app.ui.viewmodel.OrganizerDialog
+import com.aegisvault.app.ui.viewmodel.OrganizerUiState
 import com.aegisvault.app.ui.viewmodel.VaultDashboardUiState
 import com.aegisvault.app.vault.ByteSizeFormatter
 import com.aegisvault.app.vault.DashboardVaultItem
@@ -105,11 +116,25 @@ fun VaultDashboardScreen(
   onOpenBackupRecovery: () -> Unit,
   onOpenSettings: () -> Unit,
   onLockVault: () -> Unit,
+  organizer: OrganizerUiState = OrganizerUiState(),
+  organizerActions: OrganizerActions? = null,
 ) {
   val isSearching = uiState.searchQuery.isNotBlank()
-  val searchResults = remember(uiState.contentState, uiState.searchQuery, uiState.usageTimes) {
-    if (isSearching) uiState.searchResults() else emptyList()
+  val isFiltering = !isSearching && organizer.homeFilter != ItemFilter.All
+  val searchResults = remember(
+    uiState.contentState,
+    uiState.searchQuery,
+    uiState.usageTimes,
+    organizer.contentMatchIds,
+    organizer.homeFilter,
+  ) {
+    when {
+      isSearching -> uiState.searchResults(organizer.contentMatchIds)
+      isFiltering -> uiState.itemsForFilter(organizer.homeFilter)
+      else -> emptyList()
+    }
   }
+  BackHandler(enabled = isFiltering) { organizerActions?.setHomeFilter(ItemFilter.All) }
 
   // Pressing Back while searching clears the search and returns to the category tiles.
   BackHandler(enabled = isSearching) {
@@ -400,6 +425,33 @@ fun VaultDashboardScreen(
             )
           }
 
+          if (organizerActions != null) {
+            organizer.message?.let { message ->
+              item(key = "organizer_message") {
+                OrganizerMessageBanner(message, organizerActions::dismissMessage)
+              }
+            }
+            if (!isSearching) {
+              item(key = "folder_filters") {
+                FolderFilterRow(
+                  folders = organizer.folders,
+                  filter = organizer.homeFilter,
+                  onSelect = organizerActions::setHomeFilter,
+                  onOpenDialog = organizerActions::openDialog,
+                )
+              }
+            }
+            if (isSearching && organizer.isSearchingNotes) {
+              item(key = "searching_notes") {
+                Text(
+                  text = stringResource(R.string.search_notes_running),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+
           // 4. Category tiles OR search results
           when (uiState.contentState) {
             DashboardContentState.Loading -> {
@@ -451,8 +503,21 @@ fun VaultDashboardScreen(
             }
 
             is DashboardContentState.Ready -> {
-              if (isSearching) {
-                if (searchResults.isEmpty()) {
+              if (isSearching || isFiltering) {
+                if (searchResults.isEmpty() && isFiltering) {
+                  item(key = "filter_empty") {
+                    DashboardStatusCard {
+                      Text(
+                        text = stringResource(R.string.filter_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                      )
+                    }
+                  }
+                } else if (searchResults.isEmpty() && organizer.isSearchingNotes) {
+                  // The "Searching inside notes" line is shown above until the search ends.
+                } else if (searchResults.isEmpty()) {
                   item(key = "search_empty") {
                     DashboardStatusCard {
                       GlassIconTile(
@@ -480,8 +545,18 @@ fun VaultDashboardScreen(
                     items = searchResults,
                     key = { _, item -> item.id },
                   ) { _, item ->
+                    if (organizerActions != null) {
+                      LaunchedEffect(item.id, organizerActions) { organizerActions.loadThumbnail(item) }
+                    }
                     VaultItemRowCard(
                       item = item,
+                      thumbnail = organizer.thumbnails[item.id],
+                      onFavouriteClick = organizerActions?.let { actions ->
+                        { actions.setFavourite(setOf(item.id), !item.metadata.isFavourite) }
+                      },
+                      onMoveToFolderClick = organizerActions?.let { actions ->
+                        { actions.openDialog(OrganizerDialog.ChooseFolder(setOf(item.id))) }
+                      },
                       onClick = {
                         if (item.isDamaged) {
                           onDamagedItemClick(item)
@@ -529,6 +604,23 @@ fun VaultDashboardScreen(
                           }
                         }
                       }
+                    }
+                  }
+                }
+                if (organizerActions != null) {
+                  item(key = "trash_row") {
+                    SectionCard {
+                      DetailRow(
+                        icon = Icons.Outlined.DeleteOutline,
+                        title = stringResource(R.string.trash_title),
+                        subtitle = if (organizer.trash.isEmpty()) {
+                          stringResource(R.string.trash_empty_body)
+                        } else {
+                          pluralStringResource(R.plurals.trash_count, organizer.trash.size, organizer.trash.size)
+                        },
+                        onClick = organizerActions::openTrash,
+                        testTag = "dashboard_open_trash",
+                      )
                     }
                   }
                 }

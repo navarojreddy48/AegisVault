@@ -104,6 +104,7 @@ fun SecuritySettingsScreen(
   onAddAnotherVaultClick: () -> Unit = {},
   onOpenDebugSelfTest: () -> Unit = {},
   onLockVault: () -> Unit,
+  fortressControls: (@Composable () -> Unit)? = null,
 ) {
   val topTitle = stringResource(R.string.action_settings_screen)
   AegisBackground {
@@ -308,6 +309,8 @@ fun SecuritySettingsScreen(
               )
             }
           }
+
+          fortressControls?.invoke()
 
           uiState.biometricStatusRes?.let { statusRes ->
             Text(

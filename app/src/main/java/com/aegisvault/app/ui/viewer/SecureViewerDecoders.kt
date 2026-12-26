@@ -2,13 +2,16 @@ package com.aegisvault.app.ui.viewer
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import com.aegisvault.app.vault.VaultConstants
+import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.FileDescriptor
 import java.io.IOException
@@ -26,7 +29,44 @@ object InMemoryImageDecoder {
   fun decodeSampled(
     bytes: ByteArray,
     maxDimensionPx: Int = VaultConstants.MAX_IMAGE_DECODE_DIMENSION_PX,
+    applyExif: Boolean = true,
   ): Bitmap? {
+    val bitmap = decodeWithoutOrientation(bytes, maxDimensionPx) ?: return null
+    val matrix = (if (applyExif) exifMatrix(bytes) else null) ?: return bitmap
+    return try {
+      Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+        if (it !== bitmap) bitmap.recycle()
+      }
+    } catch (_: OutOfMemoryError) {
+      bitmap
+    }
+  }
+
+  /** Phone cameras often store photos sideways and note the turn in EXIF. */
+  private fun exifMatrix(bytes: ByteArray): Matrix? {
+    val isJpeg = bytes.size > 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+    if (!isJpeg) return null
+    val orientation = try {
+      ExifInterface(ByteArrayInputStream(bytes))
+        .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (_: Exception) {
+      return null
+    }
+    return Matrix().apply {
+      when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+        ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(270f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+        else -> return null
+      }
+    }
+  }
+
+  private fun decodeWithoutOrientation(bytes: ByteArray, maxDimensionPx: Int): Bitmap? {
     if (bytes.isEmpty()) return null
     val bounds = BitmapFactory.Options().apply {
       inJustDecodeBounds = true

@@ -33,9 +33,35 @@ class VaultItemMetadata(
   val createdAtEpochMs: Long,
   val updatedAtEpochMs: Long,
   val ciphertextLengthBytes: Long,
+  val folder: String = "",
+  val isFavourite: Boolean = false,
+  val trashedAtEpochMs: Long = 0L,
 ) {
   val objectId: ByteArray = objectId.copyOf()
   val wrappedDek: ByteArray = wrappedDek.copyOf()
+  val isTrashed: Boolean get() = trashedAtEpochMs > 0L
+
+  /** Copies this entry with new list fields. The object, its key, and its content are unchanged. */
+  fun withDetails(
+    name: String = this.name,
+    updatedAtEpochMs: Long = this.updatedAtEpochMs,
+    folder: String = this.folder,
+    isFavourite: Boolean = this.isFavourite,
+    trashedAtEpochMs: Long = this.trashedAtEpochMs,
+  ): VaultItemMetadata = VaultItemMetadata(
+    objectId = objectId,
+    wrappedDek = wrappedDek,
+    name = name,
+    type = type,
+    mimeType = mimeType,
+    plaintextSizeBytes = plaintextSizeBytes,
+    createdAtEpochMs = createdAtEpochMs,
+    updatedAtEpochMs = updatedAtEpochMs,
+    ciphertextLengthBytes = ciphertextLengthBytes,
+    folder = folder,
+    isFavourite = isFavourite,
+    trashedAtEpochMs = trashedAtEpochMs,
+  )
 
   fun objectFileName(): String {
     val sb = StringBuilder(objectId.size * 2)
@@ -55,16 +81,20 @@ class VaultItemMetadata(
 data class VaultIndex(
   val revision: Long,
   val items: List<VaultItemMetadata>,
+  val folders: List<String> = emptyList(),
 ) {
   fun encode(): ByteArray {
     if (revision < 0L || items.size > VaultConstants.MAX_ITEM_COUNT) {
       throw IllegalArgumentException("Invalid vault index metadata.")
     }
+    val extended = VaultItemExtrasCodec.needsExtendedFormat(folders, items)
+    val folderSet = folders.toHashSet()
     val baos = ByteArrayOutputStream()
     DataOutputStream(baos).use { out ->
       out.write(VaultConstants.INDEX_MAGIC)
-      out.writeInt(VaultConstants.FORMAT_VERSION)
+      out.writeInt(if (extended) VaultConstants.EXTENDED_LIST_VERSION else VaultConstants.FORMAT_VERSION)
       out.writeLong(revision)
+      if (extended) VaultItemExtrasCodec.writeFolders(out, folders)
       out.writeInt(items.size)
       for (item in items) {
         val nameBytes = item.name.toByteArray(Charsets.UTF_8)
@@ -91,6 +121,7 @@ data class VaultIndex(
         out.writeLong(item.createdAtEpochMs)
         out.writeLong(item.updatedAtEpochMs)
         out.writeLong(item.ciphertextLengthBytes)
+        if (extended) VaultItemExtrasCodec.writeExtras(out, item, folderSet)
       }
     }
     return baos.toByteArray()
@@ -110,13 +141,20 @@ data class VaultIndex(
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
           val version = input.readInt()
-          if (version != VaultConstants.FORMAT_VERSION) {
+          if (version != VaultConstants.FORMAT_VERSION && version != VaultConstants.EXTENDED_LIST_VERSION) {
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
           val revision = input.readLong()
           if (revision < 0L) {
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
+          val folders = if (version == VaultConstants.EXTENDED_LIST_VERSION) {
+            VaultItemExtrasCodec.readFolders(input)
+              ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          } else {
+            emptyList()
+          }
+          val folderSet = folders.toHashSet()
           val itemCount = input.readInt()
           if (itemCount < 0 || itemCount > VaultConstants.MAX_ITEM_COUNT) {
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
@@ -176,6 +214,12 @@ data class VaultIndex(
               return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
             }
 
+            val extras = if (version == VaultConstants.EXTENDED_LIST_VERSION) {
+              VaultItemExtrasCodec.readExtras(input, folderSet)
+                ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+            } else {
+              null
+            }
             val item = VaultItemMetadata(
               objectId = objectId,
               wrappedDek = wrappedDek,
@@ -186,6 +230,9 @@ data class VaultIndex(
               createdAtEpochMs = createdAt,
               updatedAtEpochMs = updatedAt,
               ciphertextLengthBytes = ciphertextLen,
+              folder = extras?.folder.orEmpty(),
+              isFavourite = extras?.isFavourite ?: false,
+              trashedAtEpochMs = extras?.trashedAtEpochMs ?: 0L,
             )
             if (!seenIds.add(item.objectFileName())) {
               return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
@@ -196,7 +243,7 @@ data class VaultIndex(
           if (stream.available() != 0) {
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
-          CryptoResult.Success(VaultIndex(revision = revision, items = items))
+          CryptoResult.Success(VaultIndex(revision = revision, items = items, folders = folders))
         }
       } catch (_: EOFException) {
         CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)

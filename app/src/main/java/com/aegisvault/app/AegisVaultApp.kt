@@ -38,6 +38,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.aegisvault.app.crypto.PinVerifier
 import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.debug.ROUTE_DEBUG_SELF_TEST
 import com.aegisvault.app.debug.registerDebugDestinations
@@ -45,10 +46,17 @@ import com.aegisvault.app.navigation.AegisRoute
 import com.aegisvault.app.platform.WindowSecurityState
 import com.aegisvault.app.share.ShareGrantStore
 import com.aegisvault.app.share.ShareIntentLauncher
+import com.aegisvault.app.ui.components.HiddenFortressSection
+import com.aegisvault.app.ui.components.ImportBatchDialog
+import com.aegisvault.app.ui.components.IncomingShareDialog
+import com.aegisvault.app.ui.components.OrganizerActions
+import com.aegisvault.app.ui.components.OrganizerDialogCallbacks
+import com.aegisvault.app.ui.components.OrganizerDialogsHost
 import com.aegisvault.app.ui.components.ShareDialogsHost
 import com.aegisvault.app.ui.model.VaultCategory
 import com.aegisvault.app.ui.screens.AddVaultChoiceScreen
 import com.aegisvault.app.ui.screens.BackupRecoveryScreen
+import com.aegisvault.app.ui.screens.CameraScreen
 import com.aegisvault.app.ui.screens.CategoryScreen
 import com.aegisvault.app.ui.screens.CreateVaultScreen
 import com.aegisvault.app.ui.screens.ItemViewerScreen
@@ -56,22 +64,31 @@ import com.aegisvault.app.ui.screens.NoteEditorScreen
 import com.aegisvault.app.ui.screens.PassphraseUpdateScreen
 import com.aegisvault.app.ui.screens.RestoreVaultScreen
 import com.aegisvault.app.ui.screens.SecuritySettingsScreen
+import com.aegisvault.app.ui.screens.TrashScreen
 import com.aegisvault.app.ui.screens.UnlockScreen
 import com.aegisvault.app.ui.screens.VaultChooserScreen
 import com.aegisvault.app.ui.screens.VaultDashboardScreen
 import com.aegisvault.app.ui.screens.WelcomeScreen
 import com.aegisvault.app.ui.viewmodel.BackupRecoveryViewModel
+import com.aegisvault.app.ui.viewmodel.CameraCaptureViewModel
 import com.aegisvault.app.ui.viewmodel.CreateVaultError
 import com.aegisvault.app.ui.viewmodel.CreateVaultViewModel
+import com.aegisvault.app.ui.viewmodel.ItemFilter
 import com.aegisvault.app.ui.viewmodel.ItemViewerViewModel
 import com.aegisvault.app.ui.viewmodel.NoteEditorViewModel
+import com.aegisvault.app.ui.viewmodel.OrganizerDialog
+import com.aegisvault.app.ui.viewmodel.OrganizerMessage
+import com.aegisvault.app.ui.viewmodel.OrganizerViewModel
 import com.aegisvault.app.ui.viewmodel.PassphraseUpdateViewModel
 import com.aegisvault.app.ui.viewmodel.RestoreVaultViewModel
 import com.aegisvault.app.ui.viewmodel.SecuritySettingsViewModel
 import com.aegisvault.app.ui.viewmodel.ShareFlowViewModel
+import com.aegisvault.app.ui.viewmodel.UnlockMode
 import com.aegisvault.app.ui.viewmodel.UnlockViewModel
 import com.aegisvault.app.ui.viewmodel.VaultDashboardViewModel
 import com.aegisvault.app.ui.viewmodel.WelcomeViewModel
+import com.aegisvault.app.vault.DashboardVaultItem
+import com.aegisvault.app.vault.SessionBinding
 import com.aegisvault.app.vault.SystemPickerKind
 import com.aegisvault.app.vault.VaultBackupManager
 import com.aegisvault.app.vault.VaultConstants
@@ -82,6 +99,7 @@ import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
 import com.aegisvault.app.vault.VaultSlot
 import com.aegisvault.app.vault.VaultSlotInfo
+import java.nio.CharBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -157,6 +175,10 @@ fun AegisVaultApp(
   val backupRecoveryViewModel: BackupRecoveryViewModel = viewModel()
   val securitySettingsViewModel: SecuritySettingsViewModel = viewModel()
   val shareFlowViewModel: ShareFlowViewModel = viewModel()
+  val organizerViewModel: OrganizerViewModel = viewModel()
+  val cameraViewModel: CameraCaptureViewModel = viewModel()
+  val organizerState by organizerViewModel.uiState.collectAsStateWithLifecycle()
+  val incomingShare by sessionHolder.incomingShare.collectAsStateWithLifecycle()
   val sessionState by sessionManager.state.collectAsStateWithLifecycle()
   val shareGrantActive by ShareGrantStore.isGrantActive.collectAsStateWithLifecycle()
   val shareUiState by shareFlowViewModel.uiState.collectAsStateWithLifecycle()
@@ -193,6 +215,8 @@ fun AegisVaultApp(
     securitySettingsViewModel.clearSecrets()
     backupRecoveryViewModel.clearOnLock()
     shareFlowViewModel.clearOnLock()
+    organizerViewModel.clearOnLock()
+    cameraViewModel.clearAll()
     dashboardViewModel.resetTransientState()
     itemViewerViewModel.clearAll()
     noteEditorViewModel.clearAll()
@@ -456,6 +480,7 @@ fun AegisVaultApp(
     sessionManager.backgroundEvents.collect {
       sessionHolder.clearPendingPostLockRoute()
       itemViewerViewModel.clearExportPassphraseInput()
+      organizerViewModel.clearTypedPassphrase()
       noteEditorViewModel.clearExportPassphraseInput()
       backupRecoveryViewModel.clearTypedSecrets()
       securitySettingsViewModel.clearSecrets()
@@ -469,6 +494,8 @@ fun AegisVaultApp(
       clearDecryptedState()
       val wasManualLock = sessionManager.consumeLastLockWasManualForNavigation()
       val intendedRoute = sessionHolder.consumePendingPostLockRoute()
+      // Only switching vaults on purpose keeps a hidden Fortress visible.
+      if (!wasManualLock || intendedRoute == null) sessionHolder.concealFortress()
       if (wasManualLock && intendedRoute != null) {
         navController.navigate(intendedRoute) {
           popUpTo(navController.graph.id) { inclusive = true }
@@ -492,6 +519,75 @@ fun AegisVaultApp(
       } else {
         navigateToUnlockOrChooser()
       }
+    }
+  }
+
+  // A hidden Fortress was on screen while the app went to the background: leave the vault list.
+  LaunchedEffect(registrySnapshot, currentRoute) {
+    if (currentRoute == AegisRoute.ROUTE_VAULT_CHOOSER && sessionHolder.isFortressConcealed()) {
+      navigateToUnlockOrChooser()
+    }
+  }
+
+  // ---- Trash, folders, selection, export, and moving between vaults ----
+
+  fun reloadItems() {
+    sessionManager.currentBinding()?.let { dashboardViewModel.loadItems(it.repository, it.session) }
+  }
+
+  fun withBinding(block: (SessionBinding) -> Unit) {
+    val binding = sessionManager.currentBinding() ?: return
+    if (!binding.session.isActive) return
+    sessionManager.recordUserInteraction()
+    block(binding)
+  }
+
+  val otherVault = registrySnapshot.validVaults.firstOrNull {
+    sessionState.isUnlocked && it.slot.dirName != sessionState.activeVaultSlotId
+  }
+  val otherVaultLabel = otherVault?.let { vaultLabelForMode(it.securityMode) }
+
+  val exportFolderLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocumentTree(),
+  ) { uri ->
+    val picked = sessionManager.endSystemFilePickerExceptionWithContext()
+    val current = sessionManager.currentBinding()
+    if (uri != null && picked.stillMatchesActiveSession && current != null && current.session === picked.session) {
+      organizerViewModel.exportToFolder(
+        binding = current,
+        treeUri = uri,
+        resolver = context.contentResolver,
+        onProgress = sessionManager::recordUserInteraction,
+      )
+    } else {
+      organizerViewModel.cancelAuthorizedExport()
+    }
+  }
+
+  val organizerActions = remember(organizerViewModel, sessionManager) {
+    object : OrganizerActions {
+      override fun setHomeFilter(filter: ItemFilter) = organizerViewModel.setHomeFilter(filter)
+      override fun setCategoryFilter(filter: ItemFilter) = organizerViewModel.setCategoryFilter(filter)
+      override fun toggleSelected(id: String) = organizerViewModel.toggleSelected(id)
+      override fun select(ids: Set<String>) = organizerViewModel.select(ids)
+      override fun clearSelection() = organizerViewModel.clearSelection()
+      override fun openDialog(dialog: OrganizerDialog) = organizerViewModel.openDialog(dialog)
+      override fun dismissMessage() = organizerViewModel.dismissMessage()
+      override fun setFavourite(ids: Set<String>, favourite: Boolean) =
+        withBinding { organizerViewModel.setFavourite(it, ids, favourite, ::reloadItems) }
+      override fun openTrash() = navController.navigate(AegisRoute.ROUTE_TRASH) { launchSingleTop = true }
+      override fun openCamera() = navController.navigate(AegisRoute.ROUTE_CAMERA) { launchSingleTop = true }
+      override suspend fun loadThumbnail(item: DashboardVaultItem) {
+        val binding = sessionManager.currentBinding() ?: return
+        organizerViewModel.loadThumbnail(binding, item)
+      }
+    }
+  }
+
+  val activeSession = sessionManager.currentBinding()?.session
+  LaunchedEffect(activeSession, sessionState.isUnlocked, sessionState.requireNewPassphrase) {
+    if (sessionState.isUnlocked && !sessionState.requireNewPassphrase) {
+      withBinding { organizerViewModel.refresh(it, purgeTrash = true, onPurged = ::reloadItems) }
     }
   }
 
@@ -818,7 +914,21 @@ fun AegisVaultApp(
         onSwitchMode = unlockViewModel::switchMode,
         onUnlockClick = {
           val repo = unlockRepository ?: return@UnlockScreen
-          unlockViewModel.unlock(repo, sessionManager) { _, requireNewPassphrase ->
+          unlockViewModel.unlock(
+            repository = repo,
+            sessionManager = sessionManager,
+            revealFortress = { mode, chars ->
+              // Looks like any other attempt until it matches. It opens nothing: Fortress still
+              // needs its own passphrase afterwards.
+              val matches = if (mode == UnlockMode.PASSPHRASE) {
+                PinVerifier.isPinFormat(CharBuffer.wrap(chars)) && sessionHolder.fortressPinMatches(chars)
+              } else {
+                sessionHolder.fortressRecoveryCodeMatches(chars)
+              }
+              if (matches) sessionHolder.revealFortress()
+              matches
+            },
+          ) { _, requireNewPassphrase ->
             if (requireNewPassphrase) {
               navController.navigate(AegisRoute.ROUTE_RECOVERY_NEW_PASSPHRASE) {
                 popUpTo(navController.graph.id) { inclusive = true }
@@ -966,12 +1076,18 @@ fun AegisVaultApp(
           startShareFlow(item.metadata, current.repository, current.session)
         },
         onSearchQueryChange = { value ->
-          sessionManager.recordUserInteraction()
           dashboardViewModel.updateSearchQuery(value)
+          withBinding { organizerViewModel.searchNotes(it, value) }
         },
-        onClearSearch = dashboardViewModel::clearSearchQuery,
+        onClearSearch = {
+          dashboardViewModel.clearSearchQuery()
+          withBinding { organizerViewModel.searchNotes(it, "") }
+        },
+        organizer = organizerState,
+        organizerActions = organizerActions,
         onOpenCategory = { category ->
           sessionManager.recordUserInteraction()
+          organizerViewModel.setCategoryFilter(ItemFilter.All)
           navController.navigate(AegisRoute.categoryRoute(category)) { launchSingleTop = true }
         },
         onRetryLoad = {
@@ -1018,6 +1134,14 @@ fun AegisVaultApp(
         },
         onLockVault = { lockVault() },
       )
+      // Files saved with "Share to AegisVault" are imported from the home screen.
+      uiState.importBatch?.let { batch ->
+        ImportBatchDialog(
+          batch = batch,
+          onCancel = dashboardViewModel::cancelImport,
+          onDismiss = dashboardViewModel::dismissImportSummary,
+        )
+      }
     }
 
     composable(
@@ -1094,12 +1218,18 @@ fun AegisVaultApp(
       CategoryScreen(
         category = category,
         uiState = uiState,
+        organizer = organizerState,
+        organizerActions = organizerActions,
+        canMoveToOtherVault = otherVault != null,
         initialScrollIndex = initialScrollIndex,
         initialScrollOffset = initialScrollOffset,
         onSaveScrollPosition = { index, offset ->
           dashboardViewModel.saveScrollPosition(category.name, index, offset)
         },
-        onNavigateBack = { navController.popBackStack() },
+        onNavigateBack = {
+          organizerViewModel.clearSelection()
+          navController.popBackStack()
+        },
         onSelectSortOrder = { order ->
           sessionManager.recordUserInteraction()
           dashboardViewModel.selectSortOrder(category, order)
@@ -1156,6 +1286,52 @@ fun AegisVaultApp(
           if (item.isDamaged) return@CategoryScreen
           val current = sessionManager.currentBinding() ?: return@CategoryScreen
           startShareFlow(item.metadata, current.repository, current.session)
+        },
+        onLockVault = { lockVault() },
+      )
+    }
+
+    composable(AegisRoute.ROUTE_TRASH) {
+      if (!sessionState.isUnlocked || sessionManager.currentBinding() == null) return@composable
+      LaunchedEffect(Unit) { withBinding { organizerViewModel.refresh(it) } }
+      TrashScreen(
+        state = organizerState,
+        nowEpochMs = remember(organizerState.trash) { System.currentTimeMillis() },
+        onNavigateBack = { navController.popBackStack() },
+        onLockVault = { lockVault() },
+        onRestore = { id -> withBinding { organizerViewModel.restoreFromTrash(it, setOf(id), ::reloadItems) } },
+        onOpenDialog = organizerViewModel::openDialog,
+        onDismissMessage = organizerViewModel::dismissMessage,
+      )
+    }
+
+    composable(AegisRoute.ROUTE_CAMERA) {
+      if (!sessionState.isUnlocked || sessionManager.currentBinding() == null) return@composable
+      val cameraState by cameraViewModel.uiState.collectAsStateWithLifecycle()
+      CameraScreen(
+        uiState = cameraState,
+        onCaptureStarted = {
+          sessionManager.recordUserInteraction()
+          cameraViewModel.onCaptureStarted()
+          cameraViewModel.currentEpoch()
+        },
+        onCaptured = cameraViewModel::onCaptured,
+        onCaptureFailed = cameraViewModel::onCaptureFailed,
+        onRemovePage = cameraViewModel::removePage,
+        onSave = { asPdf ->
+          withBinding { binding ->
+            cameraViewModel.save(binding, asPdf) { count ->
+              organizerViewModel.showMessage(
+                OrganizerMessage(if (asPdf) R.string.camera_saved_pdf else R.string.camera_saved_photos, listOf(count)),
+              )
+              reloadItems()
+              if (navController.currentDestination?.route == AegisRoute.ROUTE_CAMERA) navController.popBackStack()
+            }
+          }
+        },
+        onNavigateBack = {
+          cameraViewModel.clearAll()
+          navController.popBackStack()
         },
         onLockVault = { lockVault() },
       )
@@ -1623,6 +1799,26 @@ fun AegisVaultApp(
           }
         },
         onLockVault = { lockVault() },
+        fortressControls = if (binding.session.securityMode == SecurityMode.HARDWARE_BOUND) {
+          {
+            val hidden by sessionHolder.isFortressHidingEnabled.collectAsStateWithLifecycle()
+            HiddenFortressSection(
+              isHidden = hidden,
+              canHide = registrySnapshot.hasStandardVault(),
+              onUserInput = sessionManager::recordUserInteraction,
+              onSetPin = { pin, onResult ->
+                appScope.launch {
+                  val chars = pin?.toCharArray()
+                  val saved = withContext(Dispatchers.Default) { sessionHolder.setFortressHiding(chars) }
+                  chars?.fill('\u0000')
+                  onResult(saved)
+                }
+              },
+            )
+          }
+        } else {
+          null
+        },
       )
     }
 
@@ -1631,6 +1827,92 @@ fun AegisVaultApp(
       onLockVault = { lockVault() },
       canRenderProtectedContent = { sessionState.isUnlocked && sessionManager.currentBinding() != null },
     )
+  }
+
+  if (sessionState.isUnlocked) {
+    OrganizerDialogsHost(
+      state = organizerState,
+      vaultLabel = vaultLabelForMode(sessionState.activeVaultSecurityMode),
+      otherVaultLabel = otherVaultLabel,
+      callbacks = OrganizerDialogCallbacks(
+        onDismiss = organizerViewModel::dismissDialog,
+        onInput = { value ->
+          sessionManager.recordUserInteraction()
+          organizerViewModel.updateInput(value)
+        },
+        onToggleVisible = organizerViewModel::toggleShowPassphrase,
+        onOpenDialog = organizerViewModel::openDialog,
+        onCreateFolder = { ids -> withBinding { organizerViewModel.createFolder(it, ids, ::reloadItems) } },
+        onRenameFolder = { name -> withBinding { organizerViewModel.renameFolder(it, name, ::reloadItems) } },
+        onDeleteFolder = { name -> withBinding { organizerViewModel.deleteFolder(it, name, ::reloadItems) } },
+        onMoveToFolder = { ids, folder ->
+          withBinding { organizerViewModel.moveToFolder(it, ids, folder, ::reloadItems) }
+        },
+        onTrash = { ids -> withBinding { organizerViewModel.moveToTrash(it, ids, ::reloadItems) } },
+        onDeleteForever = { ids -> withBinding { organizerViewModel.deleteForever(it, ids, ::reloadItems) } },
+        onEmptyTrash = { withBinding { organizerViewModel.emptyTrash(it, ::reloadItems) } },
+        onMoveToVault = { ids ->
+          if (otherVault != null && otherVaultLabel != null) {
+            withBinding { binding ->
+              organizerViewModel.moveToVault(
+                binding = binding,
+                ids = ids,
+                target = vaultRegistry.repositoryFor(otherVault.slot),
+                targetTracker = sessionHolder.backoffTrackerFor(otherVault.slot),
+                targetLabel = otherVaultLabel,
+                onProgress = sessionManager::recordUserInteraction,
+                onChanged = ::reloadItems,
+              )
+            }
+          }
+        },
+        onExport = { ids ->
+          withBinding { binding ->
+            val slot = VaultSlot.fromDirName(binding.repository.slotId) ?: return@withBinding
+            organizerViewModel.authorizeExport(binding, ids, sessionHolder.backoffTrackerFor(slot)) {
+              sessionManager.beginSystemFilePickerException(
+                pickerKind = SystemPickerKind.EXPORT,
+                session = binding.session,
+                repository = binding.repository,
+              )
+              try {
+                exportFolderLauncher.launch(null)
+              } catch (_: ActivityNotFoundException) {
+                sessionManager.endSystemFilePickerExceptionWithContext()
+                organizerViewModel.cancelAuthorizedExport()
+                dashboardViewModel.showPickerUnavailableError()
+              }
+            }
+          }
+        },
+      ),
+    )
+  }
+
+  incomingShare?.let { share ->
+    val mode = sessionState.activeVaultSecurityMode
+    if (sessionState.isUnlocked && !sessionState.requireNewPassphrase && mode != null) {
+      IncomingShareDialog(
+        share = share,
+        vaultLabel = vaultLabelForMode(mode),
+        onDismiss = sessionHolder::clearIncomingShare,
+        onSave = {
+          withBinding { binding ->
+            sessionHolder.clearIncomingShare()
+            if (share.text != null) {
+              organizerViewModel.saveSharedText(binding, share.title.orEmpty(), share.text, ::reloadItems)
+            } else {
+              dashboardViewModel.startImport(
+                uris = share.uris,
+                contentResolver = context.contentResolver,
+                vaultRepository = binding.repository,
+                session = binding.session,
+              )
+            }
+          }
+        },
+      )
+    }
   }
 
   ShareDialogsHost(

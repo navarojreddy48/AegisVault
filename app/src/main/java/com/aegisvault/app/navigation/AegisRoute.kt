@@ -17,6 +17,8 @@ sealed class AegisRoute(val route: String) {
   data object RecoveryNewPassphrase : AegisRoute(ROUTE_RECOVERY_NEW_PASSPHRASE)
   data object ChangePassphrase : AegisRoute(ROUTE_CHANGE_PASSPHRASE)
   data object RestoreVault : AegisRoute(ROUTE_RESTORE_VAULT)
+  data object Trash : AegisRoute(ROUTE_TRASH)
+  data object Camera : AegisRoute(ROUTE_CAMERA)
 
   companion object {
     const val ROUTE_WELCOME = "welcome"
@@ -34,6 +36,8 @@ sealed class AegisRoute(val route: String) {
     const val ROUTE_RECOVERY_NEW_PASSPHRASE = "recovery_new_passphrase"
     const val ROUTE_CHANGE_PASSPHRASE = "change_passphrase"
     const val ROUTE_RESTORE_VAULT = "restore_vault"
+    const val ROUTE_TRASH = "trash"
+    const val ROUTE_CAMERA = "camera"
 
     fun categoryRoute(category: VaultCategory): String = "category/${category.name}"
 

@@ -853,6 +853,7 @@ class UnlockViewModel : ViewModel() {
   fun unlock(
     repository: VaultRepository,
     sessionManager: com.aegisvault.app.vault.VaultSessionManager? = null,
+    revealFortress: ((UnlockMode, CharArray) -> Boolean)? = null,
     onUnlocked: (VaultSession, Boolean) -> Unit,
   ) {
     val state = _uiState.value
@@ -871,6 +872,11 @@ class UnlockViewModel : ViewModel() {
 
     viewModelScope.launch {
       try {
+        if (revealFortress != null && withContext(Dispatchers.Default) { revealFortress(state.mode, chars) }) {
+          clearInput()
+          _uiState.update { it.copy(isWorking = false) }
+          return@launch
+        }
         val result = if (state.mode == UnlockMode.PASSPHRASE) {
           repository.unlockWithPassphraseAsync(chars)
         } else {

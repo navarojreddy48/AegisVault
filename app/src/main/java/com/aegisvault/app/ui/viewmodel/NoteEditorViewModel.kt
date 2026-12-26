@@ -13,6 +13,7 @@ import com.aegisvault.app.vault.VaultItemMetadata
 import com.aegisvault.app.vault.VaultOperationResult
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
+import com.aegisvault.app.vault.moveToTrash
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -849,7 +850,7 @@ class NoteEditorViewModel(
     cancelAutosaveTimers()
     _uiState.update { it.copy(showEmptyExistingNoteDialog = false, isSaving = true) }
     viewModelScope.launch {
-      when (repository.deleteItemAsync(session, itemId)) {
+      when (withContext(Dispatchers.IO) { repository.moveToTrash(session, setOf(itemId)) }) {
         is VaultOperationResult.Success -> {
           clearAll()
           onLeave()

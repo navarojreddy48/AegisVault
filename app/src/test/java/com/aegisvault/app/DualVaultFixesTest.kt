@@ -53,6 +53,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import androidx.compose.ui.test.performTextClearance
+import org.junit.Assert.assertNull
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -490,13 +492,65 @@ class DualVaultFixesTest {
   @Test
   fun suggestedBackupFileNameIncludesVaultType() {
     assertEquals(
-      "aegisvault-everyday-backup-2026-12-24.aegisbackup",
+      "aegisvault-blackbox-backup-2026-12-24.aegisbackup",
       VaultBackupManager.suggestedBackupFileName(SecurityMode.STANDARD, "2026-12-24"),
     )
     assertEquals(
       "aegisvault-fortress-backup-2026-12-24.aegisbackup",
       VaultBackupManager.suggestedBackupFileName(SecurityMode.HARDWARE_BOUND, "2026-12-24"),
     )
+  }
+
+  @Test
+  fun hiddenFortressAppearsOnlyAfterItsCodeAndHidesAgainInTheBackground() {
+    val registry = VaultRegistry(app.filesDir, engine, bioDeleter, RecordingFortressKeyProvider())
+    createVault(registry, VaultSlot.SLOT_1, "blackbox-hidden-pass-1", SecurityMode.STANDARD).lock()
+    createVault(registry, VaultSlot.SLOT_2, "fortress-hidden-pass-2", SecurityMode.HARDWARE_BOUND).lock()
+    val hidden = com.aegisvault.app.vault.HiddenFortressStore(app.filesDir)
+    hidden.enable("4821".toCharArray())
+    try {
+      val holder = VaultSessionHolder(app)
+      waitForRegistryLoaded(holder)
+      assertEquals(listOf(VaultSlot.SLOT_1), holder.registrySnapshot.value.existingVaults.map { it.slot })
+      assertFalse(holder.registrySnapshot.value.canAddAnotherVault)
+
+      composeTestRule.setContent {
+        AegisVaultTheme {
+          AegisVaultApp(
+            windowSecurityState = WindowSecurityState(flagSecureApplied = true, skippedForDebugEmulator = false),
+            sessionHolder = holder,
+          )
+        }
+      }
+      fun submit(text: String) {
+        composeTestRule.onNodeWithTag("unlock_input").performTextInput(text)
+        composeTestRule.onNodeWithTag("unlock_submit_button").performScrollTo().performClick()
+      }
+      composeTestRule.waitUntil(15_000) {
+        composeTestRule.onAllNodesWithTag("unlock_input").fetchSemanticsNodes().isNotEmpty()
+      }
+      // A wrong code is an ordinary failed attempt.
+      submit("1111")
+      waitUntilTrue(20_000) { holder.backoffTrackerFor(VaultSlot.SLOT_1).failedAttempts == 1 }
+      assertEquals(1, holder.backoffTrackerFor(VaultSlot.SLOT_1).failedAttempts)
+      assertTrue(holder.isFortressConcealed())
+
+      composeTestRule.onNodeWithTag("unlock_input").performTextClearance()
+      submit("4821")
+      waitUntilTrue(20_000) { holder.selectedVaultSlot.value == VaultSlot.SLOT_2 }
+      assertEquals(VaultSlot.SLOT_2, holder.selectedVaultSlot.value)
+      assertEquals(2, holder.registrySnapshot.value.existingVaults.size)
+      // The code opens nothing.
+      assertNull(holder.sessionManager.currentBinding())
+
+      composeTestRule.runOnIdle { holder.sessionManager.onAppBackgrounded() }
+      waitUntilTrue(5_000) { holder.isFortressConcealed() }
+      assertTrue(holder.isFortressConcealed())
+      assertEquals(VaultSlot.SLOT_1, holder.selectedVaultSlot.value)
+      assertEquals(1, holder.registrySnapshot.value.existingVaults.size)
+    } finally {
+      hidden.disable()
+    }
   }
 
   private fun createVault(

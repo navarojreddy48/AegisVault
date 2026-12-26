@@ -102,6 +102,7 @@ When field 7 is `0x01` (mandatory for `vmk-envelope`), five additional length-pr
 - `"dek-wrap"`
 - `"file-stream"`
 - `"index"`
+- `"thumbnail"`
 - `"backup-manifest"`
 - `"small-data"`
 - `"biometric-envelope"`
@@ -202,6 +203,8 @@ Strict parsing enforces `MAX_HEADER_FILE_BYTES = 8192`, rejects unknown versions
 
 Serialized with magic `"AVIX"` (`4B`), `formatVersion` (`4B`), monotonic `revision` (`8B BE`), `itemCount` (`4B BE`, max `100000`), and per-item records (`objectId` 16B, `wrappedDek`, `name` UTF-8, `type` 1B: `0x01` document, `0x02` image, `0x03` note, `0x04` video, `mimeType` UTF-8, `plaintextSize`, `createdAt`, `updatedAt`, `ciphertextLength`). Unknown `type` values fail closed. **Compatibility note:** older app versions cannot open a vault or backup that contains a video (`0x04`).
 
+**Version 2** is written only when a vault uses folders, favourites, or Trash; otherwise version 1 is written. Both are readable. Version 2 adds a folder list after `itemCount` (`folderCount` `4B BE`, then each name as `4B` length + strict UTF-8; at most 60 characters, no duplicates) and, at the end of every item record, `folder` (`4B` length + UTF-8, empty for none, otherwise a name in the folder list), `favourite` (`1B`: `0x00` or `0x01`), and `trashedAt` (`int64_be`, `0` when not in Trash). App version 1.0 cannot open a version 2 index or backup.
+
 Encrypted as one file with `XChaCha20Poly1305` using `indexKey` and length-prefixed AD (`purpose = "index"`, `vaultId`, `securityMode`). Written atomically (temp file -> `fsync` -> rename). Ciphertext object files live under `<vaultDir>/objects/<hex-object-id>` (where `<vaultDir>` is `filesDir/vault` or `filesDir/vault2`).
 
 ## 12. Portable Encrypted Backup Format (`.aegisbackup`)
@@ -234,6 +237,8 @@ No bytes may follow the final object ciphertext. Any trailing data causes parsin
 | `8` bytes | `createdAtEpochMs` | `int64_be` UTC epoch milliseconds when the backup was created |
 | `8` bytes | `indexRevision` | `int64_be` monotonic vault index counter at backup time (`>= 0`) |
 | `4` bytes | `itemCount` | `uint32_be` (`0..100000`) |
+
+Manifest format version `2` adds the same folder list and per-item fields as index version 2 (Section 11), under the same "only when used" rule.
 
 Followed by `itemCount` consecutive item records:
 
@@ -320,3 +325,10 @@ Followed by `entryCount` consecutive records (no names or plaintext titles):
 
 Strict parsing rejects unknown magic, unsupported format version, malformed or duplicate object IDs, negative timestamps, and any trailing unread bytes.
 
+## 16. Encrypted Image Previews (`<vaultDir>/thumbs/<hex-object-id>`)
+
+JPEG previews of at most 256 px, encrypted with `XChaCha20Poly1305` under `indexKey` with length-prefixed AD (`purpose = "thumbnail"`, `vaultId`, `securityMode`, `objectId`). Best effort: a missing or damaged preview is ignored and made again from the verified item. Excluded from `.aegisbackup`; deleted with the item, and orphans are removed on unlock.
+
+## 17. Fortress Visibility File (`filesDir/fortress_visibility`)
+
+Exists only while Fortress is hidden. **It is not part of the encryption.** Layout: magic `"AVHP"` (`4B`), version `0x01`, 16-byte random salt, 32-byte Argon2id v1.3 hash (64 MiB, 3 iterations, 1 lane) of the 4-digit code. Anyone who copies this file can try all 10,000 codes quickly, which reveals the code but opens nothing. Its presence, and the second vault folder, show that a hidden Fortress exists. A missing or damaged file means "not hidden".

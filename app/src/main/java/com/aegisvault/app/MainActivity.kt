@@ -7,11 +7,13 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.aegisvault.app.platform.IncomingShareParser
 import com.aegisvault.app.platform.WindowSecurityPolicy
 import com.aegisvault.app.share.ShareGrantStore
 import com.aegisvault.app.ui.theme.AegisVaultTheme
@@ -44,6 +46,8 @@ class MainActivity : ComponentActivity() {
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
+    // After a rotation the same intent is delivered again, so only a fresh start counts.
+    if (savedInstanceState == null) acceptIncomingShare(intent)
     setContent {
       AegisVaultTheme(darkTheme = true) {
         AegisVaultApp(
@@ -51,6 +55,21 @@ class MainActivity : ComponentActivity() {
           sessionHolder = sessionHolder,
         )
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    acceptIncomingShare(intent)
+  }
+
+  private fun acceptIncomingShare(intent: Intent?) {
+    val share = IncomingShareParser.parse(intent, ShareGrantStore.providerAuthority(this))
+    if (share != null) {
+      sessionHolder.offerIncomingShare(share)
+      Toast.makeText(this, R.string.incoming_unlock_hint, Toast.LENGTH_LONG).show()
+    } else if (intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE) {
+      Toast.makeText(this, R.string.incoming_unsupported, Toast.LENGTH_LONG).show()
     }
   }
 

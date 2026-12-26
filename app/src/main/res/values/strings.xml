@@ -47,14 +47,14 @@
     <string name="create_vault_title">Create vault</string>
     <string name="create_vault_eyebrow">STANDARD VAULT</string>
     <string name="create_vault_headline">Set your vault passphrase</string>
-    <string name="create_vault_description">Minimum 12 characters; any characters are allowed. For stronger resistance against offline guessing, use 5 or more random words.</string>
+    <string name="create_vault_description">Minimum 8 characters; any characters are allowed. For stronger resistance against offline guessing, use 5 or more random words.</string>
     <string name="create_vault_passphrase_label">Passphrase</string>
     <string name="create_vault_confirm_label">Confirm passphrase</string>
     <string name="create_vault_submit">Create vault</string>
     <string name="create_vault_working">Creating vault</string>
     <string name="create_vault_go_unlock">Unlock existing vault</string>
     <string name="create_vault_strength_hint">Use 5 or more random words for stronger protection against offline guessing.</string>
-    <string name="create_vault_strength_short">At least 12 characters required.</string>
+    <string name="create_vault_strength_short">At least 8 characters required.</string>
     <string name="create_vault_strength_common">This passphrase is too common. Choose a different one.</string>
     <string name="create_vault_strength_min">Meets minimum length. Adding more random words improves resistance.</string>
     <string name="create_vault_strength_good">Good length. Five or more unrelated words are recommended.</string>
@@ -350,7 +350,7 @@
     <string name="restore_review_items_many">Contains %1$d items</string>
     <string name="restore_continue_passphrase">Continue to set passphrase</string>
     <string name="restore_passphrase_title">Set a new passphrase</string>
-    <string name="restore_passphrase_body">Backups do not contain your old passphrase. Choose a new passphrase of at least 12 characters (5 or more random words recommended).</string>
+    <string name="restore_passphrase_body">Backups do not contain your old passphrase. Choose a new passphrase of at least 8 characters (5 or more random words recommended).</string>
     <string name="restore_start_action">Verify and restore vault</string>
     <string name="restore_in_progress">Verifying and restoring (%1$d of %2$d items)</string>
     <string name="restore_success_title">Vault restored</string>
@@ -360,7 +360,7 @@
     <string name="restore_error_corrupt">The backup file is invalid, tampered, truncated, has extra trailing data, or contains duplicate entries. Nothing was restored.</string>
     <string name="restore_error_exists">A vault already exists on this device. Restore stopped without modifying anything.</string>
     <string name="restore_error_low_storage">Not enough storage space to stage and verify this backup. Nothing was restored.</string>
-    <string name="restore_error_passphrase_short">Passphrase must be at least 12 characters.</string>
+    <string name="restore_error_passphrase_short">Passphrase must be at least 8 characters.</string>
     <string name="restore_error_passphrase_common">This passphrase is too common. Choose a longer unique passphrase.</string>
     <string name="restore_error_passphrase_mismatch">Passphrases do not match.</string>
     <string name="restore_error_io">Could not complete restore. Any temporary staging files were deleted.</string>
@@ -500,7 +500,7 @@
     <string name="settings_fact_last_backup_test_never">Not yet tested</string>
 
     <!-- Dual-vault labels, chooser, and notices -->
-    <string name="vault_label_everyday">Everyday vault</string>
+    <string name="vault_label_everyday">Blackbox</string>
     <string name="vault_label_private">Fortress</string>
     <string name="vault_label_damaged">Damaged vault</string>
     <string name="vault_label_everyday_desc">Standard mode — passphrase plus optional fingerprint unlock.</string>
@@ -512,7 +512,7 @@
     <string name="chooser_title">Choose a vault</string>
     <string name="chooser_eyebrow">TWO SEPARATE VAULTS</string>
     <string name="chooser_headline">Open a vault</string>
-    <string name="chooser_visibility_note">This list is visible to anyone who opens the app. Neither vault is hidden.</string>
+    <string name="chooser_visibility_note">Anyone who opens the app can see this list. You can hide Fortress in its Security settings.</string>
     <string name="chooser_open_vault">Open %1$s</string>
     <string name="chooser_damaged_title">Damaged vault</string>
     <string name="chooser_damaged_body">This folder\'s vault header could not be verified. Its files are kept on this phone and will not be overwritten or used for a new vault.</string>
@@ -526,17 +526,17 @@
     <string name="add_vault_choice_restore">Restore from backup</string>
     <string name="add_vault_choice_restore_sub">Restore a backup of the missing vault type into the free slot without touching your existing vault.</string>
     <string name="action_switch_vault">Switch vault</string>
-    <string name="biometric_prompt_unlock_title_everyday">Unlock Everyday vault</string>
+    <string name="biometric_prompt_unlock_title_everyday">Unlock Blackbox</string>
 
     <string name="create_vault_second_banner_title">Adding your second vault</string>
     <string name="create_vault_second_passphrase_advice">Use a different passphrase from your other vault so that if one passphrase is guessed or revealed, the other vault stays protected.</string>
     <string name="create_vault_second_recovery_advice">This vault has its own separate recovery code. Label it clearly (%1$s) when you write it down so you do not mix it up with your other vault\'s code.</string>
-    <string name="create_vault_type_already_exists">A vault of this type already exists on this phone. Each phone can hold at most one Everyday vault and one Fortress.</string>
-    <string name="create_vault_private_unavailable_standard_exists">Fortress cannot be created on this phone because a verified hardware-backed key (StrongBox or TEE) is unavailable. Your Everyday vault already exists, so a Standard vault will not be created in its place.</string>
-    <string name="create_vault_private_temporary_standard_exists">The phone\'s key storage had a temporary error. Try again, or restart the phone. Your Everyday vault already exists, so a Standard vault will not be created in its place.</string>
-    <string name="create_vault_everyday_title">Create Everyday vault</string>
+    <string name="create_vault_type_already_exists">A vault of this type already exists on this phone. Each phone can hold at most one Blackbox and one Fortress.</string>
+    <string name="create_vault_private_unavailable_standard_exists">Fortress cannot be created on this phone because a verified hardware-backed key (StrongBox or TEE) is unavailable. Your Blackbox vault already exists, so a Standard vault will not be created in its place.</string>
+    <string name="create_vault_private_temporary_standard_exists">The phone\'s key storage had a temporary error. Try again, or restart the phone. Your Blackbox vault already exists, so a Standard vault will not be created in its place.</string>
+    <string name="create_vault_everyday_title">Create Blackbox</string>
     <string name="create_vault_private_title">Create Fortress</string>
-    <string name="create_vault_add_missing_hint">Only the missing vault type is offered. Each phone holds at most one Everyday vault and one Fortress.</string>
+    <string name="create_vault_add_missing_hint">Only the missing vault type is offered. Each phone holds at most one Blackbox and one Fortress.</string>
 
     <string name="unlock_title_for_vault">Unlock %1$s</string>
     <string name="unlock_damaged_title">Damaged vault</string>
@@ -547,9 +547,9 @@
     <string name="restore_second_vault_note">Restoring this backup adds a separate %1$s in the free slot without touching your existing vault. Label its recovery code and choose a different passphrase.</string>
     <string name="restore_error_slots_full">Both vault slots on this phone are already in use. Restore stopped without modifying anything.</string>
     <string name="restore_error_vault_id_exists">This backup has the same vault ID as a vault already installed on this phone. Restore was refused before changing any keys or files.</string>
-    <string name="restore_error_vault_type_exists">A %1$s already exists on this phone. Each phone can hold at most one Everyday vault and one Fortress. Nothing was changed.</string>
-    <string name="restore_error_vault_type_exists_generic">A vault of this type already exists on this phone. Each phone can hold at most one Everyday vault and one Fortress. Nothing was changed.</string>
-    <string name="restore_error_conversion_blocked_standard_exists">This Fortress backup would have to be converted to Standard mode on this phone, but an Everyday vault already exists here. Restore was stopped and conversion is not offered.</string>
+    <string name="restore_error_vault_type_exists">A %1$s already exists on this phone. Each phone can hold at most one Blackbox and one Fortress. Nothing was changed.</string>
+    <string name="restore_error_vault_type_exists_generic">A vault of this type already exists on this phone. Each phone can hold at most one Blackbox and one Fortress. Nothing was changed.</string>
+    <string name="restore_error_conversion_blocked_standard_exists">This Fortress backup would have to be converted to Standard mode on this phone, but a Blackbox vault already exists here. Restore was stopped and conversion is not offered.</string>
 
     <string name="dashboard_title_vault">%1$s</string>
     <string name="item_viewer_title_vault">Item viewer · %1$s</string>
@@ -584,7 +584,7 @@
     <string name="category_sort_cd">Sort items</string>
 
     <string name="dashboard_search_empty_title">No matching items</string>
-    <string name="dashboard_search_empty_body">No file names or note titles match your search. Note contents are not searched.</string>
+    <string name="dashboard_search_empty_body">No names, titles or note text match your search. Text inside PDFs and images is not searched.</string>
 
     <string name="sort_recently_modified">Recently modified</string>
     <string name="sort_recently_used">Recently used</string>
@@ -606,7 +606,7 @@
     <string name="share_reauth_use_fingerprint">Use fingerprint</string>
     <string name="share_reauth_error">Incorrect passphrase. Sharing was stopped.</string>
     <string name="share_biometric_prompt_title">Confirm sharing</string>
-    <string name="share_biometric_prompt_subtitle">Decrypt your Everyday vault key to approve sharing this item.</string>
+    <string name="share_biometric_prompt_subtitle">Decrypt your Blackbox vault key to approve sharing this item.</string>
     <string name="share_biometric_unavailable">Fingerprint confirmation is unavailable right now. Enter your passphrase instead.</string>
     <string name="share_biometric_failed">Fingerprint confirmation failed. Sharing was stopped.</string>
     <string name="share_in_progress">Preparing decrypted file in memory…</string>
@@ -617,4 +617,132 @@
 
     <!-- Error generic -->
     <string name="error_generic">An unexpected error occurred. Operation stopped.</string>
+
+    <!-- Trash, folders, selection -->
+    <string name="action_select">Select</string>
+    <string name="action_add_favourite">Add to favourites</string>
+    <string name="action_remove_favourite">Remove from favourites</string>
+    <string name="action_move_to_folder">Move to folder</string>
+    <string name="action_move_to_vault">Move to other vault</string>
+    <string name="action_move_to_trash">Move to Trash</string>
+    <string name="action_export_selected">Export</string>
+    <string name="selection_count">%1$d selected</string>
+    <string name="selection_all">Select all</string>
+    <string name="selection_clear">Cancel selection</string>
+    <string name="selection_more">More actions</string>
+    <string name="filter_all">All</string>
+    <string name="filter_favourites">Favourites</string>
+    <string name="filter_empty">Nothing here yet. Use an item\'s menu to add it.</string>
+    <string name="folder_new">New folder</string>
+    <string name="folder_create">Create</string>
+    <string name="folder_name_label">Folder name</string>
+    <string name="folder_name_error">Use a new name of up to 60 characters.</string>
+    <string name="folder_rename_title">Rename folder</string>
+    <string name="folder_rename_confirm">Rename</string>
+    <string name="folder_delete_title">Delete folder</string>
+    <string name="folder_delete_body">\"%1$s\" will be deleted. The items in it stay in the vault.</string>
+    <string name="folder_deleted">Folder deleted. Its items are still in the vault.</string>
+    <string name="folder_none">No folder</string>
+    <string name="folder_items_moved">Moved to %1$s.</string>
+    <string name="folder_items_removed">Removed from folder.</string>
+    <string name="trash_title">Trash</string>
+    <string name="trash_empty_body">Trash is empty. Deleted items stay here for 30 days.</string>
+    <string name="trash_note">Items stay encrypted and are deleted for good after 30 days, when you next unlock the vault.</string>
+    <string name="trash_item_title">Move item to Trash?</string>
+    <string name="trash_item_body">\"%1$s\" stays encrypted in Trash for 30 days. You can restore it until then.</string>
+    <string name="trash_items_body">They stay encrypted in Trash for 30 days. You can restore them until then.</string>
+    <string name="trash_moved">Moved to Trash: %1$d</string>
+    <string name="trash_restored">Item restored.</string>
+    <string name="trash_deleted">Deleted for good.</string>
+    <string name="trash_restore">Restore</string>
+    <string name="trash_delete_forever">Delete forever</string>
+    <string name="trash_delete_forever_body">This cannot be undone. Copies in your backup files are not affected.</string>
+    <string name="trash_empty_action">Empty Trash</string>
+    <plurals name="trash_items_title">
+        <item quantity="one">Move %1$d item to Trash?</item>
+        <item quantity="other">Move %1$d items to Trash?</item>
+    </plurals>
+    <plurals name="trash_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <plurals name="trash_days_left">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
+    <string name="search_notes_running">Searching inside notes…</string>
+    <string name="organizer_low_storage">Your phone is low on storage. Free some space and try again.</string>
+    <string name="organizer_progress">%1$d of %2$d done</string>
+    <string name="passphrase_check_error">Check the passphrase and try again.</string>
+    <string name="passphrase_wait_error">Too many wrong attempts. Wait a minute, then try again.</string>
+    <string name="passphrase_toggle_visibility">Show or hide what you typed</string>
+
+    <!-- Move between vaults -->
+    <string name="move_vault_title">Move to %1$s</string>
+    <plurals name="move_vault_body">
+        <item quantity="one">%1$d item will be encrypted again for %3$s, checked, and then removed from %2$s. It will not keep its folder.</item>
+        <item quantity="other">%1$d items will be encrypted again for %3$s, checked, and then removed from %2$s. They will not keep their folders.</item>
+    </plurals>
+    <string name="move_vault_passphrase_label">%1$s passphrase</string>
+    <string name="move_vault_confirm">Move</string>
+    <string name="move_vault_done">Moved to %2$s: %1$d</string>
+    <string name="move_vault_partial">Moved: %1$d. Not moved: %2$d. Items that were not moved are still in this vault.</string>
+    <string name="move_vault_hardware_error">The phone\'s security hardware could not open that vault. Your passphrase may be right. Restart the phone and try again.</string>
+
+    <!-- Export several items -->
+    <plurals name="export_many_title">
+        <item quantity="one">Export %1$d item?</item>
+        <item quantity="other">Export %1$d items?</item>
+    </plurals>
+    <string name="export_many_body">Exported copies are not encrypted. Anyone with access to the folder you choose can open them.</string>
+    <string name="export_many_confirm">Choose folder</string>
+    <string name="export_many_done">Exported: %1$d. These copies are not encrypted.</string>
+    <string name="export_many_partial">Exported: %1$d. Could not export: %2$d.</string>
+
+    <!-- Camera -->
+    <string name="camera_title">Scan with camera</string>
+    <string name="camera_take_photo">Take photo</string>
+    <string name="camera_save_photos">Save photos</string>
+    <string name="camera_save_pdf">Save as PDF</string>
+    <plurals name="camera_pages_note">
+        <item quantity="one">%1$d photo, not saved yet. Tap it to remove it.</item>
+        <item quantity="other">%1$d photos, not saved yet. Tap one to remove it.</item>
+    </plurals>
+    <string name="camera_remove_page">Remove photo %1$d</string>
+    <string name="camera_permission_body">AegisVault needs the camera to photograph documents. Photos go straight into the vault, never to your gallery.</string>
+    <string name="camera_permission_denied">Camera access is off. If nothing happens below, allow Camera for AegisVault in your phone\'s Settings.</string>
+    <string name="camera_permission_action">Allow camera</string>
+    <string name="camera_unavailable">The camera could not be opened. Close other camera apps and try again.</string>
+    <string name="camera_capture_error">The photo could not be taken. Try again.</string>
+    <string name="camera_pdf_too_large">That is too large for one PDF. Remove some photos and try again.</string>
+    <string name="camera_discard_title">Discard photos?</string>
+    <string name="camera_discard_body">These photos have not been saved to the vault.</string>
+    <string name="camera_discard_confirm">Discard</string>
+    <string name="camera_saved_photos">Photos saved to the vault: %1$d</string>
+    <string name="camera_saved_pdf">Scan saved to Documents.</string>
+
+    <!-- Share to AegisVault -->
+    <string name="incoming_target_label">AegisVault</string>
+    <string name="incoming_title">Save to %1$s?</string>
+    <plurals name="incoming_files_body">
+        <item quantity="one">%1$d file will be encrypted and saved here. The original stays in the other app.</item>
+        <item quantity="other">%1$d files will be encrypted and saved here. The originals stay in the other app.</item>
+    </plurals>
+    <string name="incoming_text_body">The shared text will be encrypted and saved as a note. The original stays in the other app.</string>
+    <string name="incoming_save">Save</string>
+    <string name="incoming_discard">Don\'t save</string>
+    <string name="incoming_text_saved">Shared text saved as a note.</string>
+    <string name="incoming_unlock_hint">Unlock the vault where you want to save this.</string>
+    <string name="incoming_unsupported">AegisVault can\'t save what was shared.</string>
+
+    <!-- Hidden Fortress -->
+    <string name="hidden_title">Hide Fortress</string>
+    <string name="hidden_off">Fortress is shown in the vault list.</string>
+    <string name="hidden_on">Fortress is hidden. Type your 4-digit code on the Blackbox unlock screen to show it.</string>
+    <string name="hidden_needs_blackbox">Create a Blackbox vault first. The code is typed on its unlock screen.</string>
+    <string name="hidden_dialog_body">Type this code on the Blackbox unlock screen to show Fortress. You then still need the Fortress passphrase.\n\nThis hides Fortress from people who open the app. Someone who examines the phone\'s storage can still find it.\n\nForgot the code? Use \"recovery code\" on the Blackbox unlock screen and enter your Fortress recovery code.</string>
+    <string name="hidden_pin_label">4-digit code</string>
+    <string name="hidden_pin_repeat_label">Repeat the code</string>
+    <string name="hidden_confirm">Hide</string>
+    <string name="hidden_mismatch">The codes don\'t match.</string>
 </resources>

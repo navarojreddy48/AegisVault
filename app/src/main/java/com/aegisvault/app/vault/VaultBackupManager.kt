@@ -186,6 +186,7 @@ class VaultBackupManager(
         createdAtEpochMs = nowEpochMs,
         indexRevision = index.revision,
         items = manifestItems,
+        folders = index.folders,
       )
       val manifestPlaintext = manifest.encode()
       val manifestAd = buildManifestAd(vaultHeader.formatVersion, vaultHeader.vaultId, vaultHeader.securityMode)
@@ -769,6 +770,7 @@ class VaultBackupManager(
       val restoredIndex = VaultIndex(
         revision = manifest.indexRevision,
         items = restoredItems,
+        folders = manifest.folders,
       )
       val indexPlaintext = restoredIndex.encode()
       val indexCiphertext = try {
@@ -1168,6 +1170,9 @@ class VaultBackupManager(
         createdAtEpochMs = item.createdAtEpochMs,
         updatedAtEpochMs = item.updatedAtEpochMs,
         ciphertextLengthBytes = expectedLen,
+        folder = item.folder,
+        isFavourite = item.isFavourite,
+        trashedAtEpochMs = item.trashedAtEpochMs,
       )
     } finally {
       MemoryWipe.zero(oldDek)
@@ -1310,7 +1315,7 @@ class VaultBackupManager(
     fun suggestedBackupFileName(securityMode: SecurityMode, datePart: String): String {
       val typeSlug = when (securityMode) {
         SecurityMode.HARDWARE_BOUND -> "fortress"
-        else -> "everyday"
+        else -> "blackbox"
       }
       return "aegisvault-$typeSlug-backup-$datePart${VaultConstants.BACKUP_FILE_EXTENSION}"
     }

@@ -14,6 +14,7 @@ import com.aegisvault.app.vault.VaultItemIntegrity
 import com.aegisvault.app.vault.VaultOperationResult
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
+import com.aegisvault.app.vault.moveToTrash
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,23 +97,34 @@ data class VaultDashboardUiState(
   }
 
   /**
-   * Matches item display names and note titles only (never note contents) across every category.
+   * Matches item names and note titles across every category, plus the notes in [contentMatchIds],
+   * whose text was matched separately.
    */
-  fun searchResults(): List<DashboardVaultItem> {
+  fun searchResults(contentMatchIds: Set<String> = emptySet()): List<DashboardVaultItem> {
     val allItems = (contentState as? DashboardContentState.Ready)?.items ?: return emptyList()
     val query = searchQuery.trim()
     if (query.isEmpty()) return emptyList()
     return sortItems(
-      items = allItems.filter { it.metadata.name.contains(query, ignoreCase = true) },
+      items = allItems.filter { it.metadata.name.contains(query, ignoreCase = true) || it.id in contentMatchIds },
       sortOrder = VaultSortOrder.RECENTLY_MODIFIED,
       usageTimes = usageTimes,
     )
   }
 
-  fun itemsForCategory(category: VaultCategory): List<DashboardVaultItem> {
+  /** Every item in a folder, or every favourite, whatever its type. */
+  fun itemsForFilter(filter: ItemFilter): List<DashboardVaultItem> = sortItems(
+    items = (contentState as? DashboardContentState.Ready)?.items.orEmpty().filter { filter.matches(it) },
+    sortOrder = VaultSortOrder.RECENTLY_MODIFIED,
+    usageTimes = usageTimes,
+  )
+
+  fun itemsForCategory(
+    category: VaultCategory,
+    filter: ItemFilter = ItemFilter.All,
+  ): List<DashboardVaultItem> {
     val allItems = (contentState as? DashboardContentState.Ready)?.items ?: return emptyList()
     return sortItems(
-      items = allItems.filter { category.matches(it.metadata.type) },
+      items = allItems.filter { category.matches(it.metadata.type) && filter.matches(it) },
       sortOrder = sortOrderFor(category),
       usageTimes = usageTimes,
     )
@@ -315,12 +327,17 @@ class VaultDashboardViewModel : ViewModel() {
     _uiState.update { it.copy(deleteTarget = null) }
   }
 
+  /** Moves a healthy item to Trash. A damaged item cannot be restored, so it is removed for good. */
   fun confirmDelete(vaultRepository: VaultRepository, session: VaultSession) {
     val target = _uiState.value.deleteTarget ?: return
     val epoch = clearEpoch.get()
     _uiState.update { it.copy(isMutating = true) }
     viewModelScope.launch {
-      val result = vaultRepository.deleteItemAsync(session, target.id)
+      val result = if (target.isDamaged) {
+        vaultRepository.deleteItemAsync(session, target.id)
+      } else {
+        withContext(Dispatchers.IO) { vaultRepository.moveToTrash(session, setOf(target.id)) }
+      }
       if (!isStillValid(session, epoch)) return@launch
       when (result) {
         is VaultOperationResult.Success -> {

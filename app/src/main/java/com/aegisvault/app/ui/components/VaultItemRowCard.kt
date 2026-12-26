@@ -1,7 +1,22 @@
 package com.aegisvault.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,8 +74,9 @@ import java.util.Locale
 
 /**
  * Shared Liquid Glass item row used by both Home search results and Category screens.
- * Uses generic type icons only — never decodes or renders thumbnails.
+ * [thumbnail] is a small in-memory preview; without one the row shows a plain type icon.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VaultItemRowCard(
   item: DashboardVaultItem,
@@ -69,6 +85,12 @@ fun VaultItemRowCard(
   onDeleteClick: () -> Unit,
   onShareClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
+  thumbnail: ImageBitmap? = null,
+  selectionMode: Boolean = false,
+  selected: Boolean = false,
+  onLongClick: (() -> Unit)? = null,
+  onFavouriteClick: (() -> Unit)? = null,
+  onMoveToFolderClick: (() -> Unit)? = null,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
   val typeLabel = stringResource(itemTypeLabelRes(item.metadata.mimeType, item.metadata.type))
@@ -104,10 +126,17 @@ fun VaultItemRowCard(
     modifier = modifier
       .fillMaxWidth()
       .testTag("vault_item_card_${item.id}")
-      .clickable(onClick = onClick),
+      .then(if (selectionMode) Modifier.semantics { this.selected = selected } else Modifier)
+      .combinedClickable(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onLongClickLabel = if (onLongClick != null) stringResource(R.string.action_select) else null,
+      ),
     shape = AegisCardShape,
     color = AegisGlassFillMid,
-    border = if (item.isDamaged) {
+    border = if (selected) {
+      BorderStroke(2.dp, MaterialTheme.colorScheme.secondary)
+    } else if (item.isDamaged) {
       BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
     } else {
       aegisGlassBorderStroke()
@@ -121,12 +150,24 @@ fun VaultItemRowCard(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      GlassIconTile(
-        icon = icon,
-        tint = iconTint,
-        size = 44.dp,
-        iconSize = 22.dp,
-      )
+      if (thumbnail != null && !item.isDamaged) {
+        Image(
+          bitmap = thumbnail,
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .testTag("vault_item_thumbnail_${item.id}"),
+        )
+      } else {
+        GlassIconTile(
+          icon = icon,
+          tint = iconTint,
+          size = 44.dp,
+          iconSize = 22.dp,
+        )
+      }
 
       Column(
         modifier = Modifier.weight(1f),
@@ -144,6 +185,14 @@ fun VaultItemRowCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
           )
+          if (item.metadata.isFavourite) {
+            Icon(
+              imageVector = Icons.Filled.Star,
+              contentDescription = stringResource(R.string.filter_favourites),
+              tint = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
           if (item.isDamaged) {
             Surface(
               shape = MaterialTheme.shapes.extraSmall,
@@ -159,7 +208,9 @@ fun VaultItemRowCard(
           }
         }
         Text(
-          text = "$typeLabel · $sizeText · $formattedDate",
+          text = listOf(typeLabel, sizeText, formattedDate, item.metadata.folder)
+            .filter { it.isNotEmpty() }
+            .joinToString(" · "),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
@@ -167,7 +218,14 @@ fun VaultItemRowCard(
         )
       }
 
-      Box {
+      if (selectionMode) {
+        Icon(
+          imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+          contentDescription = null,
+          tint = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(12.dp),
+        )
+      } else Box {
         IconButton(
           onClick = { menuExpanded = true },
           modifier = Modifier.testTag("vault_item_menu_${item.id}"),
@@ -195,6 +253,48 @@ fun VaultItemRowCard(
                 onShareClick()
               },
               modifier = Modifier.testTag("vault_item_share_${item.id}"),
+            )
+          }
+          if (onFavouriteClick != null) {
+            DropdownMenuItem(
+              text = {
+                Text(
+                  stringResource(
+                    if (item.metadata.isFavourite) R.string.action_remove_favourite else R.string.action_add_favourite,
+                  ),
+                )
+              },
+              leadingIcon = {
+                Icon(
+                  imageVector = if (item.metadata.isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                  contentDescription = null,
+                )
+              },
+              onClick = {
+                menuExpanded = false
+                onFavouriteClick()
+              },
+              modifier = Modifier.testTag("vault_item_favourite_${item.id}"),
+            )
+          }
+          if (onMoveToFolderClick != null) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_move_to_folder)) },
+              leadingIcon = { Icon(imageVector = Icons.Outlined.FolderOpen, contentDescription = null) },
+              onClick = {
+                menuExpanded = false
+                onMoveToFolderClick()
+              },
+            )
+          }
+          if (onLongClick != null) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_select)) },
+              leadingIcon = { Icon(imageVector = Icons.Outlined.CheckCircle, contentDescription = null) },
+              onClick = {
+                menuExpanded = false
+                onLongClick()
+              },
             )
           }
           DropdownMenuItem(

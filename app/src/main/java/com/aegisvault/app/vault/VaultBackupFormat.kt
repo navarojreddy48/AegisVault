@@ -130,18 +130,22 @@ class BackupManifest(
   val createdAtEpochMs: Long,
   val indexRevision: Long,
   val items: List<BackupManifestItem>,
+  val folders: List<String> = emptyList(),
 ) {
   fun encode(): ByteArray {
     if (indexRevision < 0L || items.size > VaultConstants.MAX_ITEM_COUNT) {
       throw IllegalArgumentException("Invalid backup manifest metadata.")
     }
     val seenIds = HashSet<String>(items.size)
+    val extended = VaultItemExtrasCodec.needsExtendedFormat(folders, items.map { it.metadata })
+    val folderSet = folders.toHashSet()
     val baos = ByteArrayOutputStream()
     DataOutputStream(baos).use { out ->
       out.write(VaultConstants.BACKUP_MANIFEST_MAGIC)
-      out.writeInt(VaultConstants.FORMAT_VERSION)
+      out.writeInt(if (extended) VaultConstants.EXTENDED_LIST_VERSION else VaultConstants.FORMAT_VERSION)
       out.writeLong(createdAtEpochMs)
       out.writeLong(indexRevision)
+      if (extended) VaultItemExtrasCodec.writeFolders(out, folders)
       out.writeInt(items.size)
       for (entry in items) {
         val item = entry.metadata
@@ -174,6 +178,7 @@ class BackupManifest(
         out.writeLong(item.ciphertextLengthBytes)
         out.writeInt(entry.ciphertextSha256.size)
         out.write(entry.ciphertextSha256)
+        if (extended) VaultItemExtrasCodec.writeExtras(out, item, folderSet)
       }
     }
     val encoded = baos.toByteArray()
@@ -200,8 +205,8 @@ class BackupManifest(
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
 
-          val formatVersion = input.readInt()
-          if (formatVersion != VaultConstants.FORMAT_VERSION) {
+          val version = input.readInt()
+          if (version != VaultConstants.FORMAT_VERSION && version != VaultConstants.EXTENDED_LIST_VERSION) {
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
 
@@ -211,6 +216,13 @@ class BackupManifest(
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
 
+          val folders = if (version == VaultConstants.EXTENDED_LIST_VERSION) {
+            VaultItemExtrasCodec.readFolders(input)
+              ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          } else {
+            emptyList()
+          }
+          val folderSet = folders.toHashSet()
           val itemCount = input.readInt()
           if (itemCount < 0 || itemCount > VaultConstants.MAX_ITEM_COUNT) {
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
@@ -281,6 +293,12 @@ class BackupManifest(
             val sha256 = ByteArray(shaLen)
             input.readFully(sha256)
 
+            val extras = if (version == VaultConstants.EXTENDED_LIST_VERSION) {
+              VaultItemExtrasCodec.readExtras(input, folderSet)
+                ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+            } else {
+              null
+            }
             val meta = VaultItemMetadata(
               objectId = objectId,
               wrappedDek = wrappedDek,
@@ -291,6 +309,9 @@ class BackupManifest(
               createdAtEpochMs = itemCreatedAt,
               updatedAtEpochMs = itemUpdatedAt,
               ciphertextLengthBytes = ciphertextLen,
+              folder = extras?.folder.orEmpty(),
+              isFavourite = extras?.isFavourite ?: false,
+              trashedAtEpochMs = extras?.trashedAtEpochMs ?: 0L,
             )
             // Fail closed on duplicate object IDs.
             if (!seenIds.add(meta.objectFileName())) {
@@ -307,6 +328,7 @@ class BackupManifest(
               createdAtEpochMs = createdAtEpochMs,
               indexRevision = indexRevision,
               items = items,
+              folders = folders,
             ),
           )
         }

@@ -51,8 +51,8 @@ class VaultPolicyUnitTest {
       PassphraseValidator.validate("aaaaaaaaaaaa"),
     )
 
-    val withSpaces = PassphraseValidator.validate("  a1b2c3d4  ")
-    assertTrue("Spaces count toward minimum 12 code points", withSpaces is PassphraseValidationResult.Valid)
+    val withSpaces = PassphraseValidator.validate("  a1b2  ")
+    assertTrue("Spaces count toward minimum 8 code points", withSpaces is PassphraseValidationResult.Valid)
 
     val fiveWords = PassphraseValidator.validate("river cedar lantern meadow harbor")
     assertEquals(
