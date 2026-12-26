@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
       if (intent?.action == Intent.ACTION_SCREEN_OFF) {
         ShareGrantStore.endGrant(context ?: this@MainActivity)
         sessionHolder.sessionManager.onScreenOff()
+        sessionHolder.dropIncomingShare()
       }
     }
   }
@@ -49,6 +50,8 @@ class MainActivity : ComponentActivity() {
     )
     // After a rotation the same intent is delivered again, so only a fresh start counts.
     if (savedInstanceState == null) acceptIncomingShare(intent)
+    // The launch intent holds the shared text for as long as this screen lives, so replace it.
+    setIntent(Intent(this, MainActivity::class.java))
     setContent {
       AegisVaultTheme(darkTheme = true) {
         PrivateKeyboardInput {

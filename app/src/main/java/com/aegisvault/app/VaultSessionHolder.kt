@@ -19,9 +19,12 @@ import com.aegisvault.app.vault.VaultSession
 import com.aegisvault.app.vault.VaultSessionManager
 import com.aegisvault.app.vault.VaultSlot
 import com.aegisvault.app.vault.VaultSlotInfo
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,15 +70,40 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
   val isFortressHidingEnabled: StateFlow<Boolean> = _isFortressHidingEnabled.asStateFlow()
 
   // Files another app sent with "Share to AegisVault". Memory only, saved after the user confirms.
+  // Dropped after INCOMING_SHARE_LIMIT_MS or when the screen turns off, so it cannot wait unlocked.
   private val _incomingShare = MutableStateFlow<IncomingShare?>(null)
   val incomingShare: StateFlow<IncomingShare?> = _incomingShare.asStateFlow()
 
+  // True until the user has been told that shared content was dropped.
+  private val _incomingShareDropped = MutableStateFlow(false)
+  val incomingShareDropped: StateFlow<Boolean> = _incomingShareDropped.asStateFlow()
+  private var incomingShareTimer: Job? = null
+
   fun offerIncomingShare(share: IncomingShare) {
+    clearIncomingShare()
+    _incomingShareDropped.value = false
     _incomingShare.value = share
+    incomingShareTimer = viewModelScope.launch {
+      delay(INCOMING_SHARE_LIMIT_MS)
+      dropIncomingShare()
+    }
   }
 
   fun clearIncomingShare() {
+    incomingShareTimer?.cancel()
+    incomingShareTimer = null
     _incomingShare.value = null
+  }
+
+  /** Forgets unsaved shared content and lets the screen tell the user. */
+  fun dropIncomingShare() {
+    if (_incomingShare.value == null) return
+    _incomingShareDropped.value = true
+    clearIncomingShare()
+  }
+
+  fun onIncomingShareDropShown() {
+    _incomingShareDropped.value = false
   }
 
   private val _selectedVaultSlot = MutableStateFlow<VaultSlot?>(null)
@@ -259,9 +287,14 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
 
   fun backoffTrackerFor(slot: VaultSlot): UnlockBackoffTracker = synchronized(backoffLock) {
     backoffTrackers.getOrPut(slot) {
-      UnlockBackoffTracker { System.nanoTime() / 1_000_000L }
+      UnlockBackoffTracker(storeFile = File(getApplication<Application>().filesDir, "wrong_attempts_${slot.dirName}")) {
+        System.nanoTime() / 1_000_000L
+      }
     }
   }
+
+  fun backoffTrackerFor(repository: VaultRepository): UnlockBackoffTracker =
+    backoffTrackerFor(requireNotNull(VaultSlot.fromDirName(repository.slotId)))
 
   fun setRestoreInProgress(active: Boolean) {
     restoreInProgressFlag.set(active)
@@ -301,9 +334,14 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
   }
 
   override fun onCleared() {
+    clearIncomingShare()
     clearPendingPostLockRoute()
     clearInMemorySelection()
     sessionManager.lock()
     super.onCleared()
+  }
+
+  companion object {
+    const val INCOMING_SHARE_LIMIT_MS = 5 * 60 * 1_000L
   }
 }

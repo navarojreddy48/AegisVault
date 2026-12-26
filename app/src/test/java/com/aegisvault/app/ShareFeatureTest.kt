@@ -721,7 +721,7 @@ class ShareFeatureTest {
       viewer.requestExport()
       viewer.proceedToExportReauth()
       viewer.updateExportPassphrase(testPassphrase)
-      viewer.verifyPassphraseForExport(repo) { fail("Must not be authorized") }
+      viewer.verifyPassphraseForExport(repo, tracker) { fail("Must not be authorized") }
       waitUntil { viewer.uiState.value.export.errorRes != null }
       assertEquals(message, viewer.uiState.value.export.errorRes)
       viewer.clearAll()

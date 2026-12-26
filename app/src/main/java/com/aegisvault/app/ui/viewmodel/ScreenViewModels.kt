@@ -993,6 +993,7 @@ enum class PassphraseUpdateError {
   COMMON_PASSWORD,
   MISMATCH,
   FAILED,
+  WAIT,
   HARDWARE_UNAVAILABLE,
   HARDWARE_TEMPORARY_ERROR,
   HARDWARE_KEY_MISMATCH,
@@ -1108,12 +1109,16 @@ class PassphraseUpdateViewModel : ViewModel() {
     onDone()
   }
 
-  fun changePassphrase(repository: VaultRepository) {
+  fun changePassphrase(repository: VaultRepository, tracker: UnlockBackoffTracker) {
     val state = _uiState.value
     if (state.isWorking) return
     val validationError = validateNewPair(state)
     if (validationError != null) {
       _uiState.update { it.copy(error = validationError) }
+      return
+    }
+    if (tracker.isCoolingDown()) {
+      _uiState.update { it.copy(currentPassphrase = "", error = PassphraseUpdateError.WAIT) }
       return
     }
     val currentChars = state.currentPassphrase.toCharArray()
@@ -1127,6 +1132,7 @@ class PassphraseUpdateViewModel : ViewModel() {
             _uiState.value = PassphraseUpdateUiState(succeeded = true, biometricTurnedOff = hadBiometric)
           }
           is VaultOperationResult.Failure -> {
+            if (res.error == VaultError.UNLOCK_FAILED) tracker.recordFailure()
             val err = when (res.error) {
               VaultError.FORTRESS_HARDWARE_UNAVAILABLE,
               VaultError.HARDWARE_KEY_UNAVAILABLE,

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.R
 import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.vault.UnlockBackoffTracker
 import com.aegisvault.app.vault.BackupError
 import com.aegisvault.app.vault.BackupPreview
 import com.aegisvault.app.vault.BackupProgress
@@ -417,9 +418,17 @@ class BackupRecoveryViewModel(
     _uiState.update { it.copy(showRotatePassphrase = !it.showRotatePassphrase) }
   }
 
-  fun submitRotateReauth(repository: VaultRepository, session: VaultSession) {
+  fun submitRotateReauth(
+    repository: VaultRepository,
+    session: VaultSession,
+    tracker: UnlockBackoffTracker,
+  ) {
     val state = _uiState.value
     if (state.isRotating || !session.isActive) return
+    if (tracker.isCoolingDown()) {
+      _uiState.update { it.copy(rotatePassphraseInput = "", rotateErrorRes = R.string.passphrase_wait_error) }
+      return
+    }
     val epoch = clearEpoch.get()
     val passChars = state.rotatePassphraseInput.toCharArray()
     _uiState.update { it.copy(isRotating = true, rotateErrorRes = null) }
@@ -450,6 +459,7 @@ class BackupRecoveryViewModel(
             }
           }
           is VaultOperationResult.Failure -> {
+            if (res.error == VaultError.UNLOCK_FAILED) tracker.recordFailure()
             if (!isStillValid(session, epoch)) return@launch
             val errRes = when (res.error) {
               VaultError.UNLOCK_FAILED -> R.string.backup_rotate_reauth_error

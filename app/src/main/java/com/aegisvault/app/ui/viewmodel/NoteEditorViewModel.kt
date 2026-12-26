@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.R
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.ui.model.passphraseCheckErrorRes
+import com.aegisvault.app.vault.UnlockBackoffTracker
 import com.aegisvault.app.vault.VaultConstants
 import com.aegisvault.app.vault.VaultError
 import com.aegisvault.app.vault.VaultItemMetadata
@@ -1074,6 +1075,7 @@ class NoteEditorViewModel(
 
   fun verifyPassphraseForExport(
     repository: VaultRepository,
+    tracker: UnlockBackoffTracker,
     onAuthorized: (VaultItemMetadata) -> Unit,
   ) {
     val item = _uiState.value.savedMetadata ?: run {
@@ -1082,6 +1084,12 @@ class NoteEditorViewModel(
     }
     val current = _uiState.value.export
     if (current.isVerifying) return
+    if (tracker.isCoolingDown()) {
+      _uiState.update {
+        it.copy(export = it.export.copy(passphraseInput = "", errorRes = R.string.passphrase_wait_error))
+      }
+      return
+    }
     val chars = current.passphraseInput.toCharArray()
     _uiState.update { it.copy(export = it.export.copy(isVerifying = true, errorRes = null)) }
     viewModelScope.launch {
@@ -1092,6 +1100,7 @@ class NoteEditorViewModel(
           _uiState.update { it.copy(export = ExportUiState(step = ExportDialogStep.NONE)) }
           onAuthorized(item)
         } else {
+          if (error == VaultError.UNLOCK_FAILED) tracker.recordFailure()
           _uiState.update {
             it.copy(
               export = it.export.copy(

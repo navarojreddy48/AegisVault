@@ -244,6 +244,7 @@ fun PassphraseUpdateScreen(
                 val message = when (err) {
                   PassphraseUpdateError.TOO_SHORT -> stringResource(R.string.create_vault_strength_short)
                   PassphraseUpdateError.COMMON_PASSWORD -> stringResource(R.string.create_vault_strength_common)
+                  PassphraseUpdateError.WAIT -> stringResource(R.string.passphrase_wait_error)
                   PassphraseUpdateError.MISMATCH -> stringResource(R.string.create_vault_mismatch)
                   PassphraseUpdateError.HARDWARE_UNAVAILABLE -> stringResource(R.string.change_passphrase_hardware_unavailable)
                   PassphraseUpdateError.HARDWARE_TEMPORARY_ERROR -> stringResource(R.string.unlock_error_hardware_key_temporary)

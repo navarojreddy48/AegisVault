@@ -16,6 +16,9 @@ import com.aegisvault.app.platform.BiometricAvailability
 import com.aegisvault.app.platform.BiometricHelper
 import com.aegisvault.app.platform.BiometricPromptOutcome
 import com.aegisvault.app.platform.WindowSecurityState
+import com.aegisvault.app.ui.model.passphraseCheckErrorRes
+import com.aegisvault.app.vault.VaultError
+import com.aegisvault.app.vault.UnlockBackoffTracker
 import com.aegisvault.app.vault.AutoLockTimeout
 import com.aegisvault.app.vault.VaultBackupManager
 import com.aegisvault.app.vault.VaultOperationResult
@@ -181,25 +184,33 @@ class SecuritySettingsViewModel : ViewModel() {
     context: Context,
     repository: VaultRepository,
     session: VaultSession,
+    tracker: UnlockBackoffTracker,
   ) {
     val current = _uiState.value
     if (current.isVerifyingBiometricPassphrase || !session.isActive) return
+    if (tracker.isCoolingDown()) {
+      _uiState.update {
+        it.copy(biometricPassphraseInput = "", biometricDialogErrorRes = R.string.passphrase_wait_error)
+      }
+      return
+    }
     val passChars = current.biometricPassphraseInput.toCharArray()
     _uiState.update { it.copy(isVerifyingBiometricPassphrase = true, biometricDialogErrorRes = null) }
 
     viewModelScope.launch {
       try {
-        val verified = repository.verifyPassphraseAsync(passChars)
+        val error = repository.checkPassphraseAsync(passChars)
+        if (error == VaultError.UNLOCK_FAILED) tracker.recordFailure()
         if (!session.isActive) {
           clearSecrets()
           return@launch
         }
-        if (!verified) {
+        if (error != null) {
           _uiState.update {
             it.copy(
               isVerifyingBiometricPassphrase = false,
               biometricPassphraseInput = "",
-              biometricDialogErrorRes = R.string.settings_biometric_reauth_error,
+              biometricDialogErrorRes = passphraseCheckErrorRes(error, R.string.settings_biometric_reauth_error),
             )
           }
           return@launch

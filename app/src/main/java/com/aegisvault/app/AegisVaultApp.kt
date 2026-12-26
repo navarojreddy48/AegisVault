@@ -3,6 +3,7 @@ package com.aegisvault.app
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
@@ -1054,7 +1055,7 @@ fun AegisVaultApp(
         onToggleShowPassphrase = vm::toggleShowPassphrase,
         onSubmit = {
           val current = sessionManager.currentBinding() ?: return@PassphraseUpdateScreen
-          vm.changePassphrase(current.repository)
+          vm.changePassphrase(current.repository, sessionHolder.backoffTrackerFor(current.repository))
         },
       )
     }
@@ -1411,7 +1412,10 @@ fun AegisVaultApp(
         onToggleExportPassphraseVisibility = itemViewerViewModel::toggleExportPassphraseVisibility,
         onSubmitExportReauth = {
           val current = sessionManager.currentBinding() ?: return@ItemViewerScreen
-          itemViewerViewModel.verifyPassphraseForExport(current.repository) { item ->
+          itemViewerViewModel.verifyPassphraseForExport(
+            current.repository,
+            sessionHolder.backoffTrackerFor(current.repository),
+          ) { item ->
             launchExportPicker(ExportTarget.VIEWER, item)
           }
         },
@@ -1588,7 +1592,10 @@ fun AegisVaultApp(
         },
         onToggleExportPassphraseVisibility = noteEditorViewModel::toggleExportPassphraseVisibility,
         onSubmitExportReauth = {
-          noteEditorViewModel.verifyPassphraseForExport(originRepo) { item ->
+          noteEditorViewModel.verifyPassphraseForExport(
+            originRepo,
+            sessionHolder.backoffTrackerFor(originRepo),
+          ) { item ->
             launchExportPicker(ExportTarget.NOTE_EDITOR, item)
           }
         },
@@ -1718,7 +1725,11 @@ fun AegisVaultApp(
         onToggleShowRotatePassphrase = backupRecoveryViewModel::toggleShowRotatePassphrase,
         onSubmitRotateReauth = {
           sessionManager.currentBinding()?.let { current ->
-            backupRecoveryViewModel.submitRotateReauth(current.repository, current.session)
+            backupRecoveryViewModel.submitRotateReauth(
+              current.repository,
+              current.session,
+              sessionHolder.backoffTrackerFor(current.repository),
+            )
           }
         },
         onProceedToRotateVerify = backupRecoveryViewModel::proceedToRotateVerify,
@@ -1778,7 +1789,12 @@ fun AegisVaultApp(
         onToggleShowBiometricPassphrase = securitySettingsViewModel::toggleShowBiometricPassphrase,
         onSubmitEnableBiometric = {
           sessionManager.currentBinding()?.let { current ->
-            securitySettingsViewModel.submitEnableBiometric(context, current.repository, current.session)
+            securitySettingsViewModel.submitEnableBiometric(
+              context,
+              current.repository,
+              current.session,
+              sessionHolder.backoffTrackerFor(current.repository),
+            )
           }
         },
         onDismissEnableBiometric = securitySettingsViewModel::dismissEnableBiometricDialog,
@@ -1894,6 +1910,14 @@ fun AegisVaultApp(
         },
       ),
     )
+  }
+
+  val incomingShareDropped by sessionHolder.incomingShareDropped.collectAsStateWithLifecycle()
+  LaunchedEffect(incomingShareDropped) {
+    if (incomingShareDropped) {
+      Toast.makeText(context, R.string.incoming_dropped, Toast.LENGTH_LONG).show()
+      sessionHolder.onIncomingShareDropShown()
+    }
   }
 
   incomingShare?.let { share ->

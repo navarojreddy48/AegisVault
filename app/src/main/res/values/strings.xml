@@ -735,6 +735,7 @@
     <string name="incoming_discard">Don\'t save</string>
     <string name="incoming_text_saved">Shared text saved as a note.</string>
     <string name="incoming_unlock_hint">Unlock the vault where you want to save this.</string>
+    <string name="incoming_dropped">Shared content wasn\'t saved. Share it again.</string>
     <string name="incoming_unsupported">AegisVault can\'t save what was shared.</string>
 
     <!-- Hidden Fortress -->
