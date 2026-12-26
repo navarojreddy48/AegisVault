@@ -8,10 +8,23 @@
   An offline, encrypted vault for notes, photos, documents and videos on Android.
 </p>
 
-> [!WARNING]
-> **AegisVault is a test version.** No independent security expert has audited it. Please don't use it for real or sensitive files yet.
+<p align="center">
+  <a href="https://github.com/navarojreddy48/AegisVault/releases/latest/download/AegisVault.apk"><b>Download the APK</b></a>
+  · Android 11 or newer · 66 MB
+</p>
+
+> [!NOTE]
+> **AegisVault is an early release.** An expert has tested the app, but there is no published security audit report. Read [what it can't protect against](#what-it-cant-protect-against), and keep a backup of anything important.
 
 AegisVault keeps private files encrypted on your phone. It has no account, no cloud and no ads, and it doesn't ask for internet access.
+
+## Install
+
+1. On your phone, download [AegisVault.apk](https://github.com/navarojreddy48/AegisVault/releases/latest/download/AegisVault.apk) and open it.
+2. If Android asks, allow installs from your browser. You can turn this off again afterwards.
+3. Create a vault and write its recovery code on paper.
+
+Updates aren't automatic. Get new versions from the [releases page](https://github.com/navarojreddy48/AegisVault/releases) and install them over the old one to keep your vaults. Each release lists the file's SHA-256, so you can check your download.
 
 ## Two vaults
 
