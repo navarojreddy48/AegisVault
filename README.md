@@ -13,10 +13,15 @@
   · Android 11 or newer · 66 MB
 </p>
 
-> [!NOTE]
-> **AegisVault is an early release.** An expert has tested the app, but there is no published security audit report. Read [what it can't protect against](#what-it-cant-protect-against), and keep a backup of anything important.
+## About
 
-AegisVault keeps private files encrypted on your phone. It has no account, no cloud and no ads, and it doesn't ask for internet access.
+AegisVault is a private place on your phone for the things you don't want anyone else to open: ID documents, financial papers, personal photos, videos and notes. Everything you add is encrypted before it's saved, and it's unlocked only when you open the vault.
+
+The app works fully offline. It has no account, no cloud, no ads and no tracking, and it doesn't ask for internet access. Your files stay on your phone unless you export, share or back them up yourself.
+
+You can keep everyday files in **Blackbox**, which opens with a passphrase or your fingerprint. For your most sensitive files there's **Fortress**, which also needs a key held inside your phone's security hardware. Copying the Fortress files to another device isn't enough to open them, even with the passphrase.
+
+If you lose your phone, an encrypted backup and your recovery code bring your files back on a new one. Nobody else can reset or open your vault, including the developer.
 
 ## Install
 
