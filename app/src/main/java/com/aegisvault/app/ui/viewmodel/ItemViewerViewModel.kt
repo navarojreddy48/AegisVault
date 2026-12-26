@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.R
 import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.ui.model.passphraseCheckErrorRes
 import com.aegisvault.app.ui.viewer.AndroidMediaPlayerAdapter
 import com.aegisvault.app.ui.viewer.BoundedUtf8TextDecoder
 import com.aegisvault.app.ui.viewer.DecodedTextPreview
@@ -466,8 +467,8 @@ class ItemViewerViewModel internal constructor(
     }
     viewModelScope.launch {
       try {
-        val ok = repository.verifyPassphraseAsync(chars)
-        if (ok) {
+        val error = repository.checkPassphraseAsync(chars)
+        if (error == null) {
           exportAuthorizedItemId = item.objectFileName()
           _uiState.update {
             it.copy(export = ExportUiState(step = ExportDialogStep.NONE))
@@ -479,7 +480,7 @@ class ItemViewerViewModel internal constructor(
               export = it.export.copy(
                 isVerifying = false,
                 passphraseInput = "",
-                errorRes = R.string.export_reauth_error,
+                errorRes = passphraseCheckErrorRes(error, R.string.export_reauth_error),
               ),
             )
           }

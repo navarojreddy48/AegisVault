@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.R
 import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.ui.model.passphraseCheckErrorRes
 import com.aegisvault.app.vault.VaultConstants
 import com.aegisvault.app.vault.VaultError
 import com.aegisvault.app.vault.VaultItemMetadata
@@ -931,12 +932,25 @@ class NoteEditorViewModel(
     onLeave()
   }
 
+  /**
+   * If all text of a saved note was deleted but not saved, exporting or sharing would silently send
+   * the old text. Asks what to do with the note instead. Returns true if it asked.
+   */
+  private fun askAboutEmptiedNote(): Boolean {
+    val state = _uiState.value
+    if (!state.isExistingNote || state.hasContent || !state.isDirty) return false
+    cancelAutosaveTimers()
+    _uiState.update { it.copy(showEmptyExistingNoteDialog = true, emptyExistingNoteFromSave = true) }
+    return true
+  }
+
   fun requestExport(
     repository: VaultRepository? = null,
     session: VaultSession? = null,
   ) {
     val state = _uiState.value
     if (state.savedMetadata == null && !state.hasContent) return
+    if (askAboutEmptiedNote()) return
     val repo = repository ?: activeSaveRepo
     val sess = session ?: activeSaveSession
     // Pause autosave immediately so the object ID cannot change while the export dialog/picker is open.
@@ -988,6 +1002,7 @@ class NoteEditorViewModel(
   ) {
     val state = _uiState.value
     if (state.savedMetadata == null && !state.hasContent) return
+    if (askAboutEmptiedNote()) return
     val repo = repository ?: activeSaveRepo
     val sess = session ?: activeSaveSession
     exportPausedAutosave = true
@@ -1071,8 +1086,8 @@ class NoteEditorViewModel(
     _uiState.update { it.copy(export = it.export.copy(isVerifying = true, errorRes = null)) }
     viewModelScope.launch {
       try {
-        val ok = repository.verifyPassphraseAsync(chars)
-        if (ok) {
+        val error = repository.checkPassphraseAsync(chars)
+        if (error == null) {
           exportAuthorizedItemId = item.objectFileName()
           _uiState.update { it.copy(export = ExportUiState(step = ExportDialogStep.NONE)) }
           onAuthorized(item)
@@ -1082,7 +1097,7 @@ class NoteEditorViewModel(
               export = it.export.copy(
                 isVerifying = false,
                 passphraseInput = "",
-                errorRes = R.string.export_reauth_error,
+                errorRes = passphraseCheckErrorRes(error, R.string.export_reauth_error),
               ),
             )
           }

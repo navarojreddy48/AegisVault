@@ -15,11 +15,14 @@ import com.aegisvault.app.platform.BiometricHelper
 import com.aegisvault.app.platform.BiometricPromptOutcome
 import com.aegisvault.app.share.CreatedShareGrant
 import com.aegisvault.app.share.ShareGrantStore
+import com.aegisvault.app.ui.model.passphraseCheckErrorRes
 import com.aegisvault.app.vault.UnlockBackoffTracker
+import com.aegisvault.app.vault.VaultError
 import com.aegisvault.app.vault.VaultItemMetadata
 import com.aegisvault.app.vault.VaultOperationResult
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
+import com.aegisvault.app.vault.fileNameWithExtension
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -227,12 +230,12 @@ class ShareFlowViewModel : ViewModel() {
     _uiState.update { it.copy(isVerifying = true, errorRes = null) }
     viewModelScope.launch {
       try {
-        val ok = repo.verifyPassphraseAsync(chars)
+        val error = repo.checkPassphraseAsync(chars)
         if (!session.isActive || targetSession !== session || targetItem !== item) {
           clearOnLock()
           return@launch
         }
-        if (ok) {
+        if (error == null) {
           // Intentionally DO NOT reset tracker (per-vault wrong-passphrase delay rule).
           authorizedItemId = item.objectFileName()
           authorizedSession = session
@@ -245,14 +248,14 @@ class ShareFlowViewModel : ViewModel() {
             onGrantReady = onGrantReady,
           )
         } else {
-          tracker.recordFailure()
+          if (error == VaultError.UNLOCK_FAILED) tracker.recordFailure()
           val nextSec = remainingCooldownSeconds(tracker)
           _uiState.update {
             it.copy(
               isVerifying = false,
               passphraseInput = "",
               cooldownSeconds = nextSec,
-              errorRes = R.string.share_reauth_error,
+              errorRes = passphraseCheckErrorRes(error, R.string.share_reauth_error),
             )
           }
           if (nextSec > 0) {
@@ -461,11 +464,15 @@ class ShareFlowViewModel : ViewModel() {
         errorRes = null,
       )
     }
-    val decRes = repository.readDecryptedItemBytesAsync(session, item)
+    val decRes = try {
+      repository.readDecryptedItemBytesAsync(session, item)
+    } catch (_: OutOfMemoryError) {
+      null
+    }
     val finished = onFlowFinishedCallback
     onFlowFinishedCallback = null
     when (decRes) {
-      is VaultOperationResult.Failure -> {
+      null, is VaultOperationResult.Failure -> {
         targetItem = null
         targetRepository = null
         targetSession = null
@@ -473,7 +480,7 @@ class ShareFlowViewModel : ViewModel() {
         _uiState.update {
           ShareUiState(
             step = ShareDialogStep.NONE,
-            statusMessageRes = R.string.share_error_damaged,
+            statusMessageRes = if (decRes == null) R.string.share_error_memory else R.string.share_error_damaged,
             statusIsError = true,
           )
         }
@@ -489,7 +496,7 @@ class ShareFlowViewModel : ViewModel() {
         }
         val grant = ShareGrantStore.createGrantTakeOwnership(
           plaintextBytes = plaintext,
-          rawName = item.name,
+          rawName = item.fileNameWithExtension(),
           mimeType = item.mimeType,
           authority = authority,
           context = context,

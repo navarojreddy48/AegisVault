@@ -27,6 +27,8 @@ This document summarizes what AegisVault protects, what it does **not** protect,
 
 - **Version 1.1 additions:** Trash (30 days), folders, favourites, and image previews are encrypted with the vault's index key. Note text is searched by decrypting one note at a time in memory. The camera hands pictures over in memory only. Files shared from other apps are saved only after unlocking and confirming. Moving an item to the other vault needs that vault's passphrase, encrypts the item again, verifies the new copy, and only then removes the original.
 
+- **Version 1.1.1 sharing fixes:** A share ends itself after 5 minutes with its own timer, and on screen off through its own receiver, even when no AegisVault screen is open. Reads still check the deadline because Android can delay timers. A hardware key problem is no longer reported or counted as a wrong passphrase, an emptied note is never shared or exported as its old text without asking, and running out of memory stops a share safely.
+
 ## What Is NOT Protected
 
 - **A compromised, rooted, or maliciously controlled unlocked device:** If an attacker has root/OS-level access, memory inspection, accessibility/overlay malware, or physical access while the vault is unlocked, they can capture decrypted data, keys, passphrases, or screen output.

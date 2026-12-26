@@ -1489,10 +1489,20 @@ class VaultRepository(
     verifyPassphrase(passphrase)
   }
 
-  fun verifyPassphrase(passphrase: CharArray): Boolean {
+  suspend fun checkPassphraseAsync(passphrase: CharArray): VaultError? = withContext(Dispatchers.Default) {
+    checkPassphrase(passphrase)
+  }
+
+  fun verifyPassphrase(passphrase: CharArray): Boolean = checkPassphrase(passphrase) == null
+
+  /**
+   * Returns null if [passphrase] opens this vault. Only [VaultError.UNLOCK_FAILED] means it is
+   * wrong. Other errors, such as a hardware key problem, say nothing about the passphrase.
+   */
+  fun checkPassphrase(passphrase: CharArray): VaultError? {
     val header = when (val res = readAndParseHeader()) {
       is VaultOperationResult.Success -> res.value
-      is VaultOperationResult.Failure -> return false
+      is VaultOperationResult.Failure -> return res.error
     }
     var vmk: ByteArray? = null
     return try {
@@ -1500,9 +1510,9 @@ class VaultRepository(
         is VaultOperationResult.Success -> {
           vmk = openRes.value
           recordPassphraseTypedNow()
-          true
+          null
         }
-        is VaultOperationResult.Failure -> false
+        is VaultOperationResult.Failure -> openRes.error
       }
     } finally {
       MemoryWipe.zero(vmk)

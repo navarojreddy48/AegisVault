@@ -1,8 +1,13 @@
 package com.aegisvault.app.share
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.vault.ItemNameSanitizer
@@ -34,6 +39,8 @@ data class CreatedShareGrant(
  * - Holds NO vault key, DEK, [com.aegisvault.app.vault.VaultSession], or repository reference.
  * - Plaintext bytes are wiped with [MemoryWipe.zero] inside the same lock whenever a grant is
  *   replaced, ended, or reaches its 5-minute deadline.
+ * - Each grant ends itself: a timer at its deadline, and its own screen-off receiver registered
+ *   with the application context, so neither depends on an open activity.
  * - [isGrantActive] exposes ONLY whether a grant exists — never the file name, MIME type, or bytes.
  * - Reads and zeroing are serialized under [lock], so a read racing with ending a grant either
  *   returns exact bytes or [READ_UNAVAILABLE], never zeroed bytes.
@@ -53,9 +60,24 @@ object ShareGrantStore {
     val mimeType: String,
     val deadlineElapsedMs: Long,
     val uriString: String?,
-  )
+    val appContext: Context?,
+  ) {
+    /** Ends this grant only, so an old timer or receiver can never end a newer one. */
+    val expiryTimer = Runnable { endIfCurrent(this) }
+    val screenOffReceiver = object : BroadcastReceiver() {
+      override fun onReceive(context: Context?, intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SCREEN_OFF) endIfCurrent(this@ActiveGrant)
+      }
+    }
+
+    fun wipe() {
+      MemoryWipe.zero(bytes)
+      MemoryWipe.zero(tokenBytes)
+    }
+  }
 
   private val lock = Any()
+  private val mainHandler = Handler(Looper.getMainLooper())
   private val secureRandom = SecureRandom()
 
   @Volatile
@@ -97,7 +119,8 @@ object ShareGrantStore {
     context: Context? = null,
   ): CreatedShareGrant {
     var installed = false
-    val uriToRevoke: String?
+    val replaced: ActiveGrant?
+    val grant: ActiveGrant
     val created: CreatedShareGrant
     try {
       val tokenRaw = ByteArray(TOKEN_BYTES)
@@ -110,40 +133,41 @@ object ShareGrantStore {
       val safeMime = mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: FALLBACK_MIME_TYPE
       val shareUri = authority?.let { buildShareUri(it, token) }
 
+      val deadline = clockMs() + GRANT_TTL_MS
+      grant = ActiveGrant(
+        tokenBytes = tokenAscii,
+        bytes = plaintextBytes,
+        displayName = safeName,
+        mimeType = safeMime,
+        deadlineElapsedMs = deadline,
+        uriString = shareUri?.toString(),
+        appContext = context?.applicationContext,
+      )
+      created = CreatedShareGrant(
+        token = token,
+        displayName = safeName,
+        mimeType = safeMime,
+        sizeBytes = plaintextBytes.size.toLong(),
+        deadlineElapsedMs = deadline,
+        uri = shareUri,
+      )
+      // Registered first, so there is no moment when a live grant could miss the screen going off.
+      registerScreenOff(grant)
       synchronized(lock) {
-        val now = clockMs()
-        val deadline = now + GRANT_TTL_MS
-        val old = activeGrant
-        uriToRevoke = old?.uriString
-        if (old != null) {
-          MemoryWipe.zero(old.bytes)
-          MemoryWipe.zero(old.tokenBytes)
-        }
-        activeGrant = ActiveGrant(
-          tokenBytes = tokenAscii,
-          bytes = plaintextBytes,
-          displayName = safeName,
-          mimeType = safeMime,
-          deadlineElapsedMs = deadline,
-          uriString = shareUri?.toString(),
-        )
+        replaced = activeGrant
+        replaced?.wipe()
+        activeGrant = grant
         installed = true
         _isGrantActive.value = true
-        created = CreatedShareGrant(
-          token = token,
-          displayName = safeName,
-          mimeType = safeMime,
-          sizeBytes = plaintextBytes.size.toLong(),
-          deadlineElapsedMs = deadline,
-          uri = shareUri,
-        )
+        // Android may delay this while the app is frozen, so every read also checks the deadline.
+        mainHandler.postDelayed(grant.expiryTimer, GRANT_TTL_MS)
       }
     } finally {
       if (!installed) {
         MemoryWipe.zero(plaintextBytes)
       }
     }
-    revokeUriQuietly(context, uriToRevoke)
+    finishEnded(replaced, context)
     return created
   }
 
@@ -160,10 +184,10 @@ object ShareGrantStore {
       return null
     }
     val candidate = token!!.toByteArray(Charsets.US_ASCII)
-    val uriToRevoke: String?
+    val expired: ActiveGrant?
     val meta: ShareGrantMetadata?
     synchronized(lock) {
-      uriToRevoke = expireIfNeededLocked(clockMs())
+      expired = expireIfNeededLocked(clockMs())
       val grant = activeGrant
       meta = if (grant != null && MessageDigest.isEqual(grant.tokenBytes, candidate)) {
         ShareGrantMetadata(
@@ -175,7 +199,7 @@ object ShareGrantStore {
         null
       }
     }
-    revokeUriQuietly(context, uriToRevoke)
+    finishEnded(expired, context)
     return meta
   }
 
@@ -206,10 +230,10 @@ object ShareGrantStore {
       return READ_UNAVAILABLE
     }
     val candidate = token!!.toByteArray(Charsets.US_ASCII)
-    val uriToRevoke: String?
+    val expired: ActiveGrant?
     val result: Int
     synchronized(lock) {
-      uriToRevoke = expireIfNeededLocked(clockMs())
+      expired = expireIfNeededLocked(clockMs())
       val grant = activeGrant
       if (grant == null || !MessageDigest.isEqual(grant.tokenBytes, candidate)) {
         result = READ_UNAVAILABLE
@@ -224,7 +248,7 @@ object ShareGrantStore {
         result = toCopy
       }
     }
-    revokeUriQuietly(context, uriToRevoke)
+    finishEnded(expired, context)
     return result
   }
 
@@ -233,15 +257,12 @@ object ShareGrantStore {
    * Returns `true` if a grant expired and was ended.
    */
   fun checkExpiry(context: Context? = null): Boolean {
-    val uriToRevoke: String?
+    val expired: ActiveGrant?
     synchronized(lock) {
-      uriToRevoke = expireIfNeededLocked(clockMs())
+      expired = expireIfNeededLocked(clockMs())
     }
-    if (uriToRevoke != null) {
-      revokeUriQuietly(context, uriToRevoke)
-      return true
-    }
-    return false
+    finishEnded(expired, context)
+    return expired != null
   }
 
   /**
@@ -249,21 +270,48 @@ object ShareGrantStore {
    * read URI permission if a [context] is available.
    */
   fun endGrant(context: Context? = null): Boolean {
-    val uriToRevoke: String?
-    val hadGrant: Boolean
+    val ended: ActiveGrant?
     synchronized(lock) {
-      val old = activeGrant
-      hadGrant = old != null
-      uriToRevoke = old?.uriString
-      if (old != null) {
-        MemoryWipe.zero(old.bytes)
-        MemoryWipe.zero(old.tokenBytes)
-        activeGrant = null
-      }
+      ended = activeGrant
+      ended?.wipe()
+      activeGrant = null
       _isGrantActive.value = false
     }
-    revokeUriQuietly(context, uriToRevoke)
-    return hadGrant
+    finishEnded(ended, context)
+    return ended != null
+  }
+
+  private fun endIfCurrent(grant: ActiveGrant) {
+    synchronized(lock) {
+      if (activeGrant !== grant) return
+      grant.wipe()
+      activeGrant = null
+      _isGrantActive.value = false
+    }
+    finishEnded(grant, null)
+  }
+
+  private fun registerScreenOff(grant: ActiveGrant) {
+    val context = grant.appContext ?: return
+    val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      context.registerReceiver(grant.screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    } else {
+      @Suppress("UnspecifiedRegisterReceiverFlag")
+      context.registerReceiver(grant.screenOffReceiver, filter)
+    }
+  }
+
+  /** Stops the timer and receiver of a grant that is already wiped, and revokes its link. */
+  private fun finishEnded(grant: ActiveGrant?, context: Context?) {
+    if (grant == null) return
+    mainHandler.removeCallbacks(grant.expiryTimer)
+    try {
+      grant.appContext?.unregisterReceiver(grant.screenOffReceiver)
+    } catch (_: IllegalArgumentException) {
+      // Already unregistered.
+    }
+    revokeUriQuietly(context ?: grant.appContext, grant.uriString)
   }
 
   internal fun setClockForTesting(customClockMs: () -> Long) {
@@ -282,15 +330,13 @@ object ShareGrantStore {
     activeGrant?.bytes
   }
 
-  private fun expireIfNeededLocked(nowMs: Long): String? {
+  private fun expireIfNeededLocked(nowMs: Long): ActiveGrant? {
     val grant = activeGrant ?: return null
     if (nowMs < grant.deadlineElapsedMs) return null
-    val uri = grant.uriString
-    MemoryWipe.zero(grant.bytes)
-    MemoryWipe.zero(grant.tokenBytes)
+    grant.wipe()
     activeGrant = null
     _isGrantActive.value = false
-    return uri
+    return grant
   }
 
   private fun revokeUriQuietly(context: Context?, uriString: String?) {

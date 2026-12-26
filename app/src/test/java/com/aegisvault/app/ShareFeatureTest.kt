@@ -618,6 +618,168 @@ class ShareFeatureTest {
     session.lock()
   }
 
+  // --- Sharing fixes ---
+
+  private fun newGrant(bytes: ByteArray = byteArrayOf(1, 2, 3)) = ShareGrantStore.createGrantTakeOwnership(
+    plaintextBytes = bytes,
+    rawName = "a.txt",
+    mimeType = "text/plain",
+    authority = ShareGrantStore.providerAuthority(app),
+    context = app,
+  )
+
+  @Test
+  fun grantEndsByItselfAtItsDeadline_andAnOldTimerNeverEndsANewerGrant() {
+    val looper = shadowOf(Looper.getMainLooper())
+    val first = byteArrayOf(1, 2, 3)
+    newGrant(first)
+    looper.idleFor(java.time.Duration.ofMinutes(4))
+    assertTrue(ShareGrantStore.isGrantActive.value)
+    val second = byteArrayOf(4, 5, 6)
+    newGrant(second)
+    // The first grant's deadline passes here.
+    looper.idleFor(java.time.Duration.ofMinutes(2))
+    assertTrue("An old timer must not end a newer grant", ShareGrantStore.isGrantActive.value)
+    looper.idleFor(java.time.Duration.ofMinutes(3).plusSeconds(1))
+    assertFalse(ShareGrantStore.isGrantActive.value)
+    assertTrue(second.all { it == 0.toByte() })
+  }
+
+  @Test
+  fun screenOffEndsGrantWithoutAnyActivity_andReceiverIsRemovedAfterwards() {
+    val shadowApp = shadowOf(app as android.app.Application)
+    fun receivers() = shadowApp.registeredReceivers.count { it.intentFilter.hasAction(Intent.ACTION_SCREEN_OFF) }
+    val before = receivers()
+    val bytes = byteArrayOf(7, 8, 9)
+    newGrant(bytes)
+    newGrant(byteArrayOf(1)).also { assertTrue(bytes.all { b -> b == 0.toByte() }) }
+    assertEquals("A replaced grant must remove its receiver", before + 1, receivers())
+    app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+    shadowOf(Looper.getMainLooper()).idle()
+    assertFalse(ShareGrantStore.isGrantActive.value)
+    assertEquals(before, receivers())
+  }
+
+  private fun reauth(
+    vm: ShareFlowViewModel,
+    repo: VaultRepository,
+    session: VaultSession,
+    item: com.aegisvault.app.vault.VaultItemMetadata,
+    tracker: com.aegisvault.app.vault.UnlockBackoffTracker,
+    passphrase: String,
+    onGrant: (com.aegisvault.app.share.CreatedShareGrant) -> Unit = {},
+  ) {
+    vm.requestShare(item, repo, session, tracker, "Vault", canOfferBiometric = false)
+    vm.proceedToReauth()
+    vm.updatePassphrase(passphrase)
+    vm.verifyPassphraseAndShare(ShareGrantStore.providerAuthority(app), app, onGrant)
+  }
+
+  @Test
+  fun sharedNoteGetsTxtName_butKeepsItsTitleInTheVault() {
+    val (repo, _) = createRepo("txt_name")
+    val session = createAndOpenVault(repo)
+    val note = (repo.saveNote(session, null, "Plan", "x".toByteArray()) as VaultOperationResult.Success).value
+    val vm = ShareFlowViewModel()
+    var name: String? = null
+    val tracker = com.aegisvault.app.vault.UnlockBackoffTracker { 0L }
+    reauth(vm, repo, session, note, tracker, testPassphrase) { name = it.displayName }
+    waitUntil { name != null }
+    assertEquals("Plan.txt", name)
+    val kept = (repo.listDashboardItems(session) as VaultOperationResult.Success).value.single()
+    assertEquals("Plan", kept.metadata.name)
+    session.lock()
+  }
+
+  @Test
+  fun hardwareKeyProblemIsNotCalledAWrongPassphrase_andIsNotCounted() {
+    val provider: FortressKeyProvider = ShareFakeFortressKeyProvider()
+    var failure: FortressCryptoResult<ByteArray>? = null
+    val failing = object : FortressKeyProvider by provider {
+      override fun decryptOuter(vaultId: ByteArray, outerCiphertext: ByteArray, associatedData: ByteArray) =
+        failure ?: provider.decryptOuter(vaultId, outerCiphertext, associatedData)
+    }
+    val (repo, _) = createRepo("fortress_hw", failing)
+    val session = createAndOpenVault(repo, SecurityMode.HARDWARE_BOUND)
+    val note = (repo.saveNote(session, null, "Plan", "x".toByteArray()) as VaultOperationResult.Success).value
+    val tracker = com.aegisvault.app.vault.UnlockBackoffTracker { 0L }
+    for ((result, message) in listOf(
+      FortressCryptoResult.TemporaryFailure("x") to R.string.unlock_error_hardware_key_temporary,
+      FortressCryptoResult.KeyMissing to R.string.unlock_error_hardware_key_missing,
+      FortressCryptoResult.AuthenticationFailed to R.string.unlock_error_hardware_key_mismatch,
+    )) {
+      failure = result
+      val vm = ShareFlowViewModel()
+      reauth(vm, repo, session, note, tracker, testPassphrase)
+      waitUntil { vm.uiState.value.errorRes != null }
+      assertEquals(message, vm.uiState.value.errorRes)
+      assertEquals(0, tracker.failedAttempts)
+
+      val viewer = ItemViewerViewModel()
+      viewer.loadItem(repo, session, note.objectFileName())
+      waitUntil { viewer.uiState.value.item != null }
+      viewer.requestExport()
+      viewer.proceedToExportReauth()
+      viewer.updateExportPassphrase(testPassphrase)
+      viewer.verifyPassphraseForExport(repo) { fail("Must not be authorized") }
+      waitUntil { viewer.uiState.value.export.errorRes != null }
+      assertEquals(message, viewer.uiState.value.export.errorRes)
+      viewer.clearAll()
+    }
+    failure = null
+    val vm = ShareFlowViewModel()
+    reauth(vm, repo, session, note, tracker, "wrong words here")
+    waitUntil { vm.uiState.value.errorRes != null }
+    assertEquals(R.string.share_reauth_error, vm.uiState.value.errorRes)
+    assertEquals(1, tracker.failedAttempts)
+    assertFalse(ShareGrantStore.isGrantActive.value)
+    session.lock()
+  }
+
+  @Test
+  fun runningOutOfMemoryWhileSharingShowsAMessageAndCreatesNoGrant() {
+    val outOfMemory = object : com.aegisvault.app.crypto.CryptoEngine by engine {
+      override fun decryptStream(dek: ByteArray, input: java.io.InputStream, associatedData: ByteArray):
+        com.aegisvault.app.crypto.CryptoResult<ByteArray> = throw OutOfMemoryError("test")
+    }
+    val repo = VaultRepository(
+      vaultDir = File(tempRoot, "oom").apply { mkdirs() },
+      engine = outOfMemory,
+      biometricKeyDeleter = ShareNoOpBiometricKeyDeleter(),
+      fortressKeyProvider = ShareFakeFortressKeyProvider(),
+    )
+    val session = createAndOpenVault(repo)
+    val note = (repo.saveNote(session, null, "Big", "x".toByteArray()) as VaultOperationResult.Success).value
+    val vm = ShareFlowViewModel()
+    reauth(vm, repo, session, note, com.aegisvault.app.vault.UnlockBackoffTracker { 0L }, testPassphrase) {
+      fail("No grant may be created")
+    }
+    waitUntil { vm.uiState.value.statusMessageRes != null }
+    assertEquals(R.string.share_error_memory, vm.uiState.value.statusMessageRes)
+    assertFalse(ShareGrantStore.isGrantActive.value)
+    session.lock()
+  }
+
+  @Test
+  fun emptiedNoteAsksBeforeSharingOrExportingTheOldText() {
+    val (repo, _) = createRepo("emptied_note")
+    val session = createAndOpenVault(repo)
+    val note = (repo.saveNote(session, null, "Plan", "old secret".toByteArray()) as VaultOperationResult.Success).value
+    val vm = com.aegisvault.app.ui.viewmodel.NoteEditorViewModel()
+    vm.loadExistingNote(repo, session, note.objectFileName())
+    waitUntil { vm.uiState.value.savedMetadata != null }
+    vm.updateTitle("")
+    vm.updateBody("")
+    vm.prepareForShare(repo, session) { fail("Must not share the old text") }
+    assertTrue(vm.uiState.value.showEmptyExistingNoteDialog)
+    vm.dismissEmptyExistingNoteDialog()
+    vm.requestExport(repo, session)
+    assertTrue(vm.uiState.value.showEmptyExistingNoteDialog)
+    assertEquals(com.aegisvault.app.ui.viewmodel.ExportDialogStep.NONE, vm.uiState.value.export.step)
+    vm.clearAll()
+    session.lock()
+  }
+
   // --- Merged manifest verification ---
 
   @Test

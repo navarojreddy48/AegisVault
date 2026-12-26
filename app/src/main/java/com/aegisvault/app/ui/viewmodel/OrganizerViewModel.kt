@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.R
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.platform.openTruncatingOutputStream
+import com.aegisvault.app.ui.model.passphraseCheckErrorRes
 import com.aegisvault.app.ui.viewer.InMemoryImageDecoder
 import com.aegisvault.app.vault.DashboardVaultItem
 import com.aegisvault.app.vault.SessionBinding
@@ -25,6 +26,7 @@ import com.aegisvault.app.vault.createFolder
 import com.aegisvault.app.vault.deleteFolder
 import com.aegisvault.app.vault.deleteFromTrash
 import com.aegisvault.app.vault.emptyTrash
+import com.aegisvault.app.vault.fileNameWithExtension
 import com.aegisvault.app.vault.findNotesContaining
 import com.aegisvault.app.vault.listFolders
 import com.aegisvault.app.vault.moveItemsToVault
@@ -524,15 +526,17 @@ class OrganizerViewModel : ViewModel() {
     _uiState.update { it.copy(isBusy = true, input = "", inputErrorRes = null) }
     workJob = viewModelScope.launch {
       try {
-        val ok = binding.repository.verifyPassphraseAsync(chars)
+        val error = binding.repository.checkPassphraseAsync(chars)
         if (!stillValid(binding, startedAt)) return@launch
-        if (ok) {
+        if (error == null) {
           exportAuthorizedIds = ids
           _uiState.update { it.copy(isBusy = false, dialog = null) }
           onAuthorized()
         } else {
-          tracker.recordFailure()
-          _uiState.update { it.copy(isBusy = false, inputErrorRes = R.string.passphrase_check_error) }
+          if (error == VaultError.UNLOCK_FAILED) tracker.recordFailure()
+          _uiState.update {
+            it.copy(isBusy = false, inputErrorRes = passphraseCheckErrorRes(error, R.string.passphrase_check_error))
+          }
         }
       } finally {
         MemoryWipe.zero(chars)
@@ -606,7 +610,7 @@ class OrganizerViewModel : ViewModel() {
         resolver,
         parent,
         item.metadata.mimeType.ifBlank { "application/octet-stream" },
-        exportFileName(item),
+        item.metadata.fileNameWithExtension(),
       ) ?: return false
       target = uri
       val result = openTruncatingOutputStream(resolver, uri).use { out ->
@@ -643,10 +647,5 @@ class OrganizerViewModel : ViewModel() {
     const val MIN_NOTE_SEARCH_LENGTH = 2
     const val NOTE_SEARCH_DELAY_MS = 350L
     const val MAX_THUMBNAILS_IN_MEMORY = 120
-
-    fun exportFileName(item: DashboardVaultItem): String {
-      val name = item.metadata.name
-      return if (item.metadata.type == VaultItemType.NOTE && !name.endsWith(".txt", ignoreCase = true)) "$name.txt" else name
-    }
   }
 }

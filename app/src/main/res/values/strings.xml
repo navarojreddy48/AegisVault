@@ -438,7 +438,7 @@
     <string name="note_empty_existing_save_body">You deleted all text from this note. It has not been autosaved empty. Choose what to do.</string>
     <string name="note_empty_keep_previous">Keep previous version</string>
     <string name="note_empty_save_empty">Save empty note</string>
-    <string name="note_empty_delete">Delete note</string>
+    <string name="note_empty_delete">Move note to Trash</string>
     <string name="note_leave_failed_title">Note could not be saved</string>
     <string name="note_leave_failed_body">Your latest edits could not be encrypted and saved. Retry, leave without saving these edits, or stay in the editor.</string>
     <string name="note_leave_failed_retry">Retry</string>
@@ -610,6 +610,7 @@
     <string name="share_biometric_unavailable">Fingerprint confirmation is unavailable right now. Enter your passphrase instead.</string>
     <string name="share_biometric_failed">Fingerprint confirmation failed. Sharing was stopped.</string>
     <string name="share_in_progress">Preparing decrypted file in memory…</string>
+    <string name="share_error_memory">Your phone doesn\'t have enough free memory to share this item. Close other apps and try again. Nothing was shared.</string>
     <string name="share_error_damaged">This item could not be verified or decrypted. Nothing was shared.</string>
     <string name="share_error_launch_failed">No app could handle sharing this item. Sharing was stopped.</string>
     <string name="share_active_banner_text">A file is available to the app you shared with</string>
@@ -673,6 +674,7 @@
     <string name="search_notes_running">Searching inside notes…</string>
     <string name="organizer_low_storage">Your phone is low on storage. Free some space and try again.</string>
     <string name="organizer_progress">%1$d of %2$d done</string>
+    <string name="passphrase_check_unavailable">The vault could not be checked, so nothing was sent. Lock the vault and try again.</string>
     <string name="passphrase_check_error">Check the passphrase and try again.</string>
     <string name="passphrase_wait_error">Too many wrong attempts. Wait a minute, then try again.</string>
     <string name="passphrase_toggle_visibility">Show or hide what you typed</string>

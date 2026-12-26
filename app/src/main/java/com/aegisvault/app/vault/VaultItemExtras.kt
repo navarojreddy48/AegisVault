@@ -102,3 +102,7 @@ object FolderNames {
       name.none { it.isISOControl() } &&
       name.toByteArray(Charsets.UTF_8).size <= VaultConstants.MAX_FOLDER_NAME_BYTES
 }
+
+/** Notes have no file extension in the vault, but other apps need one to open them. */
+fun VaultItemMetadata.fileNameWithExtension(): String =
+  if (type == VaultItemType.NOTE && !name.endsWith(".txt", ignoreCase = true)) "${name.take(200)}.txt" else name
