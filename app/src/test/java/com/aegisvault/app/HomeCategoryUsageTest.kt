@@ -220,10 +220,11 @@ class HomeCategoryUsageTest {
     composeTestRule.onNodeWithTag("home_category_tile_images").assertIsDisplayed()
     composeTestRule.onNodeWithTag("home_category_tile_documents").assertIsDisplayed()
     composeTestRule.onNodeWithTag("home_category_tile_videos").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("home_category_tile_logins").assertExists()
     composeTestRule.onNode(hasText("2 items")).assertIsDisplayed()
     composeTestRule.onNode(hasText("1 item")).assertIsDisplayed()
     composeTestRule.onAllNodes(hasText("0 items")).fetchSemanticsNodes().let {
-      assertEquals(2, it.size)
+      assertEquals(3, it.size)
     }
 
     // Removed home controls must not exist

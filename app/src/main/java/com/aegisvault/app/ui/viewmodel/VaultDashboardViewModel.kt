@@ -105,7 +105,7 @@ data class VaultDashboardUiState(
 
   fun countFor(category: VaultCategory): Int {
     val allItems = (contentState as? DashboardContentState.Ready)?.items ?: return 0
-    return allItems.count { category.matches(it.metadata.type) }
+    return allItems.count { category.matches(it.metadata) }
   }
 
   /**
@@ -136,7 +136,7 @@ data class VaultDashboardUiState(
   ): List<DashboardVaultItem> {
     val allItems = (contentState as? DashboardContentState.Ready)?.items ?: return emptyList()
     return sortItems(
-      items = allItems.filter { category.matches(it.metadata.type) && filter.matches(it) },
+      items = allItems.filter { category.matches(it.metadata) && filter.matches(it) },
       sortOrder = sortOrderFor(category),
       usageTimes = usageTimes,
     )

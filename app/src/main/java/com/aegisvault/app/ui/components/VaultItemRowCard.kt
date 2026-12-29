@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -58,6 +59,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
+import com.aegisvault.app.login.LoginEntry
+import com.aegisvault.app.login.isLogin
 import com.aegisvault.app.ui.theme.AegisCardShape
 import com.aegisvault.app.ui.theme.AegisDialogSurface
 import com.aegisvault.app.ui.theme.AegisGlassFillMid
@@ -113,6 +116,7 @@ fun VaultItemRowCard(
     item.metadata.mimeType == "text/plain" -> Icons.AutoMirrored.Outlined.TextSnippet
     item.metadata.type == VaultItemType.IMAGE -> Icons.Outlined.Image
     item.metadata.type == VaultItemType.VIDEO -> Icons.Outlined.Videocam
+    item.metadata.isLogin -> Icons.Outlined.Key
     item.metadata.type == VaultItemType.NOTE -> Icons.Outlined.EditNote
     else -> Icons.Outlined.Description
   }
@@ -376,6 +380,7 @@ internal fun itemTypeLabelRes(mimeType: String, itemType: VaultItemType): Int = 
   "image/webp" -> R.string.dashboard_item_type_webp
   "image/heic" -> R.string.dashboard_item_type_heic
   "text/plain" -> R.string.dashboard_item_type_text
+  LoginEntry.MIME_TYPE -> R.string.dashboard_item_type_login
   "video/mp4" -> R.string.dashboard_item_type_mp4
   "video/quicktime" -> R.string.dashboard_item_type_mov
   "video/3gpp" -> R.string.dashboard_item_type_3gp

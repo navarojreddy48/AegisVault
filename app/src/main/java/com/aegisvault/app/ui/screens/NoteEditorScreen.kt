@@ -33,6 +33,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,6 +98,8 @@ fun NoteEditorScreen(
   onLockVault: () -> Unit,
   onRequestExport: () -> Unit,
   onRequestShare: () -> Unit = {},
+  onRequestPrint: () -> Unit = {},
+  onRequestPasswordPdf: () -> Unit = {},
   onContinueExportWarning: () -> Unit,
   onExportPassphraseChange: (String) -> Unit,
   onToggleExportPassphraseVisibility: () -> Unit,
@@ -157,6 +161,26 @@ fun NoteEditorScreen(
                         onRequestShare()
                       },
                       modifier = Modifier.testTag("note_menu_share"),
+                    )
+                  }
+                  if (uiState.savedMetadata != null || uiState.hasContent) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.pdf_password_action)) },
+                      leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onRequestPasswordPdf()
+                      },
+                      modifier = Modifier.testTag("note_menu_password_pdf"),
+                    )
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.print_action)) },
+                      leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onRequestPrint()
+                      },
+                      modifier = Modifier.testTag("note_menu_print"),
                     )
                   }
                   if (uiState.savedMetadata != null) {

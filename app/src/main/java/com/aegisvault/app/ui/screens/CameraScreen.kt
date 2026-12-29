@@ -195,7 +195,7 @@ fun CameraScreen(
 }
 
 @Composable
-private fun CameraPreview(
+internal fun CameraPreview(
   modifier: Modifier,
   captureEnabled: Boolean,
   onCaptureStarted: () -> Int,
@@ -276,5 +276,5 @@ private fun CameraPreview(
   }
 }
 
-private fun hasCameraPermission(context: Context): Boolean =
+internal fun hasCameraPermission(context: Context): Boolean =
   ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

@@ -48,16 +48,21 @@ The recovery code opens either vault without its passphrase, so keep it on paper
 
 - **Notes** with autosave, and search inside note text
 - **Images (including HEIC), PDFs, text files and videos** up to 50 MB each, opened inside the app
+- **Saved logins** with a password generator, 6-digit login codes that work offline, and copied text that clears after 30 seconds
 - **Camera scan** straight into the vault, as photos or one PDF, with crop and rotate
 - **Photo grid**, and swiping from one photo to the next
 - **Folders, favourites, pinned items, sorting** and encrypted image previews
 - **Trash** that keeps deleted items until you delete them for good
 - **Vault health check** that opens every file to make sure it can still be read
 - **Share to AegisVault** from other apps, and share single items out after confirming
+- **Photos without unlocking**: if you turn it on, take photos straight into Blackbox while it's locked. Nobody can see them until you unlock.
+- **Show only one item** when you hand someone your phone. Leaving it locks the vault.
+- **Print**, or **share as a PDF with a password**
 - **Hide details** on a photo with solid boxes and add text across it, then share only that copy
 - **Remove originals** from the phone after import, once the vault copy is checked
 - **Move items** between the two vaults
 - **Encrypted backups** that open only with the recovery code, with a test restore and a reminder inside the app
+- **Split recovery code**: three parts for three people, and any two of them make the code
 - **Passphrase suggestions** of five random words
 - **Auto-lock** with a short warning, blocked screenshots and a growing delay after wrong passphrases
 
@@ -69,6 +74,7 @@ The recovery code opens either vault without its passphrase, so keep it on paper
 | Keys, file list and backup details | XChaCha20-Poly1305 |
 | Files and notes | AES-GCM-HKDF streaming, with a new random key for each file and each note save |
 | Separate keys for separate jobs | HKDF-HMAC-SHA256 |
+| Photos taken while locked | HPKE with X25519 and AES-256-GCM |
 | Fortress and fingerprint keys | AES-256-GCM in the Android Keystore, hardware-backed |
 
 The encryption comes from [Google Tink](https://github.com/tink-crypto/tink-java) and [Bouncy Castle](https://www.bouncycastle.org/). Changes to encrypted files are detected, and damaged files are refused.
@@ -78,7 +84,7 @@ The encryption comes from [Google Tink](https://github.com/tink-crypto/tink-java
 - A hacked or rooted phone, or malware running while a vault is open
 - A weak or reused passphrase, especially for Blackbox
 - Someone replacing the whole vault with an older copy of it
-- Copies outside the vault, such as the original photo in your gallery or a file you exported or shared
+- Copies outside the vault, such as the original photo in your gallery or a file you exported, printed or shared
 - Losing both your passphrase and your recovery code. Nobody can reset a vault.
 
 Uninstalling the app or clearing its data deletes your vaults, so keep a backup somewhere else.

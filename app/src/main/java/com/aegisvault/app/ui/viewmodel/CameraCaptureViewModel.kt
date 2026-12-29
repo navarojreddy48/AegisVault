@@ -62,7 +62,7 @@ class CameraCaptureViewModel : ViewModel() {
   /** Takes ownership of [jpeg] and wipes it. */
   fun onCaptured(jpeg: ByteArray, rotationDegrees: Int, startedAt: Int) {
     viewModelScope.launch {
-      val result = withContext(Dispatchers.Default) { preparePage(jpeg, rotationDegrees) }
+      val result = withContext(Dispatchers.Default) { CapturedPhotos.prepare(jpeg, rotationDegrees) }
       if (epoch.get() != startedAt) {
         MemoryWipe.zero(result?.first?.bytes)
         return@launch
@@ -77,45 +77,6 @@ class CameraCaptureViewModel : ViewModel() {
   }
 
   fun currentEpoch(): Int = epoch.get()
-
-  private fun preparePage(jpeg: ByteArray, rotationDegrees: Int): Pair<JpegPage, ImageBitmap>? {
-    try {
-      val decoded = InMemoryImageDecoder.decodeSampled(jpeg, PAGE_LONG_SIDE_PX, applyExif = false) ?: return null
-      val upright = if (rotationDegrees % 360 == 0) {
-        decoded
-      } else {
-        Bitmap.createBitmap(
-          decoded, 0, 0, decoded.width, decoded.height,
-          Matrix().apply { postRotate(rotationDegrees.toFloat()) }, true,
-        ).also { if (it !== decoded) decoded.recycle() }
-      }
-      return encodePage(upright, CAPTURE_QUALITY)
-    } catch (_: OutOfMemoryError) {
-      return null
-    } finally {
-      MemoryWipe.zero(jpeg)
-    }
-  }
-
-  /** Takes ownership of [bitmap]. */
-  private fun encodePage(bitmap: Bitmap, quality: Int): Pair<JpegPage, ImageBitmap>? {
-    val out = WipingByteArrayOutputStream()
-    try {
-      if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) return null
-      val page = JpegPage(out.toByteArray(), bitmap.width, bitmap.height)
-      val scale = PREVIEW_PX.toFloat() / maxOf(bitmap.width, bitmap.height)
-      val preview = Bitmap.createScaledBitmap(
-        bitmap,
-        (bitmap.width * scale).toInt().coerceAtLeast(1),
-        (bitmap.height * scale).toInt().coerceAtLeast(1),
-        true,
-      )
-      if (preview !== bitmap) bitmap.recycle()
-      return page to preview.asImageBitmap()
-    } finally {
-      out.wipe()
-    }
-  }
 
   fun openEditor(index: Int) {
     if (_uiState.value.isBusy || index !in pages.indices) return
@@ -207,7 +168,7 @@ class CameraCaptureViewModel : ViewModel() {
         Matrix().apply { postRotate(90f * editor.quarterTurns) }, true,
       )
       if (edited !== decoded) decoded.recycle()
-      return encodePage(edited, EDITED_QUALITY)
+      return CapturedPhotos.encode(edited, EDITED_QUALITY)
     } catch (_: OutOfMemoryError) {
       return null
     }
@@ -303,9 +264,53 @@ class CameraCaptureViewModel : ViewModel() {
   companion object {
     const val MAX_PAGES = 30
     const val PAGE_LONG_SIDE_PX = VaultConstants.MAX_IMAGE_DECODE_DIMENSION_PX
-    private const val PREVIEW_PX = 240
     private const val EDITOR_PX = 1600
-    private const val CAPTURE_QUALITY = 88
     private const val EDITED_QUALITY = 92
+  }
+}
+
+/** Turns camera output into upright JPEG pages, in memory. */
+internal object CapturedPhotos {
+  private const val PREVIEW_PX = 240
+  private const val CAPTURE_QUALITY = 88
+
+  /** Takes ownership of [jpeg] and wipes it. Returns the page and a small preview. */
+  fun prepare(jpeg: ByteArray, rotationDegrees: Int): Pair<JpegPage, ImageBitmap>? {
+    try {
+      val decoded = InMemoryImageDecoder.decodeSampled(jpeg, CameraCaptureViewModel.PAGE_LONG_SIDE_PX, applyExif = false) ?: return null
+      val upright = if (rotationDegrees % 360 == 0) {
+        decoded
+      } else {
+        Bitmap.createBitmap(
+          decoded, 0, 0, decoded.width, decoded.height,
+          Matrix().apply { postRotate(rotationDegrees.toFloat()) }, true,
+        ).also { if (it !== decoded) decoded.recycle() }
+      }
+      return encode(upright, CAPTURE_QUALITY)
+    } catch (_: OutOfMemoryError) {
+      return null
+    } finally {
+      MemoryWipe.zero(jpeg)
+    }
+  }
+
+  /** Takes ownership of [bitmap]. */
+  fun encode(bitmap: Bitmap, quality: Int): Pair<JpegPage, ImageBitmap>? {
+    val out = WipingByteArrayOutputStream()
+    try {
+      if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) return null
+      val page = JpegPage(out.toByteArray(), bitmap.width, bitmap.height)
+      val scale = PREVIEW_PX.toFloat() / maxOf(bitmap.width, bitmap.height)
+      val preview = Bitmap.createScaledBitmap(
+        bitmap,
+        (bitmap.width * scale).toInt().coerceAtLeast(1),
+        (bitmap.height * scale).toInt().coerceAtLeast(1),
+        true,
+      )
+      if (preview !== bitmap) bitmap.recycle()
+      return page to preview.asImageBitmap()
+    } finally {
+      out.wipe()
+    }
   }
 }

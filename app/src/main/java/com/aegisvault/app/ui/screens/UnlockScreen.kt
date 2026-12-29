@@ -58,6 +58,8 @@ import com.aegisvault.app.ui.components.GlassTextField
 import com.aegisvault.app.ui.components.RemoveUnfinishedSetupDialog
 import com.aegisvault.app.ui.components.ShareGrantActiveBanner
 import com.aegisvault.app.ui.components.UnfinishedSetupCard
+import com.aegisvault.app.ui.components.CombineRecoveryPartsButton
+import androidx.compose.material.icons.outlined.CameraAlt
 import com.aegisvault.app.ui.theme.AegisGlassFillHigh
 import com.aegisvault.app.ui.viewmodel.UnlockErrorType
 import com.aegisvault.app.ui.viewmodel.UnlockMode
@@ -87,6 +89,8 @@ fun UnlockScreen(
   onSwitchVaultClick: () -> Unit = {},
   onAddAnotherVaultClick: () -> Unit = {},
   onGoToCreateVault: () -> Unit,
+  /** Set only when Blackbox may take photos while locked. */
+  onSnapClick: (() -> Unit)? = null,
 ) {
   val resolvedLabel = vaultLabel ?: stringResource(
     when {
@@ -387,6 +391,20 @@ fun UnlockScreen(
               modifier = Modifier.fillMaxWidth(),
               testTag = "unlock_switch_mode_button",
             )
+            if (isRecovery) {
+              CombineRecoveryPartsButton(enabled = !uiState.isWorking && uiState.cooldownSeconds == 0, onCode = onInputChange)
+            }
+            if (onSnapClick != null) {
+              GlassButton(
+                text = stringResource(R.string.snap_title),
+                onClick = onSnapClick,
+                isPrimary = false,
+                enabled = !uiState.isWorking,
+                leadingIcon = Icons.Outlined.CameraAlt,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "unlock_snap_button",
+              )
+            }
           }
 
           Column(

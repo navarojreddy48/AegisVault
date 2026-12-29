@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
@@ -88,6 +89,7 @@ import com.aegisvault.app.ui.theme.AegisDialogSurface
 import com.aegisvault.app.ui.theme.AegisTypeDocument
 import com.aegisvault.app.ui.theme.AegisTypeImage
 import com.aegisvault.app.ui.theme.AegisTypeNote
+import com.aegisvault.app.ui.theme.AegisTypeText
 import com.aegisvault.app.ui.theme.AegisTypeVideo
 import com.aegisvault.app.ui.viewmodel.DashboardContentState
 import com.aegisvault.app.ui.viewmodel.ItemFilter
@@ -155,6 +157,7 @@ fun CategoryScreen(
     VaultCategory.IMAGES -> stringResource(R.string.category_add_images_cd)
     VaultCategory.DOCUMENTS -> stringResource(R.string.category_add_documents_cd)
     VaultCategory.VIDEOS -> stringResource(R.string.category_add_videos_cd)
+    VaultCategory.LOGINS -> stringResource(R.string.login_new_title)
   }
 
   AegisBackground {
@@ -469,6 +472,12 @@ fun CategoryScreen(
                       AegisTypeVideo,
                       R.string.category_videos_empty_title,
                       R.string.category_videos_empty_body,
+                    )
+                    VaultCategory.LOGINS -> EmptyMeta(
+                      Icons.Outlined.Key,
+                      AegisTypeText,
+                      R.string.category_logins_empty_title,
+                      R.string.category_logins_empty_body,
                     )
                   }
                   CategoryStatusCard {

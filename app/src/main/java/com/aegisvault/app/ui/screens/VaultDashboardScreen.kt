@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
@@ -80,6 +81,7 @@ import com.aegisvault.app.ui.theme.AegisGlassFillMid
 import com.aegisvault.app.ui.theme.AegisTypeDocument
 import com.aegisvault.app.ui.theme.AegisTypeImage
 import com.aegisvault.app.ui.theme.AegisTypeNote
+import com.aegisvault.app.ui.theme.AegisTypeText
 import com.aegisvault.app.ui.theme.AegisTypeVideo
 import com.aegisvault.app.ui.viewmodel.DashboardContentState
 import com.aegisvault.app.ui.viewmodel.ItemFilter
@@ -702,6 +704,10 @@ private fun CategoryTileCard(
     VaultCategory.VIDEOS -> {
       icon = Icons.Outlined.Videocam
       tint = AegisTypeVideo
+    }
+    VaultCategory.LOGINS -> {
+      icon = Icons.Outlined.Key
+      tint = AegisTypeText
     }
   }
   val countLabel = if (itemCount == 1) {

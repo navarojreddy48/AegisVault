@@ -45,7 +45,12 @@ import com.aegisvault.app.crypto.PinVerifier
 import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.debug.ROUTE_DEBUG_SELF_TEST
 import com.aegisvault.app.debug.registerDebugDestinations
+import com.aegisvault.app.login.isLogin
 import com.aegisvault.app.navigation.AegisRoute
+import com.aegisvault.app.platform.SecretClipboard
+import com.aegisvault.app.platform.VaultPrinter
+import com.aegisvault.app.ui.components.PdfPasswordDialog
+import com.aegisvault.app.ui.viewmodel.ShareOutput
 import com.aegisvault.app.platform.WindowSecurityState
 import com.aegisvault.app.share.ShareGrantStore
 import com.aegisvault.app.share.ShareIntentLauncher
@@ -60,6 +65,14 @@ import com.aegisvault.app.ui.model.VaultCategory
 import com.aegisvault.app.ui.screens.AddVaultChoiceScreen
 import com.aegisvault.app.ui.screens.BackupRecoveryScreen
 import com.aegisvault.app.ui.screens.CameraScreen
+import com.aegisvault.app.ui.screens.LoginActions
+import com.aegisvault.app.ui.screens.LoginScreen
+import com.aegisvault.app.ui.screens.SnapScreen
+import com.aegisvault.app.ui.screens.SnapSettingsSection
+import com.aegisvault.app.ui.components.SplitRecoveryCard
+import com.aegisvault.app.ui.viewmodel.SnapViewModel
+import com.aegisvault.app.ui.viewmodel.SplitRecoveryViewModel
+import androidx.compose.runtime.produceState
 import com.aegisvault.app.ui.screens.CategoryScreen
 import com.aegisvault.app.ui.screens.CreateVaultScreen
 import com.aegisvault.app.ui.screens.HideDetailsActions
@@ -76,6 +89,7 @@ import com.aegisvault.app.ui.screens.VaultDashboardScreen
 import com.aegisvault.app.ui.screens.WelcomeScreen
 import com.aegisvault.app.ui.viewmodel.BackupRecoveryViewModel
 import com.aegisvault.app.ui.viewmodel.CameraCaptureViewModel
+import com.aegisvault.app.ui.viewmodel.LoginViewModel
 import com.aegisvault.app.ui.viewmodel.CreateVaultError
 import com.aegisvault.app.ui.viewmodel.CreateVaultViewModel
 import com.aegisvault.app.ui.viewmodel.ItemFilter
@@ -185,6 +199,9 @@ fun AegisVaultApp(
   val shareFlowViewModel: ShareFlowViewModel = viewModel()
   val organizerViewModel: OrganizerViewModel = viewModel()
   val cameraViewModel: CameraCaptureViewModel = viewModel()
+  val loginViewModel: LoginViewModel = viewModel()
+  val splitRecoveryViewModel: SplitRecoveryViewModel = viewModel()
+  val snapViewModel: SnapViewModel = viewModel()
   val organizerState by organizerViewModel.uiState.collectAsStateWithLifecycle()
   val incomingShare by sessionHolder.incomingShare.collectAsStateWithLifecycle()
   val sessionState by sessionManager.state.collectAsStateWithLifecycle()
@@ -236,6 +253,8 @@ fun AegisVaultApp(
     shareFlowViewModel.clearOnLock()
     organizerViewModel.clearOnLock()
     cameraViewModel.clearAll()
+    loginViewModel.clearAll()
+    splitRecoveryViewModel.close()
     dashboardViewModel.resetTransientState()
     itemViewerViewModel.clearAll()
     noteEditorViewModel.clearAll()
@@ -250,6 +269,7 @@ fun AegisVaultApp(
     session: VaultSession,
     onFlowFinished: (() -> Unit)? = null,
     edit: PhotoCopyEdit? = null,
+    output: ShareOutput = ShareOutput.File,
   ) {
     // Pause any playing video immediately when Share is tapped.
     itemViewerViewModel.pauseVideo()
@@ -271,6 +291,7 @@ fun AegisVaultApp(
       canOfferBiometric = canOfferBiometric,
       onFlowFinished = onFlowFinished,
       edit = edit,
+      output = output,
     )
   }
 
@@ -920,8 +941,23 @@ fun AegisVaultApp(
         }
       }
       val canGoBack = navController.previousBackStackEntry != null
+      val canSnap by produceState(false, unlockRepository, slotInfo) {
+        val isBlackbox = slotInfo is VaultSlotInfo.Valid && slotInfo.securityMode == SecurityMode.STANDARD
+        value = isBlackbox && unlockRepository != null &&
+          withContext(Dispatchers.IO) { unlockRepository.snapInbox.isEnabled() }
+      }
       UnlockScreen(
         uiState = uiState,
+        onSnapClick = if (canSnap) {
+          {
+            unlockViewModel.cancelBiometricPrompt()
+            unlockViewModel.clearInput()
+            snapViewModel.reset()
+            navController.navigate(AegisRoute.ROUTE_SNAP) { launchSingleTop = true }
+          }
+        } else {
+          null
+        },
         vaultLabel = unlockLabel,
         showSwitchVault = showSwitchVault,
         showAddAnotherVault = showAddAnotherVault,
@@ -1096,6 +1132,16 @@ fun AegisVaultApp(
 
       LaunchedEffect(binding.session, binding.repository) {
         dashboardViewModel.loadItems(binding.repository, binding.session)
+        snapViewModel.importWaiting(binding) { result ->
+          if (result.remaining > 0) {
+            organizerViewModel.showMessage(
+              OrganizerMessage(R.string.snap_import_failed, listOf(result.remaining), isError = true),
+            )
+          } else if (result.imported > 0) {
+            organizerViewModel.showMessage(OrganizerMessage(R.string.snap_imported, listOf(result.imported)))
+          }
+          if (result.imported > 0) reloadItems()
+        }
       }
 
       VaultDashboardScreen(
@@ -1154,7 +1200,10 @@ fun AegisVaultApp(
         onDismissDamagedDialog = dashboardViewModel::dismissDamagedDialog,
         onOpenItem = { item ->
           val current = sessionManager.currentBinding() ?: return@VaultDashboardScreen
-          if (item.metadata.type == VaultItemType.NOTE) {
+          if (item.metadata.isLogin) {
+            loginViewModel.open(current, item.id)
+            navController.navigate(AegisRoute.ROUTE_LOGIN) { launchSingleTop = true }
+          } else if (item.metadata.type == VaultItemType.NOTE) {
             beginNoteSession(item.id, current.repository, current.session)
             navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
           } else {
@@ -1241,7 +1290,7 @@ fun AegisVaultApp(
           VaultCategory.IMAGES -> VaultConstants.IMAGE_IMPORT_MIME_TYPES
           VaultCategory.DOCUMENTS -> VaultConstants.DOCUMENT_IMPORT_MIME_TYPES
           VaultCategory.VIDEOS -> VaultConstants.VIDEO_IMPORT_MIME_TYPES
-          VaultCategory.NOTES -> return
+          VaultCategory.NOTES, VaultCategory.LOGINS -> return
         }
         sessionManager.beginSystemFilePickerException(
           pickerKind = SystemPickerKind.IMPORT,
@@ -1290,6 +1339,9 @@ fun AegisVaultApp(
             val current = sessionManager.currentBinding() ?: return@CategoryScreen
             beginNoteSession(null, current.repository, current.session)
             navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
+          } else if (category == VaultCategory.LOGINS) {
+            loginViewModel.openNew()
+            navController.navigate(AegisRoute.ROUTE_LOGIN) { launchSingleTop = true }
           } else {
             launchCategoryImportPicker()
           }
@@ -1329,7 +1381,10 @@ fun AegisVaultApp(
         onDismissDamagedDialog = dashboardViewModel::dismissDamagedDialog,
         onOpenItem = { item ->
           val current = sessionManager.currentBinding() ?: return@CategoryScreen
-          if (item.metadata.type == VaultItemType.NOTE) {
+          if (item.metadata.isLogin) {
+            loginViewModel.open(current, item.id)
+            navController.navigate(AegisRoute.ROUTE_LOGIN) { launchSingleTop = true }
+          } else if (item.metadata.type == VaultItemType.NOTE) {
             beginNoteSession(item.id, current.repository, current.session)
             navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
           } else {
@@ -1357,6 +1412,47 @@ fun AegisVaultApp(
         onRestore = { id -> withBinding { organizerViewModel.restoreFromTrash(it, setOf(id), ::reloadItems) } },
         onOpenDialog = organizerViewModel::openDialog,
         onDismissMessage = organizerViewModel::dismissMessage,
+      )
+    }
+
+    composable(AegisRoute.ROUTE_LOGIN) {
+      val binding = sessionManager.currentBinding()
+      if (!sessionState.isUnlocked || binding == null) return@composable
+      val loginState by loginViewModel.uiState.collectAsStateWithLifecycle()
+
+      fun leave() {
+        if (navController.currentDestination?.route == AegisRoute.ROUTE_LOGIN) navController.popBackStack()
+        loginViewModel.clearAll()
+      }
+
+      if (!loginState.isOpen) return@composable
+      LoginScreen(
+        state = loginState,
+        isFortress = binding.session.securityMode == SecurityMode.HARDWARE_BOUND,
+        actions = LoginActions(
+          onEdit = loginViewModel::startEditing,
+          onChange = { change ->
+            sessionManager.recordUserInteraction()
+            loginViewModel.edit(change)
+          },
+          onTogglePassword = loginViewModel::toggleShowPassword,
+          onGenerate = loginViewModel::generatePassword,
+          onCopy = { secret -> loginViewModel.showCopied(SecretClipboard.copy(context, secret)) },
+          onSave = { withBinding { loginViewModel.save(it, onSaved = ::reloadItems) } },
+          onBack = { loginViewModel.requestBack(::leave) },
+          onDismissDiscard = loginViewModel::dismissDiscard,
+          onConfirmDiscard = { loginViewModel.confirmDiscard(::leave) },
+          onOpenAsText = {
+            val current = sessionManager.currentBinding()
+            val itemId = loginState.itemId
+            if (current != null && itemId != null) {
+              leave()
+              beginNoteSession(itemId, current.repository, current.session)
+              navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
+            }
+          },
+          onLockVault = { lockVault() },
+        ),
       )
     }
 
@@ -1436,6 +1532,7 @@ fun AegisVaultApp(
         }
       }
 
+      var askPdfPassword by remember { mutableStateOf(false) }
       ItemViewerScreen(
         uiState = uiState,
         vaultLabel = activeLabel,
@@ -1464,6 +1561,17 @@ fun AegisVaultApp(
           val item = uiState.item ?: return@ItemViewerScreen
           val current = sessionManager.currentBinding() ?: return@ItemViewerScreen
           startShareFlow(item, current.repository, current.session)
+        },
+        onRequestPrint = {
+          sessionManager.currentBinding()?.let { current ->
+            uiState.item?.let { startShareFlow(it, current.repository, current.session, output = ShareOutput.Print) }
+          }
+        },
+        onRequestPasswordPdf = { askPdfPassword = true },
+        isShowingOnly = sessionHolder.isShowingOneItem,
+        onStartShowingOnly = {
+          sessionManager.recordUserInteraction()
+          sessionHolder.isShowingOneItem = true
         },
         onContinueExportWarning = itemViewerViewModel::proceedToExportReauth,
         onExportPassphraseChange = { value ->
@@ -1529,6 +1637,20 @@ fun AegisVaultApp(
           onClose = itemViewerViewModel::closeHideDetails,
         ),
       )
+      if (askPdfPassword && !sessionHolder.isShowingOneItem) {
+        PdfPasswordDialog(
+          onUserInput = sessionManager::recordUserInteraction,
+          onConfirm = { password ->
+            askPdfPassword = false
+            val item = uiState.item
+            val current = sessionManager.currentBinding()
+            if (item != null && current != null) {
+              startShareFlow(item, current.repository, current.session, output = ShareOutput.PasswordPdf(password))
+            }
+          },
+          onDismiss = { askPdfPassword = false },
+        )
+      }
     }
 
     composable(AegisRoute.ROUTE_NOTE_EDITOR) {
@@ -1585,6 +1707,37 @@ fun AegisVaultApp(
         }
       }
 
+      fun shareNote(output: ShareOutput) {
+        noteEditorViewModel.prepareForShare(originRepo, originSession) { savedItem ->
+          val current = sessionManager.currentBinding() ?: run {
+            noteEditorViewModel.resumeAutosaveAfterShare()
+            return@prepareForShare
+          }
+          if (current.repository !== originRepo || current.session !== originSession) {
+            noteEditorViewModel.resumeAutosaveAfterShare()
+            return@prepareForShare
+          }
+          startShareFlow(
+            item = savedItem,
+            repo = originRepo,
+            session = originSession,
+            output = output,
+            onFlowFinished = { noteEditorViewModel.resumeAutosaveAfterShare() },
+          )
+        }
+      }
+
+      var askPdfPassword by remember { mutableStateOf(false) }
+      if (askPdfPassword) {
+        PdfPasswordDialog(
+          onUserInput = sessionManager::recordUserInteraction,
+          onConfirm = { password ->
+            askPdfPassword = false
+            shareNote(ShareOutput.PasswordPdf(password))
+          },
+          onDismiss = { askPdfPassword = false },
+        )
+      }
       NoteEditorScreen(
         uiState = uiState,
         vaultLabel = activeLabel,
@@ -1663,24 +1816,9 @@ fun AegisVaultApp(
         onRequestExport = {
           noteEditorViewModel.requestExport(originRepo, originSession)
         },
-        onRequestShare = {
-          noteEditorViewModel.prepareForShare(originRepo, originSession) { savedItem ->
-            val current = sessionManager.currentBinding() ?: run {
-              noteEditorViewModel.resumeAutosaveAfterShare()
-              return@prepareForShare
-            }
-            if (current.repository !== originRepo || current.session !== originSession) {
-              noteEditorViewModel.resumeAutosaveAfterShare()
-              return@prepareForShare
-            }
-            startShareFlow(
-              item = savedItem,
-              repo = originRepo,
-              session = originSession,
-              onFlowFinished = { noteEditorViewModel.resumeAutosaveAfterShare() },
-            )
-          }
-        },
+        onRequestShare = { shareNote(ShareOutput.File) },
+        onRequestPrint = { shareNote(ShareOutput.Print) },
+        onRequestPasswordPdf = { askPdfPassword = true },
         onContinueExportWarning = noteEditorViewModel::proceedToExportReauth,
         onExportPassphraseChange = { value ->
           sessionManager.recordUserInteraction()
@@ -1790,8 +1928,28 @@ fun AegisVaultApp(
         }
       }
 
+      val splitState by splitRecoveryViewModel.uiState.collectAsStateWithLifecycle()
       BackupRecoveryScreen(
         uiState = uiState,
+        splitRecovery = {
+          SplitRecoveryCard(
+            state = splitState,
+            onOpen = {
+              sessionManager.recordUserInteraction()
+              splitRecoveryViewModel.open()
+            },
+            onInput = { value ->
+              sessionManager.recordUserInteraction()
+              splitRecoveryViewModel.updateInput(value)
+            },
+            onSplit = { withBinding(splitRecoveryViewModel::split) },
+            onShowPart = { index ->
+              sessionManager.recordUserInteraction()
+              splitRecoveryViewModel.showPart(index)
+            },
+            onClose = splitRecoveryViewModel::close,
+          )
+        },
         vaultLabel = activeLabel,
         onNavigateBack = { navController.popBackStack() },
         onLockVault = { lockVault() },
@@ -1950,7 +2108,44 @@ fun AegisVaultApp(
             )
           }
         } else {
-          null
+          {
+            var snapEnabled by remember(binding.repository) { mutableStateOf(false) }
+            LaunchedEffect(binding.repository) {
+              snapEnabled = withContext(Dispatchers.IO) { binding.repository.snapInbox.isEnabled() }
+            }
+            SnapSettingsSection(
+              isEnabled = snapEnabled,
+              onSetEnabled = { wanted, onResult ->
+                withBinding { current ->
+                  snapViewModel.setEnabled(current, wanted) { changed ->
+                    if (changed) snapEnabled = wanted
+                    onResult(changed)
+                  }
+                }
+              },
+            )
+          }
+        },
+      )
+    }
+
+    composable(AegisRoute.ROUTE_SNAP) {
+      val snapState by snapViewModel.uiState.collectAsStateWithLifecycle()
+      val slot = selectedSlot ?: registrySnapshot.existingVaults.firstOrNull()?.slot
+      SnapScreen(
+        uiState = snapState,
+        onCaptureStarted = snapViewModel::onCaptureStarted,
+        onCaptured = { jpeg, rotation ->
+          if (slot != null) {
+            snapViewModel.onCaptured(vaultRegistry.repositoryFor(slot), jpeg, rotation)
+          } else {
+            jpeg.fill(0)
+            snapViewModel.onCaptureFailed()
+          }
+        },
+        onCaptureFailed = snapViewModel::onCaptureFailed,
+        onNavigateBack = {
+          if (navController.currentDestination?.route == AegisRoute.ROUTE_SNAP) navController.popBackStack()
         },
       )
     }
@@ -2038,7 +2233,8 @@ fun AegisVaultApp(
     }
   }
 
-  incomingShare?.let { share ->
+  // While one item is being shown, this waits until the vault has locked.
+  incomingShare?.takeIf { !sessionHolder.isShowingOneItem }?.let { share ->
     val mode = sessionState.activeVaultSecurityMode
     if (sessionState.isUnlocked && !sessionState.requireNewPassphrase && mode != null) {
       IncomingShareDialog(
@@ -2064,6 +2260,12 @@ fun AegisVaultApp(
     }
   }
 
+  LaunchedEffect(shareUiState.printReady) {
+    if (shareUiState.printReady) {
+      val content = shareFlowViewModel.takePrintContent()
+      if (content != null && !VaultPrinter.print(context, content)) shareFlowViewModel.showPrintFailed()
+    }
+  }
   ShareDialogsHost(
     shareState = shareUiState,
     onContinueFromWarning = {

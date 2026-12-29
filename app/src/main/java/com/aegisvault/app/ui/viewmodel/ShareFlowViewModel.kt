@@ -25,6 +25,10 @@ import com.aegisvault.app.vault.VaultOperationResult
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
 import com.aegisvault.app.vault.fileNameWithExtension
+import com.aegisvault.app.login.isLogin
+import com.aegisvault.app.platform.PrintContent
+import com.aegisvault.app.ui.viewer.PageSource
+import com.aegisvault.app.ui.viewer.PasswordPdfMaker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -42,6 +46,16 @@ enum class ShareDialogStep {
   PREPARING,
 }
 
+/** What happens to the item once the person has confirmed. */
+sealed interface ShareOutput {
+  data object File : ShareOutput
+
+  data object Print : ShareOutput
+
+  /** The shared copy is a PDF that needs [password]. */
+  class PasswordPdf(val password: String) : ShareOutput
+}
+
 data class ShareUiState(
   val step: ShareDialogStep = ShareDialogStep.NONE,
   val vaultLabel: String? = null,
@@ -53,6 +67,8 @@ data class ShareUiState(
   val errorRes: Int? = null,
   val statusMessageRes: Int? = null,
   val statusIsError: Boolean = false,
+  val output: ShareOutput = ShareOutput.File,
+  val printReady: Boolean = false,
 )
 
 /**
@@ -74,6 +90,8 @@ class ShareFlowViewModel : ViewModel() {
 
   private var targetItem: VaultItemMetadata? = null
   private var targetEdit: PhotoCopyEdit? = null
+  private var targetOutput: ShareOutput = ShareOutput.File
+  private var printContent: PrintContent? = null
   private var targetRepository: VaultRepository? = null
   private var targetSession: VaultSession? = null
   private var targetBackoffTracker: UnlockBackoffTracker? = null
@@ -111,11 +129,14 @@ class ShareFlowViewModel : ViewModel() {
     canOfferBiometric: Boolean,
     onFlowFinished: (() -> Unit)? = null,
     edit: PhotoCopyEdit? = null,
+    output: ShareOutput = ShareOutput.File,
   ) {
     if (!session.isActive || repository.verifySessionMatchesRepository(session) != null) return
     cancelBiometricPrompt()
     targetItem = item
     targetEdit = edit
+    targetOutput = output
+    dropPrintContent()
     targetRepository = repository
     targetSession = session
     targetBackoffTracker = backoffTracker
@@ -129,6 +150,7 @@ class ShareFlowViewModel : ViewModel() {
       vaultLabel = vaultLabel,
       canUseBiometric = allowBiometric,
       cooldownSeconds = remainingSec,
+      output = output,
     )
     if (remainingSec > 0) {
       startCooldownTicker(backoffTracker)
@@ -173,6 +195,7 @@ class ShareFlowViewModel : ViewModel() {
     cooldownJob = null
     targetItem = null
     targetEdit = null
+    targetOutput = ShareOutput.File
     targetRepository = null
     targetSession = null
     targetBackoffTracker = null
@@ -453,6 +476,8 @@ class ShareFlowViewModel : ViewModel() {
     onGrantReady: (CreatedShareGrant) -> Unit,
   ) {
     val edit = targetEdit
+    val output = targetOutput
+    val pageSource = PageSource.of(item)
     val okItem = authorizedItemId
     val okSession = authorizedSession
     // Single-use approval: consume immediately.
@@ -482,6 +507,7 @@ class ShareFlowViewModel : ViewModel() {
       null, is VaultOperationResult.Failure -> {
         targetItem = null
         targetEdit = null
+        targetOutput = ShareOutput.File
         targetRepository = null
         targetSession = null
         targetBackoffTracker = null
@@ -497,18 +523,27 @@ class ShareFlowViewModel : ViewModel() {
       is VaultOperationResult.Success -> {
         val original = decRes.value
         // With an edit, only the edited copy may leave the vault. If it can't be made, share nothing.
-        val plaintext = if (edit == null) {
+        val plaintext = if (edit == null && output !is ShareOutput.PasswordPdf) {
           original
         } else {
           try {
-            withContext(Dispatchers.Default) { PhotoCopyMaker.make(original, edit) }
+            withContext(Dispatchers.Default) {
+              when {
+                output is ShareOutput.PasswordPdf -> pageSource?.let { PasswordPdfMaker.make(original, it, output.password) }
+                edit != null -> PhotoCopyMaker.make(original, edit)
+                else -> null
+              }
+            }
           } finally {
             MemoryWipe.zero(original)
           }
         }
         if (plaintext == null) {
           clearOnLock()
-          _uiState.value = ShareUiState(statusMessageRes = R.string.share_error_copy, statusIsError = true)
+          _uiState.value = ShareUiState(
+            statusMessageRes = if (output is ShareOutput.PasswordPdf) R.string.pdf_password_failed else R.string.share_error_copy,
+            statusIsError = true,
+          )
           finished?.invoke()
           return
         }
@@ -518,16 +553,37 @@ class ShareFlowViewModel : ViewModel() {
           finished?.invoke()
           return
         }
+        if (output is ShareOutput.Print) {
+          clearOnLock()
+          finished?.invoke()
+          if (pageSource == null) {
+            MemoryWipe.zero(plaintext)
+          } else {
+            printContent = PrintContent(plaintext, pageSource)
+            _uiState.value = ShareUiState(printReady = true)
+          }
+          return
+        }
         val grant = ShareGrantStore.createGrantTakeOwnership(
           plaintextBytes = plaintext,
           // The original name may itself hold a detail that was covered.
-          rawName = if (edit == null) item.fileNameWithExtension() else "Photo copy.jpg",
-          mimeType = if (edit == null) item.mimeType else "image/jpeg",
+          rawName = when {
+            output is ShareOutput.PasswordPdf -> "${item.name.substringBeforeLast('.').ifBlank { "Document" }.take(200)}.pdf"
+            edit == null -> item.fileNameWithExtension()
+            else -> "Photo copy.jpg"
+          },
+          mimeType = when {
+            output is ShareOutput.PasswordPdf -> "application/pdf"
+            edit != null -> "image/jpeg"
+            item.isLogin -> "text/plain"
+            else -> item.mimeType
+          },
           authority = authority,
           context = context,
         )
         targetItem = null
         targetEdit = null
+        targetOutput = ShareOutput.File
         targetRepository = null
         targetSession = null
         targetBackoffTracker = null
@@ -536,6 +592,23 @@ class ShareFlowViewModel : ViewModel() {
         onGrantReady(grant)
       }
     }
+  }
+
+  /** Hands over the item to print, once. The caller must wipe it. */
+  fun takePrintContent(): PrintContent? {
+    val content = printContent
+    printContent = null
+    _uiState.update { it.copy(printReady = false) }
+    return content
+  }
+
+  fun showPrintFailed() {
+    _uiState.value = ShareUiState(statusMessageRes = R.string.print_failed, statusIsError = true, output = ShareOutput.Print)
+  }
+
+  private fun dropPrintContent() {
+    printContent?.wipe()
+    printContent = null
   }
 
   fun cancelBiometricPrompt() {
@@ -550,11 +623,13 @@ class ShareFlowViewModel : ViewModel() {
    * screen off, unlock, replacement, launch failure, or "Stop sharing").
    */
   fun clearOnLock() {
+    dropPrintContent()
     cancelBiometricPrompt()
     cooldownJob?.cancel()
     cooldownJob = null
     targetItem = null
     targetEdit = null
+    targetOutput = ShareOutput.File
     targetRepository = null
     targetSession = null
     targetBackoffTracker = null

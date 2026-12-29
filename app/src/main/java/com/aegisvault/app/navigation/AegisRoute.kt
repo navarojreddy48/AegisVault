@@ -19,6 +19,8 @@ sealed class AegisRoute(val route: String) {
   data object RestoreVault : AegisRoute(ROUTE_RESTORE_VAULT)
   data object Trash : AegisRoute(ROUTE_TRASH)
   data object Camera : AegisRoute(ROUTE_CAMERA)
+  data object Login : AegisRoute(ROUTE_LOGIN)
+  data object Snap : AegisRoute(ROUTE_SNAP)
 
   companion object {
     const val ROUTE_WELCOME = "welcome"
@@ -38,6 +40,8 @@ sealed class AegisRoute(val route: String) {
     const val ROUTE_RESTORE_VAULT = "restore_vault"
     const val ROUTE_TRASH = "trash"
     const val ROUTE_CAMERA = "camera"
+    const val ROUTE_LOGIN = "login"
+    const val ROUTE_SNAP = "snap"
 
     fun categoryRoute(category: VaultCategory): String = "category/${category.name}"
 
@@ -48,6 +52,8 @@ sealed class AegisRoute(val route: String) {
       ROUTE_CREATE_VAULT,
       ROUTE_UNLOCK,
       ROUTE_RESTORE_VAULT,
+      // Works while locked, because it can only add photos.
+      ROUTE_SNAP,
     )
 
     fun isProtectedRoute(route: String?): Boolean = route != null && route !in UNPROTECTED_ROUTES

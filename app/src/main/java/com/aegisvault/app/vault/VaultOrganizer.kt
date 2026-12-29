@@ -1,6 +1,7 @@
 package com.aegisvault.app.vault
 
 import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.login.isLogin
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
@@ -162,7 +163,8 @@ fun VaultRepository.findNotesContaining(
   val matches = LinkedHashSet<String>()
   for (item in items) {
     if (isCancelled() || !session.isActive) return emptySet()
-    if (item.metadata.type != VaultItemType.NOTE || item.isDamaged) continue
+    // Logins are left out, so a search never reveals which one holds a password.
+    if (item.metadata.type != VaultItemType.NOTE || item.metadata.isLogin || item.isDamaged) continue
     val bytes = when (val read = readDecryptedItemBytes(session, item.metadata)) {
       is VaultOperationResult.Success -> read.value
       is VaultOperationResult.Failure -> continue

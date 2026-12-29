@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
 import com.aegisvault.app.crypto.SecurityMode
 import com.aegisvault.app.ui.components.AegisBackground
+import com.aegisvault.app.ui.components.CombineRecoveryPartsButton
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.components.GlassButton
@@ -251,6 +252,7 @@ fun RestoreVaultScreen(
                         .fillMaxWidth()
                         .testTag("restore_recovery_input"),
                     )
+                    CombineRecoveryPartsButton(enabled = !uiState.isInspecting, onCode = onRecoveryCodeChange)
 
                     uiState.errorRes?.let { errRes ->
                       RestoreErrorBanner(stringResource(errRes))

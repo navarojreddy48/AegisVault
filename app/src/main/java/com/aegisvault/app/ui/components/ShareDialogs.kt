@@ -38,6 +38,7 @@ import com.aegisvault.app.ui.theme.AegisButtonShape
 import com.aegisvault.app.ui.theme.AegisCardShape
 import com.aegisvault.app.ui.theme.AegisDialogSurface
 import com.aegisvault.app.ui.viewmodel.ShareDialogStep
+import com.aegisvault.app.ui.viewmodel.ShareOutput
 import com.aegisvault.app.ui.viewmodel.ShareUiState
 
 @Composable
@@ -72,7 +73,7 @@ fun ShareDialogsHost(
           },
           title = {
             Text(
-              text = stringResource(R.string.share_action),
+              text = stringResource(if (shareState.output is ShareOutput.Print) R.string.print_action else R.string.share_action),
               style = MaterialTheme.typography.titleLarge,
             )
           },
@@ -112,7 +113,7 @@ fun ShareDialogsHost(
         },
         title = {
           Text(
-            text = stringResource(R.string.share_warning_title),
+            text = stringResource(if (shareState.output is ShareOutput.Print) R.string.print_warning_title else R.string.share_warning_title),
             style = MaterialTheme.typography.titleLarge,
           )
         },
@@ -126,7 +127,13 @@ fun ShareDialogsHost(
               )
             }
             Text(
-              text = stringResource(R.string.share_warning_body),
+              text = stringResource(
+                when (shareState.output) {
+                  ShareOutput.Print -> R.string.print_warning_body
+                  is ShareOutput.PasswordPdf -> R.string.pdf_password_warning_body
+                  ShareOutput.File -> R.string.share_warning_body
+                },
+              ),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -296,7 +303,7 @@ fun ShareDialogsHost(
         shape = AegisCardShape,
         title = {
           Text(
-            text = stringResource(R.string.share_action),
+            text = stringResource(if (shareState.output is ShareOutput.Print) R.string.print_action else R.string.share_action),
             style = MaterialTheme.typography.titleLarge,
           )
         },
@@ -311,7 +318,7 @@ fun ShareDialogsHost(
               color = MaterialTheme.colorScheme.secondary,
             )
             Text(
-              text = stringResource(R.string.share_in_progress),
+              text = stringResource(if (shareState.output is ShareOutput.Print) R.string.print_in_progress else R.string.share_in_progress),
               style = MaterialTheme.typography.bodyMedium,
             )
           }

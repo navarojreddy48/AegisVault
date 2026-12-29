@@ -1,5 +1,9 @@
 package com.aegisvault.app.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -74,6 +78,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
 import com.aegisvault.app.ui.components.AegisBackground
+import com.aegisvault.app.ui.components.AegisSimpleDialog
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.ExportDialogsHost
 import com.aegisvault.app.ui.components.GlassButton
@@ -84,6 +89,7 @@ import com.aegisvault.app.ui.theme.AegisCardShape
 import com.aegisvault.app.ui.theme.AegisDialogSurface
 import com.aegisvault.app.ui.theme.AegisGlassFillMid
 import com.aegisvault.app.ui.theme.AegisOpaqueSurface
+import com.aegisvault.app.ui.viewer.PageSource
 import com.aegisvault.app.ui.viewmodel.ItemViewerUiState
 import com.aegisvault.app.ui.viewmodel.ViewerContent
 import com.aegisvault.app.vault.ByteSizeFormatter
@@ -116,19 +122,51 @@ fun ItemViewerScreen(
   onShowDetails: () -> Unit = {},
   onOpenHideDetails: () -> Unit = {},
   hideDetailsActions: HideDetailsActions = HideDetailsActions(),
+  onRequestPrint: () -> Unit = {},
+  onRequestPasswordPdf: () -> Unit = {},
+  /** Someone else is holding the phone: nothing but this item can be reached until the vault locks. */
+  isShowingOnly: Boolean = false,
+  onStartShowingOnly: () -> Unit = {},
 ) {
+  var askShowOnly by remember { mutableStateOf(false) }
+  var askFinish by remember { mutableStateOf(false) }
+  val goBack = { if (isShowingOnly) askFinish = true else onNavigateBack() }
+  BackHandler(enabled = isShowingOnly) { askFinish = true }
   val photo = uiState.content as? ViewerContent.ImageContent
   if (uiState.hideDetails != null && photo != null) {
     HideDetailsScreen(photo.bitmap, uiState.hideDetails, hideDetailsActions, onLockVault)
     return
   }
-  val inPhotoSeries = photoCount > 1 && photoIndex in 0 until photoCount
+  val inPhotoSeries = !isShowingOnly && photoCount > 1 && photoIndex in 0 until photoCount
   var menuExpanded by remember { mutableStateOf(false) }
   val topTitle = when {
+    isShowingOnly -> stringResource(R.string.show_only_active)
     uiState.item != null && vaultLabel != null -> "${uiState.item.name} · $vaultLabel"
     uiState.item != null -> uiState.item.name
     vaultLabel != null -> stringResource(R.string.item_viewer_title_vault, vaultLabel)
     else -> stringResource(R.string.item_viewer_title)
+  }
+
+  if (askShowOnly) {
+    AegisSimpleDialog(
+      title = stringResource(R.string.show_only_action),
+      body = stringResource(R.string.show_only_body),
+      confirmLabel = stringResource(R.string.show_only_start),
+      onConfirm = {
+        askShowOnly = false
+        onStartShowingOnly()
+      },
+      onDismiss = { askShowOnly = false },
+    )
+  }
+  if (askFinish) {
+    AegisSimpleDialog(
+      title = stringResource(R.string.show_only_finish_title),
+      body = stringResource(R.string.show_only_finish_body),
+      confirmLabel = stringResource(R.string.show_only_finish),
+      onConfirm = onLockVault,
+      onDismiss = { askFinish = false },
+    )
   }
 
   AegisBackground {
@@ -138,10 +176,10 @@ fun ItemViewerScreen(
       topBar = {
         AegisTopAppBar(
           title = topTitle,
-          onNavigateBack = onNavigateBack,
+          onNavigateBack = goBack,
           onLockClick = onLockVault,
           extraActions = {
-            if (uiState.item != null) {
+            if (uiState.item != null && !isShowingOnly) {
               Box {
                 IconButton(
                   onClick = { menuExpanded = true },
@@ -178,6 +216,37 @@ fun ItemViewerScreen(
                         onRequestShare()
                       },
                       modifier = Modifier.testTag("viewer_share_action"),
+                    )
+                  }
+                  if (uiState.content !is ViewerContent.Error && uiState.content !is ViewerContent.Empty) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.show_only_action)) },
+                      leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        askShowOnly = true
+                      },
+                      modifier = Modifier.testTag("viewer_show_only_action"),
+                    )
+                  }
+                  if (PageSource.of(uiState.item) != null && uiState.content !is ViewerContent.Error) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.pdf_password_action)) },
+                      leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onRequestPasswordPdf()
+                      },
+                      modifier = Modifier.testTag("viewer_password_pdf_action"),
+                    )
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.print_action)) },
+                      leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onRequestPrint()
+                      },
+                      modifier = Modifier.testTag("viewer_print_action"),
                     )
                   }
                   if (photo != null) {
@@ -343,7 +412,7 @@ fun ItemViewerScreen(
                     )
                     GlassButton(
                       text = stringResource(R.string.item_viewer_return),
-                      onClick = onNavigateBack,
+                      onClick = goBack,
                       isPrimary = false,
                       minHeight = 48.dp,
                       testTag = "item_viewer_return_button",
@@ -392,7 +461,7 @@ fun ItemViewerScreen(
                     )
                     GlassButton(
                       text = stringResource(R.string.item_viewer_return),
-                      onClick = onNavigateBack,
+                      onClick = goBack,
                       isPrimary = false,
                       minHeight = 48.dp,
                     )

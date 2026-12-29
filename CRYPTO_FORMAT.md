@@ -108,6 +108,7 @@ When field 7 is `0x01` (mandatory for `vmk-envelope`), five additional length-pr
 - `"biometric-envelope"`
 - `"fortress-envelope"`
 - `"usage"`
+- `"snap-key"` (since 1.4)
 
 ## 6. Passphrase Envelope Format
 
@@ -353,3 +354,24 @@ Exists only while Fortress is hidden. **It is not part of the encryption.** Layo
 Convenience-only file behind the backup reminder on Home. Written after a complete backup was verified, never after one that left items out. Encrypted like Section 13 (`backupManifestKey`, `purpose = "small-data"`); the magic keeps the two files apart. Excluded from `.aegisbackup`. If it is missing, damaged, or from another vault, the app says that no backup is recorded.
 
 Layout: magic `"AVBR"` (`4B`), backup time in epoch milliseconds (`8B BE`), `count` (`4B BE`), then `count` marks of `8B`. A mark is the first 8 bytes of `SHA-256(objectId || updatedAt (8B BE) || name UTF-8 || 0x00 || folder UTF-8)`. Trailing bytes are refused, and the file is limited to 1 MiB.
+
+## 19. Saved Logins (since 1.4)
+
+A login is an ordinary encrypted note (Section 8) whose MIME type is `application/vnd.aegisvault.login`. The index format is unchanged, so older versions show it as a note. Its UTF-8 text has seven parts split by line breaks: `AegisVault login`, `Username: `, `Password: `, `Website: `, `Login code key: `, `Notes:`, then the notes to the end. The code key is a Base32 secret, or an `otpauth://totp/` link when the settings are not SHA-1, 6 digits and 30 seconds. Codes follow RFC 6238. Text in any other form is shown as plain text and never rewritten.
+
+## 20. Photos Taken While Locked (`<vaultDir>/snap_key` and `<vaultDir>/snaps/`, since 1.4)
+
+Blackbox only, and only after it is turned on inside the unlocked vault. Neither is in `.aegisbackup`.
+
+- `snap_key`: `"AEGS"`, version `0x01`, X25519 public key (`32B`), then the private key encrypted with `XChaCha20Poly1305` under `indexKey` (`purpose = "snap-key"`, empty `objectId`). When opened, the public key must match the private key.
+- `snaps/<32 hex characters>`: `"AEGS"`, version `0x01`, HPKE encapsulated key (`32B`), then the ciphertext. HPKE (RFC 9180) base mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and AES-256-GCM, `info = "AegisVault snap v1"`, and the file name as associated data. The plaintext is the time taken in epoch milliseconds (`8B BE`) followed by the JPEG.
+- After an unlock, each photo is saved as an ordinary item, read back and compared, and only then is its inbox file deleted. Anything that fails stays. At most 50 photos wait.
+- HPKE base mode does not prove who added a photo. Someone who can write to app storage could add pictures, but cannot read any.
+
+## 21. Split Recovery Code (since 1.4)
+
+Shamir secret sharing, 2 of 3, over GF(256) with the polynomial `0x11B`, applied to the 20-byte recovery secret (Section 9). Nothing is stored. A part is 30 bytes: number `1..3` (`1B`), random set ID (`5B`), share (`20B`), and the first 4 bytes of `SHA-256("AegisVault recovery part v1" || the first 26 bytes)`, written as 48 Crockford Base32 characters. Joining two parts of one set gives the ordinary 36-character code.
+
+## 22. Password-Protected PDF Copies (since 1.4)
+
+Shared copies only, separate from the vault: PDF 2.0 standard security handler, revision 6, AES-256-CBC (ISO 32000-2). The password is 8 to 127 printable ASCII characters, and the owner password is random and thrown away. PDF encryption hides the content but does not prove that a file is unchanged.

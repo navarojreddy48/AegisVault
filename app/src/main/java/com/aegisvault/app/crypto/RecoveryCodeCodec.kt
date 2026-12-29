@@ -117,7 +117,7 @@ internal object RecoveryCodeCodec {
     return normalizeGroupInput(input)
   }
 
-  private fun encodeBits(
+  internal fun encodeBits(
     source: ByteArray,
     bitCount: Int,
     dest: CharArray,
@@ -140,7 +140,7 @@ internal object RecoveryCodeCodec {
     }
   }
 
-  private fun decodeBits(
+  internal fun decodeBits(
     source: CharArray,
     srcOffset: Int,
     charCount: Int,

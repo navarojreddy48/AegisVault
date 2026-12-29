@@ -102,6 +102,7 @@ fun BackupRecoveryScreen(
   onRotateChallengeChange: (Int, String) -> Unit,
   onVerifyRotateAndFinish: () -> Unit,
   onDismissRotateDialog: () -> Unit,
+  splitRecovery: (@Composable () -> Unit)? = null,
 ) {
   val dateFormatter = remember {
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
@@ -448,6 +449,8 @@ fun BackupRecoveryScreen(
               )
             }
           }
+
+          splitRecovery?.invoke()
 
           SectionCard {
             DetailRow(

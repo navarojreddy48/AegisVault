@@ -1,5 +1,8 @@
 package com.aegisvault.app
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -120,6 +123,9 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
   // Held strictly in process memory across configuration changes; never persisted.
   @Volatile
   var selectedViewerItemId: String? = null
+
+  /** True while someone else is shown one item. Only locking the vault ends it. */
+  var isShowingOneItem by mutableStateOf(false)
 
   /** The photos around the open one, in the order the list showed them, for swiping. Memory only. */
   @Volatile
@@ -329,6 +335,7 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
   }
 
   fun clearInMemorySelection() {
+    isShowingOneItem = false
     selectedViewerItemId = null
     viewerPhotoIds = emptyList()
     selectedNoteItemId = null

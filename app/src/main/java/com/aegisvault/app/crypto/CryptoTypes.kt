@@ -30,6 +30,7 @@ enum class AdPurpose(val adLabel: String) {
   FORTRESS_ENVELOPE("fortress-envelope"),
   USAGE("usage"),
   THUMBNAIL("thumbnail"),
+  SNAP_KEY("snap-key"),
 }
 
 enum class CryptoErrorReason {

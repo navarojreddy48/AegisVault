@@ -10,18 +10,19 @@ class JpegPage(val bytes: ByteArray, val widthPx: Int, val heightPx: Int)
 object JpegPdfWriter {
   private const val LONG_SIDE_POINTS = 842f // A4 height
 
-  fun write(pages: List<JpegPage>): ByteArray {
+  /** With [encryption], the file needs a password to open. */
+  fun write(pages: List<JpegPage>, encryption: PdfEncryption? = null): ByteArray {
     require(pages.isNotEmpty())
     val out = WipingByteArrayOutputStream()
     try {
-      val offsets = IntArray(2 + pages.size * 3)
+      val offsets = IntArray(2 + pages.size * 3 + if (encryption == null) 0 else 1)
       fun text(value: String) = out.write(value.toByteArray(Charsets.US_ASCII))
       fun beginObject(number: Int) {
         offsets[number - 1] = out.size()
         text("$number 0 obj\n")
       }
 
-      text("%PDF-1.4\n")
+      text(if (encryption == null) "%PDF-1.4\n" else "%PDF-2.0\n")
       beginObject(1)
       text("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
       beginObject(2)
@@ -38,19 +39,29 @@ object JpegPdfWriter {
         )
         val content = "q $width 0 0 $height 0 0 cm /Im0 Do Q"
         beginObject(pageObject + 1)
-        text("<< /Length ${content.length} >>\nstream\n$content\nendstream\nendobj\n")
+        val contentBytes = content.toByteArray(Charsets.US_ASCII).let { encryption?.encryptStream(it) ?: it }
+        text("<< /Length ${contentBytes.size} >>\nstream\n")
+        out.write(contentBytes)
+        text("\nendstream\nendobj\n")
+        val imageBytes = encryption?.encryptStream(page.bytes) ?: page.bytes
         beginObject(pageObject + 2)
         text(
           "<< /Type /XObject /Subtype /Image /Width ${page.widthPx} /Height ${page.heightPx} " +
-            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.bytes.size} >>\nstream\n",
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imageBytes.size} >>\nstream\n",
         )
-        out.write(page.bytes)
+        out.write(imageBytes)
         text("\nendstream\nendobj\n")
+      }
+      encryption?.let {
+        beginObject(offsets.size)
+        text("${it.dictionary()}\nendobj\n")
       }
       val xref = out.size()
       text("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
       offsets.forEach { text(String.format(Locale.US, "%010d 00000 n \n", it)) }
-      text("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+      val id = encryption?.let { PdfEncryption.hex(it.fileId) }
+      val encryptEntry = if (id == null) "" else " /Encrypt ${offsets.size} 0 R /ID [$id $id]"
+      text("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R$encryptEntry >>\nstartxref\n$xref\n%%EOF\n")
       return out.toByteArray()
     } finally {
       out.wipe()

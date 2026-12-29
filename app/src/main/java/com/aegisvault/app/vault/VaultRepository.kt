@@ -99,6 +99,9 @@ class VaultRepository(
 ) {
   private val indexLock = Any()
 
+  /** Photos taken while this vault is locked. Used only by Blackbox. */
+  val snapInbox = SnapInbox(vaultDir, engine)
+
   // Set once the item list came from its copy. The main file is then not trusted for clean-up.
   @Volatile
   private var indexWasRescued = false
@@ -1643,6 +1646,7 @@ class VaultRepository(
     bodyBytes: ByteArray,
     nowEpochMs: Long = System.currentTimeMillis(),
     syncUsageOnSave: Boolean = false,
+    mimeType: String = "text/plain",
   ): VaultOperationResult<VaultItemMetadata> {
     verifySessionMatchesRepository(session)?.let { err ->
       return VaultOperationResult.Failure(err)
@@ -1750,7 +1754,7 @@ class VaultRepository(
           wrappedDek = wrappedDek,
           name = safeTitle,
           type = VaultItemType.NOTE,
-          mimeType = "text/plain",
+          mimeType = mimeType,
           plaintextSizeBytes = plaintextBytesWritten,
           createdAtEpochMs = createdAt,
           updatedAtEpochMs = nowEpochMs,
