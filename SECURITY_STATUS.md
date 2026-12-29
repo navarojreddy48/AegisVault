@@ -52,7 +52,7 @@ This document summarizes what AegisVault protects, what it does **not** protect,
 ## Build and Verification Caveats
 
 - **Release minification (`isMinifyEnabled`):** `app/build.gradle.kts` currently sets `isMinifyEnabled = false`. ProGuard/R8 keep rules for Google Tink and Bouncy Castle lightweight APIs are configured in `app/proguard-rules.pro` for when R8 shrinking is enabled; test a shrunk release APK end-to-end before distributing one.
-- **Version 1.2.1 tests:** All **204** JVM unit and Robolectric tests passed on a PC, none skipped. They damage each kind of vault file and open real sample vaults and backups from 1.0, 1.1, 1.1.3, and 1.2. Fortress samples need phone hardware and are not included. Not yet checked on a phone.
+- **Version 1.2.1 tests:** All **204** JVM unit and Robolectric tests passed on a PC, none skipped. They damage each kind of vault file and open real sample vaults and backups from 1.0, 1.1, 1.1.3, and 1.2. Fortress samples need phone hardware and are not included. The changes in 1.2.1 were also checked by hand on one Android 16 phone.
 - **Version 1.2 tests:** All **187** JVM unit and Robolectric tests passed on a PC, none skipped. Standard (Blackbox) vaults and backups made by 1.1.3 were opened by 1.2 with their contents unchanged. The changes in 1.2 were also checked by hand on one Android 16 phone.
 - **Version 1.1.3 tests:** All **176** JVM unit and Robolectric tests passed on a PC, none skipped. The changes in 1.1.3 were also checked by hand on one Android 16 phone.
 - **Version 1.1.2 tests:** All **168** JVM unit and Robolectric tests passed on a PC, none skipped. The app was also checked by hand on one Android 16 phone, where screenshot blocking and overlay hiding were confirmed active.
