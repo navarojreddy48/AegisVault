@@ -69,7 +69,8 @@ fun CameraScreen(
   onCaptureStarted: () -> Int,
   onCaptured: (jpeg: ByteArray, rotationDegrees: Int, startedAt: Int) -> Unit,
   onCaptureFailed: () -> Unit,
-  onRemovePage: (Int) -> Unit,
+  onEditPage: (Int) -> Unit,
+  editorActions: PageEditorActions,
   onSave: (asPdf: Boolean) -> Unit,
   onNavigateBack: () -> Unit,
   onLockVault: () -> Unit,
@@ -84,6 +85,10 @@ fun CameraScreen(
   }
   LaunchedEffect(Unit) {
     if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+  }
+  uiState.editor?.let { editor ->
+    PageEditorScreen(editor, isBusy = uiState.isBusy, actions = editorActions, onLockVault = onLockVault)
+    return
   }
   val pageCount = uiState.pagePreviews.size
   val goBack = {
@@ -141,8 +146,8 @@ fun CameraScreen(
             itemsIndexed(uiState.pagePreviews) { index, preview ->
               Image(
                 bitmap = preview,
-                contentDescription = stringResource(R.string.camera_remove_page, index + 1),
-                modifier = Modifier.height(72.dp).clickable { onRemovePage(index) },
+                contentDescription = stringResource(R.string.camera_edit_page, index + 1),
+                modifier = Modifier.height(72.dp).clickable(enabled = !uiState.isBusy) { onEditPage(index) }.testTag("camera_page_$index"),
               )
             }
           }

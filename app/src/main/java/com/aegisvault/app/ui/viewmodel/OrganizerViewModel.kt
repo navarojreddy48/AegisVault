@@ -1,5 +1,6 @@
 package com.aegisvault.app.ui.viewmodel
 
+import com.aegisvault.app.vault.setPinned
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -75,6 +76,7 @@ sealed interface OrganizerDialog {
   data object EmptyTrash : OrganizerDialog
   data class MoveToVault(val ids: Set<String>) : OrganizerDialog
   data class ExportItems(val ids: Set<String>) : OrganizerDialog
+  data class Details(val item: VaultItemMetadata) : OrganizerDialog
 }
 
 data class OrganizerMessage(
@@ -365,6 +367,9 @@ class OrganizerViewModel : ViewModel() {
 
   fun setFavourite(binding: SessionBinding, ids: Set<String>, favourite: Boolean, onChanged: () -> Unit) =
     runChange<Unit>(binding, onChanged, message = { null }) { it.setFavourite(binding.session, ids, favourite) }
+
+  fun setPinned(binding: SessionBinding, ids: Set<String>, pinned: Boolean, onChanged: () -> Unit) =
+    runChange<Unit>(binding, onChanged, message = { null }) { it.setPinned(binding.session, ids, pinned) }
 
   fun moveToFolder(binding: SessionBinding, ids: Set<String>, folder: String, onChanged: () -> Unit) =
     runChange<Unit>(

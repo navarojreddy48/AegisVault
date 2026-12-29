@@ -131,7 +131,15 @@ data class VaultDashboardUiState(
   }
 
   companion object {
+    /** Pinned items come first. Within each group the chosen order applies. */
     fun sortItems(
+      items: List<DashboardVaultItem>,
+      sortOrder: VaultSortOrder,
+      usageTimes: Map<String, Long>,
+    ): List<DashboardVaultItem> =
+      sortByOrder(items, sortOrder, usageTimes).sortedByDescending { it.metadata.isPinned }
+
+    private fun sortByOrder(
       items: List<DashboardVaultItem>,
       sortOrder: VaultSortOrder,
       usageTimes: Map<String, Long>,

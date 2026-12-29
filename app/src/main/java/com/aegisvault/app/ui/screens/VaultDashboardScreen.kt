@@ -557,6 +557,12 @@ fun VaultDashboardScreen(
                       onMoveToFolderClick = organizerActions?.let { actions ->
                         { actions.openDialog(OrganizerDialog.ChooseFolder(setOf(item.id))) }
                       },
+                      onPinClick = organizerActions?.let { actions ->
+                        { actions.setPinned(setOf(item.id), !item.metadata.isPinned) }
+                      },
+                      onDetailsClick = organizerActions?.let { actions ->
+                        { actions.openDialog(OrganizerDialog.Details(item.metadata)) }
+                      },
                       onClick = {
                         if (item.isDamaged) {
                           onDamagedItemClick(item)

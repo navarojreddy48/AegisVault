@@ -1,5 +1,10 @@
 package com.aegisvault.app.ui.screens
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.automirrored.outlined.ViewList
+import androidx.compose.material.icons.outlined.GridView
+import com.aegisvault.app.ui.components.PhotoGridCell
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -121,7 +126,10 @@ fun CategoryScreen(
   organizer: OrganizerUiState = OrganizerUiState(),
   organizerActions: OrganizerActions? = null,
   canMoveToOtherVault: Boolean = false,
+  photoGrid: Boolean = false,
+  onPhotoGridChange: ((Boolean) -> Unit)? = null,
 ) {
+  val showGrid = photoGrid && category == VaultCategory.IMAGES
   val selection = organizer.selection
   val selecting = selection.isNotEmpty()
   BackHandler(enabled = selecting) { organizerActions?.clearSelection() }
@@ -159,12 +167,31 @@ fun CategoryScreen(
             allIds = categoryItems.map { it.id }.toSet(),
             canMoveToOtherVault = canMoveToOtherVault,
             actions = organizerActions,
+            onRename = { item ->
+              organizerActions.clearSelection()
+              onRequestRename(item)
+            },
+            onShare = { item ->
+              organizerActions.clearSelection()
+              onShareItem(item)
+            },
           )
         } else AegisTopAppBar(
           title = stringResource(category.labelRes),
           onNavigateBack = onNavigateBack,
           onLockClick = onLockVault,
           extraActions = {
+            if (category == VaultCategory.IMAGES && onPhotoGridChange != null) {
+              IconButton(
+                onClick = { onPhotoGridChange(!photoGrid) },
+                modifier = Modifier.testTag("category_layout_button"),
+              ) {
+                Icon(
+                  imageVector = if (photoGrid) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
+                  contentDescription = stringResource(if (photoGrid) R.string.category_show_list else R.string.category_show_grid),
+                )
+              }
+            }
             Box {
               IconButton(
                 onClick = { sortMenuExpanded = true },
@@ -257,6 +284,7 @@ fun CategoryScreen(
       ) {
         val isWide = maxWidth >= 680.dp
         val horizontalPadding = if (isWide) 32.dp else 20.dp
+        val gridColumns = (minOf(maxWidth, 840.dp) / 120.dp).toInt().coerceAtLeast(3)
 
         LazyColumn(
           state = listState,
@@ -270,7 +298,7 @@ fun CategoryScreen(
             top = 18.dp,
             bottom = 160.dp,
           ),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+          verticalArrangement = Arrangement.spacedBy(if (showGrid) 8.dp else 12.dp),
         ) {
           uiState.transientBannerErrorRes?.let { errorRes ->
             item(key = "category_banner_error") {
@@ -463,6 +491,37 @@ fun CategoryScreen(
                     )
                   }
                 }
+              } else if (showGrid) {
+                items(
+                  items = categoryItems.chunked(gridColumns),
+                  key = { rowItems -> rowItems.first().id },
+                ) { rowItems ->
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowItems.forEach { item ->
+                      if (organizerActions != null) {
+                        LaunchedEffect(item.id, organizerActions) { organizerActions.loadThumbnail(item) }
+                      }
+                      PhotoGridCell(
+                        item = item,
+                        thumbnail = organizer.thumbnails[item.id],
+                        selectionMode = selecting,
+                        selected = item.id in selection,
+                        onLongClick = organizerActions?.let { actions -> { actions.toggleSelected(item.id) } },
+                        onClick = {
+                          if (selecting) {
+                            organizerActions?.toggleSelected(item.id)
+                          } else if (item.isDamaged) {
+                            onDamagedItemClick(item)
+                          } else {
+                            onOpenItem(item)
+                          }
+                        },
+                        modifier = Modifier.weight(1f),
+                      )
+                    }
+                    repeat(gridColumns - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                  }
+                }
               } else {
                 itemsIndexed(
                   items = categoryItems,
@@ -482,6 +541,12 @@ fun CategoryScreen(
                     },
                     onMoveToFolderClick = organizerActions?.let { actions ->
                       { actions.openDialog(OrganizerDialog.ChooseFolder(setOf(item.id))) }
+                    },
+                    onPinClick = organizerActions?.let { actions ->
+                      { actions.setPinned(setOf(item.id), !item.metadata.isPinned) }
+                    },
+                    onDetailsClick = organizerActions?.let { actions ->
+                      { actions.openDialog(OrganizerDialog.Details(item.metadata)) }
                     },
                     onClick = {
                       if (selecting) {
@@ -552,9 +617,13 @@ private fun SelectionTopBar(
   allIds: Set<String>,
   canMoveToOtherVault: Boolean,
   actions: OrganizerActions,
+  onRename: (DashboardVaultItem) -> Unit,
+  onShare: (DashboardVaultItem) -> Unit,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
   val ids = selectedItems.map { it.id }.toSet()
+  val allPinned = selectedItems.isNotEmpty() && selectedItems.all { it.metadata.isPinned }
+  val single = selectedItems.singleOrNull()
   val allFavourite = selectedItems.isNotEmpty() && selectedItems.all { it.metadata.isFavourite }
 
   @Composable
@@ -601,6 +670,16 @@ private fun SelectionTopBar(
           onDismissRequest = { menuExpanded = false },
           containerColor = AegisDialogSurface,
         ) {
+          if (single != null) {
+            entry(R.string.action_details, "selection_details") {
+              actions.openDialog(OrganizerDialog.Details(single.metadata))
+            }
+            entry(R.string.dashboard_item_action_rename, "selection_rename") { onRename(single) }
+            if (!single.isDamaged) entry(R.string.share_action, "selection_share") { onShare(single) }
+          }
+          entry(if (allPinned) R.string.action_unpin else R.string.action_pin, "selection_pin") {
+            actions.setPinned(ids, !allPinned)
+          }
           entry(
             if (allFavourite) R.string.action_remove_favourite else R.string.action_add_favourite,
             "selection_favourite",

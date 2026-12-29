@@ -210,6 +210,7 @@ class OrganizerFeatureTest {
       override fun select(ids: Set<String>) = vm.select(ids)
       override fun clearSelection() = vm.clearSelection()
       override fun setFavourite(ids: Set<String>, favourite: Boolean) = Unit
+      override fun setPinned(ids: Set<String>, pinned: Boolean) = Unit
       override fun openDialog(dialog: OrganizerDialog) = vm.openDialog(dialog)
       override fun openTrash() = Unit
       override fun openCamera() = Unit

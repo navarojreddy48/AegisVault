@@ -48,13 +48,14 @@ The recovery code opens either vault without its passphrase, so keep it on paper
 
 - **Notes** with autosave, and search inside note text
 - **Images, PDFs, text files and videos** up to 50 MB each, opened inside the app
-- **Camera scan** straight into the vault, as photos or one PDF
-- **Folders, favourites, sorting** and encrypted image previews
+- **Camera scan** straight into the vault, as photos or one PDF, with crop and rotate
+- **Photo grid**, and swiping from one photo to the next
+- **Folders, favourites, pinned items, sorting** and encrypted image previews
 - **Trash** that keeps deleted items for 30 days
 - **Share to AegisVault** from other apps, and share single items out after confirming
 - **Move items** between the two vaults
 - **Encrypted backups** that open only with the recovery code, with a test restore
-- **Auto-lock**, blocked screenshots and a growing delay after wrong passphrases
+- **Auto-lock** with a short warning, blocked screenshots and a growing delay after wrong passphrases
 
 ## How it protects your files
 

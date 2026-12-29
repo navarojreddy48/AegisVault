@@ -6,21 +6,35 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 
-/** Optional organisation fields of one item: folder name, favourite flag, and Trash time. */
+/** Optional organisation fields of one item: folder name, favourite and pinned flags, and Trash time. */
 data class VaultItemExtras(
   val folder: String,
   val isFavourite: Boolean,
+  val isPinned: Boolean,
   val trashedAtEpochMs: Long,
 )
 
 /**
  * Shared codec for the organisation fields added in format version 2 of the encrypted index and of
  * the encrypted backup manifest. Version 1 files stay readable. Version 2 is written only when a
- * vault really uses folders, favourites, or Trash.
+ * vault really uses folders, favourites, or Trash, and version 3 only while an item is pinned.
  */
 internal object VaultItemExtrasCodec {
-  fun needsExtendedFormat(folders: List<String>, items: List<VaultItemMetadata>): Boolean =
-    folders.isNotEmpty() || items.any { it.folder.isNotEmpty() || it.isFavourite || it.isTrashed }
+  private const val FLAG_FAVOURITE = 0x01
+  private const val FLAG_PINNED = 0x02
+
+  /** The oldest format version that can hold these fields, so older app versions keep working. */
+  fun requiredVersion(folders: List<String>, items: List<VaultItemMetadata>): Int = when {
+    items.any { it.isPinned } -> VaultConstants.PINNED_LIST_VERSION
+    folders.isNotEmpty() || items.any { it.folder.isNotEmpty() || it.isFavourite || it.isTrashed } ->
+      VaultConstants.EXTENDED_LIST_VERSION
+    else -> VaultConstants.FORMAT_VERSION
+  }
+
+  fun isKnownVersion(version: Int): Boolean =
+    version in VaultConstants.FORMAT_VERSION..VaultConstants.PINNED_LIST_VERSION
+
+  fun hasExtras(version: Int): Boolean = version >= VaultConstants.EXTENDED_LIST_VERSION
 
   fun writeFolders(out: DataOutputStream, folders: List<String>) {
     if (folders.size > VaultConstants.MAX_FOLDER_COUNT || folders.toHashSet().size != folders.size) {
@@ -57,24 +71,22 @@ internal object VaultItemExtrasCodec {
     val bytes = item.folder.toByteArray(Charsets.UTF_8)
     out.writeInt(bytes.size)
     out.write(bytes)
-    out.writeByte(if (item.isFavourite) 1 else 0)
+    out.writeByte((if (item.isFavourite) FLAG_FAVOURITE else 0) or (if (item.isPinned) FLAG_PINNED else 0))
     out.writeLong(item.trashedAtEpochMs)
   }
 
   /** Returns null if the fields are malformed or name a folder that is not in [folders]. */
-  fun readExtras(input: DataInputStream, folders: Set<String>): VaultItemExtras? {
+  fun readExtras(input: DataInputStream, folders: Set<String>, version: Int): VaultItemExtras? {
     val length = input.readInt()
     if (length < 0 || length > VaultConstants.MAX_FOLDER_NAME_BYTES) return null
     val folder = readUtf8(input, length) ?: return null
     if (folder.isNotEmpty() && folder !in folders) return null
-    val favourite = when (input.readByte().toInt()) {
-      0 -> false
-      1 -> true
-      else -> return null
-    }
+    val flags = input.readByte().toInt()
+    val allowed = if (version >= VaultConstants.PINNED_LIST_VERSION) FLAG_FAVOURITE or FLAG_PINNED else FLAG_FAVOURITE
+    if (flags and allowed.inv() != 0) return null
     val trashedAt = input.readLong()
     if (trashedAt < 0L) return null
-    return VaultItemExtras(folder, favourite, trashedAt)
+    return VaultItemExtras(folder, flags and FLAG_FAVOURITE != 0, flags and FLAG_PINNED != 0, trashedAt)
   }
 
   private fun readUtf8(input: DataInputStream, length: Int): String? {

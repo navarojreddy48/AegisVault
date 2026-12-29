@@ -1,5 +1,7 @@
 package com.aegisvault.app
 
+import com.aegisvault.app.ui.screens.PageEditorActions
+import com.aegisvault.app.ui.components.AutoLockWarningDialog
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -194,8 +196,19 @@ fun AegisVaultApp(
   var activeNoteSessionId by remember(sessionHolder) { mutableStateOf(sessionHolder.activeNoteEditingSessionId) }
 
   fun setViewerItemId(id: String?) {
+    if (id == null) sessionHolder.viewerPhotoIds = emptyList()
     sessionHolder.selectedViewerItemId = id
     selectedViewerItemId = id
+  }
+
+  /** Opens [item]. The photos in [shown] can then be reached by swiping, in the same order. */
+  fun openInViewer(item: DashboardVaultItem, shown: List<DashboardVaultItem>) {
+    setViewerItemId(item.id)
+    sessionHolder.viewerPhotoIds = if (item.metadata.type == VaultItemType.IMAGE) {
+      shown.filter { it.metadata.type == VaultItemType.IMAGE && !it.isDamaged }.map { it.id }
+    } else {
+      emptyList()
+    }
   }
 
   fun setNoteItemId(id: String?) {
@@ -583,6 +596,8 @@ fun AegisVaultApp(
       override fun dismissMessage() = organizerViewModel.dismissMessage()
       override fun setFavourite(ids: Set<String>, favourite: Boolean) =
         withBinding { organizerViewModel.setFavourite(it, ids, favourite, ::reloadItems) }
+      override fun setPinned(ids: Set<String>, pinned: Boolean) =
+        withBinding { organizerViewModel.setPinned(it, ids, pinned, ::reloadItems) }
       override fun openTrash() = navController.navigate(AegisRoute.ROUTE_TRASH) { launchSingleTop = true }
       override fun openCamera() = navController.navigate(AegisRoute.ROUTE_CAMERA) { launchSingleTop = true }
       override suspend fun loadThumbnail(item: DashboardVaultItem) {
@@ -1130,7 +1145,12 @@ fun AegisVaultApp(
             beginNoteSession(item.id, current.repository, current.session)
             navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
           } else {
-            setViewerItemId(item.id)
+            val shown = if (uiState.searchQuery.isNotBlank()) {
+              uiState.searchResults(organizerState.contentMatchIds)
+            } else {
+              uiState.itemsForFilter(organizerState.homeFilter)
+            }
+            openInViewer(item, shown)
             navController.navigate(AegisRoute.ROUTE_ITEM_VIEWER) { launchSingleTop = true }
           }
         },
@@ -1173,6 +1193,8 @@ fun AegisVaultApp(
       LaunchedEffect(binding.session, binding.repository) {
         dashboardViewModel.loadItems(binding.repository, binding.session)
       }
+
+      var photoGrid by remember { mutableStateOf(sessionHolder.appPreferences.isPhotoGridEnabled()) }
 
       val categoryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -1229,6 +1251,12 @@ fun AegisVaultApp(
         organizer = organizerState,
         organizerActions = organizerActions,
         canMoveToOtherVault = otherVault != null,
+        photoGrid = photoGrid,
+        onPhotoGridChange = { enabled ->
+          sessionManager.recordUserInteraction()
+          photoGrid = enabled
+          sessionHolder.appPreferences.setPhotoGridEnabled(enabled)
+        },
         initialScrollIndex = initialScrollIndex,
         initialScrollOffset = initialScrollOffset,
         onSaveScrollPosition = { index, offset ->
@@ -1286,7 +1314,7 @@ fun AegisVaultApp(
             beginNoteSession(item.id, current.repository, current.session)
             navController.navigate(AegisRoute.ROUTE_NOTE_EDITOR) { launchSingleTop = true }
           } else {
-            setViewerItemId(item.id)
+            openInViewer(item, uiState.itemsForCategory(category, organizerState.categoryFilter))
             navController.navigate(AegisRoute.ROUTE_ITEM_VIEWER) { launchSingleTop = true }
           }
         },
@@ -1316,6 +1344,15 @@ fun AegisVaultApp(
     composable(AegisRoute.ROUTE_CAMERA) {
       if (!sessionState.isUnlocked || sessionManager.currentBinding() == null) return@composable
       val cameraState by cameraViewModel.uiState.collectAsStateWithLifecycle()
+      val cameraEditorActions = remember(cameraViewModel) {
+        PageEditorActions(
+          onCropChange = cameraViewModel::updateCrop,
+          onRotate = cameraViewModel::rotateEditor,
+          onApply = cameraViewModel::applyEdit,
+          onRemove = cameraViewModel::removeEditedPage,
+          onCancel = cameraViewModel::closeEditor,
+        )
+      }
       CameraScreen(
         uiState = cameraState,
         onCaptureStarted = {
@@ -1325,7 +1362,11 @@ fun AegisVaultApp(
         },
         onCaptured = cameraViewModel::onCaptured,
         onCaptureFailed = cameraViewModel::onCaptureFailed,
-        onRemovePage = cameraViewModel::removePage,
+        onEditPage = { index ->
+          sessionManager.recordUserInteraction()
+          cameraViewModel.openEditor(index)
+        },
+        editorActions = cameraEditorActions,
         onSave = { asPdf ->
           withBinding { binding ->
             cameraViewModel.save(binding, asPdf) { count ->
@@ -1351,6 +1392,7 @@ fun AegisVaultApp(
       val activeLabel = vaultLabelForMode(binding.session.securityMode)
       val uiState by itemViewerViewModel.uiState.collectAsStateWithLifecycle()
       val targetId = selectedViewerItemId
+      val photoIds = sessionHolder.viewerPhotoIds
 
       LaunchedEffect(binding.session, binding.repository, targetId) {
         if (targetId != null) {
@@ -1432,6 +1474,17 @@ fun AegisVaultApp(
           itemViewerViewModel.seekVideoTo(pos)
         },
         onPollVideoPosition = itemViewerViewModel::pollVideoPosition,
+        photoIndex = photoIds.indexOf(targetId),
+        photoCount = photoIds.size,
+        onSelectPhoto = { index ->
+          photoIds.getOrNull(index)?.let { id ->
+            sessionManager.recordUserInteraction()
+            setViewerItemId(id)
+          }
+        },
+        onShowDetails = {
+          uiState.item?.let { organizerViewModel.openDialog(OrganizerDialog.Details(it)) }
+        },
       )
     }
 
@@ -1909,6 +1962,14 @@ fun AegisVaultApp(
           }
         },
       ),
+    )
+  }
+
+  sessionState.autoLockSecondsLeft?.let { seconds ->
+    AutoLockWarningDialog(
+      secondsLeft = seconds,
+      onStay = sessionManager::recordUserInteraction,
+      onLockNow = { lockVault() },
     )
   }
 

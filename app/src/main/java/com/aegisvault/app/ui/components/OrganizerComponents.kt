@@ -56,6 +56,7 @@ interface OrganizerActions {
   fun select(ids: Set<String>)
   fun clearSelection()
   fun setFavourite(ids: Set<String>, favourite: Boolean)
+  fun setPinned(ids: Set<String>, pinned: Boolean)
   fun openDialog(dialog: OrganizerDialog)
   fun openTrash()
   fun openCamera()
@@ -294,6 +295,8 @@ fun OrganizerDialogsHost(
   }
 
   when (dialog) {
+    is OrganizerDialog.Details -> ItemDetailsDialog(dialog.item, callbacks.onDismiss)
+
     is OrganizerDialog.NewFolder -> AegisSimpleDialog(
       title = stringResource(R.string.folder_new),
       body = null,

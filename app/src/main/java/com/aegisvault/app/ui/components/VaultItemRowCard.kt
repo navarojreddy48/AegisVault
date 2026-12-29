@@ -1,5 +1,8 @@
 package com.aegisvault.app.ui.components
 
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -91,6 +94,8 @@ fun VaultItemRowCard(
   onLongClick: (() -> Unit)? = null,
   onFavouriteClick: (() -> Unit)? = null,
   onMoveToFolderClick: (() -> Unit)? = null,
+  onPinClick: (() -> Unit)? = null,
+  onDetailsClick: (() -> Unit)? = null,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
   val typeLabel = stringResource(itemTypeLabelRes(item.metadata.mimeType, item.metadata.type))
@@ -185,6 +190,14 @@ fun VaultItemRowCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
           )
+          if (item.metadata.isPinned) {
+            Icon(
+              imageVector = Icons.Filled.PushPin,
+              contentDescription = stringResource(R.string.item_pinned),
+              tint = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
           if (item.metadata.isFavourite) {
             Icon(
               imageVector = Icons.Filled.Star,
@@ -255,6 +268,19 @@ fun VaultItemRowCard(
               modifier = Modifier.testTag("vault_item_share_${item.id}"),
             )
           }
+          if (onPinClick != null) {
+            DropdownMenuItem(
+              text = { Text(stringResource(if (item.metadata.isPinned) R.string.action_unpin else R.string.action_pin)) },
+              leadingIcon = {
+                Icon(if (item.metadata.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, contentDescription = null)
+              },
+              onClick = {
+                menuExpanded = false
+                onPinClick()
+              },
+              modifier = Modifier.testTag("vault_item_pin_${item.id}"),
+            )
+          }
           if (onFavouriteClick != null) {
             DropdownMenuItem(
               text = {
@@ -297,6 +323,17 @@ fun VaultItemRowCard(
               },
             )
           }
+          if (onDetailsClick != null) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_details)) },
+              leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+              onClick = {
+                menuExpanded = false
+                onDetailsClick()
+              },
+              modifier = Modifier.testTag("vault_item_details_${item.id}"),
+            )
+          }
           DropdownMenuItem(
             text = { Text(stringResource(R.string.dashboard_item_action_rename)) },
             leadingIcon = {
@@ -332,7 +369,7 @@ fun VaultItemRowCard(
   }
 }
 
-private fun itemTypeLabelRes(mimeType: String, itemType: VaultItemType): Int = when (mimeType) {
+internal fun itemTypeLabelRes(mimeType: String, itemType: VaultItemType): Int = when (mimeType) {
   "application/pdf" -> R.string.dashboard_item_type_pdf
   "image/jpeg" -> R.string.dashboard_item_type_jpeg
   "image/png" -> R.string.dashboard_item_type_png

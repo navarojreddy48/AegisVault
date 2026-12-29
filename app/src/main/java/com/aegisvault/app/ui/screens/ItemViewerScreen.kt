@@ -1,12 +1,18 @@
 package com.aegisvault.app.ui.screens
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.runtime.rememberUpdatedState
+import kotlin.math.abs
 import android.graphics.Bitmap
 import android.view.Surface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,7 +109,12 @@ fun ItemViewerScreen(
   onPauseVideo: () -> Unit = {},
   onSeekVideo: (Int) -> Unit = {},
   onPollVideoPosition: () -> Unit = {},
+  photoIndex: Int = -1,
+  photoCount: Int = 0,
+  onSelectPhoto: (Int) -> Unit = {},
+  onShowDetails: () -> Unit = {},
 ) {
+  val inPhotoSeries = photoCount > 1 && photoIndex in 0 until photoCount
   var menuExpanded by remember { mutableStateOf(false) }
   val topTitle = when {
     uiState.item != null && vaultLabel != null -> "${uiState.item.name} · $vaultLabel"
@@ -161,6 +172,15 @@ fun ItemViewerScreen(
                       modifier = Modifier.testTag("viewer_share_action"),
                     )
                   }
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_details)) },
+                    leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onShowDetails()
+                    },
+                    modifier = Modifier.testTag("viewer_details_action"),
+                  )
                   DropdownMenuItem(
                     text = { Text(stringResource(R.string.export_action)) },
                     leadingIcon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
@@ -242,6 +262,7 @@ fun ItemViewerScreen(
             }
           }
 
+          Box(Modifier.weight(1f).fillMaxWidth()) {
           when (val content = uiState.content) {
             ViewerContent.Loading -> {
               Box(
@@ -366,6 +387,7 @@ fun ItemViewerScreen(
                 bitmap = content.bitmap,
                 contentDescription = stringResource(R.string.item_viewer_image_cd),
                 modifier = Modifier.fillMaxSize(),
+                onSwipe = if (inPhotoSeries) ({ step -> onSelectPhoto(photoIndex + step) }) else null,
               )
             }
 
@@ -397,50 +419,20 @@ fun ItemViewerScreen(
                   }
                 }
 
-                // Glass bottom bar
-                Surface(
-                  modifier = Modifier.fillMaxWidth(),
-                  color = AegisGlassFillMid,
-                  border = aegisGlassBorderStroke(),
-                ) {
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                  ) {
-                    IconButton(
-                      onClick = { onSelectPdfPage(content.currentPage - 1) },
-                      enabled = content.currentPage > 0,
-                      modifier = Modifier.testTag("pdf_prev_page_button"),
-                    ) {
-                      Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                        contentDescription = stringResource(R.string.item_viewer_pdf_prev),
-                      )
-                    }
-                    Text(
-                      text = stringResource(
-                        R.string.item_viewer_pdf_page,
-                        content.currentPage + 1,
-                        content.pageCount.coerceAtLeast(1),
-                      ),
-                      style = MaterialTheme.typography.labelLarge,
-                      color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    IconButton(
-                      onClick = { onSelectPdfPage(content.currentPage + 1) },
-                      enabled = content.currentPage < content.pageCount - 1,
-                      modifier = Modifier.testTag("pdf_next_page_button"),
-                    ) {
-                      Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = stringResource(R.string.item_viewer_pdf_next),
-                      )
-                    }
-                  }
-                }
+                PageBar(
+                  label = stringResource(
+                    R.string.item_viewer_pdf_page,
+                    content.currentPage + 1,
+                    content.pageCount.coerceAtLeast(1),
+                  ),
+                  prevLabel = stringResource(R.string.item_viewer_pdf_prev),
+                  nextLabel = stringResource(R.string.item_viewer_pdf_next),
+                  hasPrev = content.currentPage > 0,
+                  hasNext = content.currentPage < content.pageCount - 1,
+                  onPrev = { onSelectPdfPage(content.currentPage - 1) },
+                  onNext = { onSelectPdfPage(content.currentPage + 1) },
+                  tagPrefix = "pdf",
+                )
               }
             }
 
@@ -514,6 +506,19 @@ fun ItemViewerScreen(
               )
             }
           }
+          }
+          if (inPhotoSeries) {
+            PageBar(
+              label = stringResource(R.string.viewer_photo_position, photoIndex + 1, photoCount),
+              prevLabel = stringResource(R.string.viewer_photo_prev),
+              nextLabel = stringResource(R.string.viewer_photo_next),
+              hasPrev = photoIndex > 0,
+              hasNext = photoIndex < photoCount - 1,
+              onPrev = { onSelectPhoto(photoIndex - 1) },
+              onNext = { onSelectPhoto(photoIndex + 1) },
+              tagPrefix = "photo",
+            )
+          }
         }
       }
     }
@@ -530,12 +535,51 @@ fun ItemViewerScreen(
   )
 }
 
+/** Glass bottom bar with arrows, used for PDF pages and for moving between photos. */
+@Composable
+private fun PageBar(
+  label: String,
+  prevLabel: String,
+  nextLabel: String,
+  hasPrev: Boolean,
+  hasNext: Boolean,
+  onPrev: () -> Unit,
+  onNext: () -> Unit,
+  tagPrefix: String,
+) {
+  Surface(
+    modifier = Modifier.fillMaxWidth(),
+    color = AegisGlassFillMid,
+    border = aegisGlassBorderStroke(),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      IconButton(onClick = onPrev, enabled = hasPrev, modifier = Modifier.testTag("${tagPrefix}_prev_page_button")) {
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = prevLabel)
+      }
+      Text(text = label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+      IconButton(onClick = onNext, enabled = hasNext, modifier = Modifier.testTag("${tagPrefix}_next_page_button")) {
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = nextLabel)
+      }
+    }
+  }
+}
+
+/** Pinch and drag to zoom. While not zoomed in, a sideways swipe calls [onSwipe] with -1 or 1. */
 @Composable
 private fun ZoomableBitmapSurface(
   bitmap: Bitmap,
   contentDescription: String,
   modifier: Modifier = Modifier,
+  onSwipe: ((step: Int) -> Unit)? = null,
 ) {
+  val currentOnSwipe by rememberUpdatedState(onSwipe)
+  var dragX by remember(bitmap) { mutableFloatStateOf(0f) }
   var scale by remember(bitmap) { mutableFloatStateOf(1f) }
   var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
   var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -543,6 +587,7 @@ private fun ZoomableBitmapSurface(
   Box(
     modifier = modifier
       .clipToBounds()
+      .testTag("viewer_zoom_surface")
       .background(MaterialTheme.colorScheme.surfaceContainerLowest)
       .onSizeChanged { containerSize = it }
       .pointerInput(bitmap) {
@@ -558,18 +603,49 @@ private fun ZoomableBitmapSurface(
         )
       }
       .pointerInput(bitmap) {
-        detectTransformGestures { _, pan, zoom, _ ->
-          val newScale = (scale * zoom).coerceIn(1f, 5f)
-          if (newScale <= 1.01f) {
-            scale = 1f
-            offset = Offset.Zero
-          } else {
-            val maxOffsetX = (containerSize.width * (newScale - 1f)) / 2f
-            val maxOffsetY = (containerSize.height * (newScale - 1f)) / 2f
-            val nextX = (offset.x + pan.x).coerceIn(-maxOffsetX, maxOffsetX)
-            val nextY = (offset.y + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
-            scale = newScale
-            offset = Offset(nextX, nextY)
+        awaitEachGesture {
+          awaitFirstDown(requireUnconsumed = false)
+          var travelled = Offset.Zero
+          var wasZooming = false
+          var active = false
+          try {
+            do {
+              val event = awaitPointerEvent()
+              val pan = event.calculatePan()
+              val fingers = event.changes.count { it.pressed }
+              travelled += pan
+              if (fingers > 1 || scale > 1.01f) wasZooming = true
+              // Small movements stay untouched so taps and double taps still work.
+              if (fingers > 1 || travelled.getDistance() > viewConfiguration.touchSlop) active = true
+              if (!active) continue
+              if (wasZooming) {
+                val newScale = (scale * event.calculateZoom()).coerceIn(1f, 5f)
+                if (newScale <= 1.01f) {
+                  scale = 1f
+                  offset = Offset.Zero
+                } else {
+                  val maxOffsetX = (containerSize.width * (newScale - 1f)) / 2f
+                  val maxOffsetY = (containerSize.height * (newScale - 1f)) / 2f
+                  scale = newScale
+                  offset = Offset(
+                    (offset.x + pan.x).coerceIn(-maxOffsetX, maxOffsetX),
+                    (offset.y + pan.y).coerceIn(-maxOffsetY, maxOffsetY),
+                  )
+                }
+                dragX = 0f
+              } else if (currentOnSwipe != null) {
+                dragX = travelled.x
+              }
+              event.changes.forEach { if (it.positionChanged()) it.consume() }
+            } while (event.changes.any { it.pressed })
+          } finally {
+            dragX = 0f
+          }
+          if (active && !wasZooming &&
+            abs(travelled.x) > containerSize.width * SWIPE_FRACTION &&
+            abs(travelled.x) > 2 * abs(travelled.y)
+          ) {
+            currentOnSwipe?.invoke(if (travelled.x < 0) 1 else -1)
           }
         }
       },
@@ -585,7 +661,7 @@ private fun ZoomableBitmapSurface(
           .graphicsLayer(
             scaleX = scale,
             scaleY = scale,
-            translationX = offset.x,
+            translationX = offset.x + dragX,
             translationY = offset.y,
           ),
       )
@@ -617,3 +693,6 @@ private fun ZoomableBitmapSurface(
     }
   }
 }
+
+/** How much of the screen width a swipe must cross to change photo. */
+private const val SWIPE_FRACTION = 0.2f

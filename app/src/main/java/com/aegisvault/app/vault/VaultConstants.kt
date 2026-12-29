@@ -12,6 +12,9 @@ object VaultConstants {
 
   // Version 2 of the index and backup manifest *plaintext* only: adds folders, favourites, Trash.
   const val EXTENDED_LIST_VERSION: Int = 2
+
+  // Version 3 is version 2 plus pinned items. Written only while something is pinned.
+  const val PINNED_LIST_VERSION: Int = 3
   const val MAX_FOLDER_COUNT: Int = 500
   const val MAX_FOLDER_NAME_BYTES: Int = 256
   const val TRASH_RETENTION_MS: Long = 30L * 24L * 60L * 60L * 1000L

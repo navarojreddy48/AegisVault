@@ -1172,6 +1172,7 @@ class VaultBackupManager(
         ciphertextLengthBytes = expectedLen,
         folder = item.folder,
         isFavourite = item.isFavourite,
+        isPinned = item.isPinned,
         trashedAtEpochMs = item.trashedAtEpochMs,
       )
     } finally {

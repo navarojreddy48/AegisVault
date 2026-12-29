@@ -707,10 +707,9 @@
     <string name="camera_save_photos">Save photos</string>
     <string name="camera_save_pdf">Save as PDF</string>
     <plurals name="camera_pages_note">
-        <item quantity="one">%1$d photo, not saved yet. Tap it to remove it.</item>
-        <item quantity="other">%1$d photos, not saved yet. Tap one to remove it.</item>
+        <item quantity="one">%1$d photo, not saved yet. Tap it to crop, rotate or remove it.</item>
+        <item quantity="other">%1$d photos, not saved yet. Tap one to crop, rotate or remove it.</item>
     </plurals>
-    <string name="camera_remove_page">Remove photo %1$d</string>
     <string name="camera_permission_body">AegisVault needs the camera to photograph documents. Photos go straight into the vault, never to your gallery.</string>
     <string name="camera_permission_denied">Camera access is off. If nothing happens below, allow Camera for AegisVault in your phone\'s Settings.</string>
     <string name="camera_permission_action">Allow camera</string>
@@ -748,4 +747,33 @@
     <string name="hidden_pin_repeat_label">Repeat the code</string>
     <string name="hidden_confirm">Hide</string>
     <string name="hidden_mismatch">The codes don\'t match.</string>
+    <string name="action_close">Close</string>
+    <string name="action_pin">Pin to top</string>
+    <string name="action_unpin">Unpin</string>
+    <string name="item_pinned">Pinned</string>
+    <string name="action_details">Details</string>
+    <string name="details_name">Name</string>
+    <string name="details_type">Type</string>
+    <string name="details_size">Size</string>
+    <string name="details_added">Added</string>
+    <string name="details_changed">Last changed</string>
+    <string name="details_folder">Folder</string>
+    <string name="category_show_grid">Show as grid</string>
+    <string name="category_show_list">Show as list</string>
+    <string name="viewer_photo_position">%1$d of %2$d</string>
+    <string name="viewer_photo_prev">Previous photo</string>
+    <string name="viewer_photo_next">Next photo</string>
+    <string name="camera_edit_page">Crop or rotate photo %1$d</string>
+    <string name="page_editor_title">Crop and rotate</string>
+    <string name="page_editor_hint">Drag the edges or corners to crop.</string>
+    <string name="page_editor_image_cd">Photo with crop frame</string>
+    <string name="page_editor_rotate_left">Rotate left</string>
+    <string name="page_editor_rotate_right">Rotate right</string>
+    <string name="page_editor_remove">Remove photo</string>
+    <string name="page_editor_apply">Apply</string>
+    <string name="page_editor_error">The photo could not be changed. It is still here as it was.</string>
+    <string name="auto_lock_warning_title">Locking soon</string>
+    <string name="auto_lock_warning_body">Nothing was touched for a while. Locking in %1$d s.</string>
+    <string name="auto_lock_warning_stay">Keep open</string>
+    <string name="auto_lock_warning_lock">Lock now</string>
 </resources>

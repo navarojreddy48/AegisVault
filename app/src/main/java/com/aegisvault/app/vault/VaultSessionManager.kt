@@ -1,5 +1,6 @@
 package com.aegisvault.app.vault
 
+import kotlinx.coroutines.isActive
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,6 +44,8 @@ data class VaultSessionState(
   val importLockedWhilePickerOpen: Boolean = false,
   val exportLockedWhilePickerOpen: Boolean = false,
   val lastLockWasManual: Boolean = false,
+  /** Seconds until auto-lock, only while the warning should be on screen. */
+  val autoLockSecondsLeft: Int? = null,
 )
 
 /**
@@ -147,8 +150,7 @@ class VaultSessionManager(
     synchronized(lockObj) {
       hasPendingCreation = false
       if (activeSession?.isActive != true) {
-        inactivityJob?.cancel()
-        inactivityJob = null
+        cancelInactivityTimerLocked()
       }
     }
   }
@@ -310,8 +312,7 @@ class VaultSessionManager(
       val wasActive = videoPlaybackActive
       videoPlaybackActive = active
       if (active) {
-        inactivityJob?.cancel()
-        inactivityJob = null
+        cancelInactivityTimerLocked()
       } else if (wasActive && !backupInProgress && (activeSession?.isActive == true || hasPendingCreation)) {
         lastInteractionElapsedMs = clockMs()
         scheduleInactivityCheckLocked()
@@ -323,8 +324,7 @@ class VaultSessionManager(
 
   private fun updateInactivityPauseLocked() {
     if (isInactivityTimerPausedLocked()) {
-      inactivityJob?.cancel()
-      inactivityJob = null
+      cancelInactivityTimerLocked()
     } else if (activeSession?.isActive == true || hasPendingCreation) {
       lastInteractionElapsedMs = clockMs()
       scheduleInactivityCheckLocked()
@@ -533,8 +533,7 @@ class VaultSessionManager(
       activePickerRepository = null
       backupInProgress = false
       videoPlaybackActive = false
-      inactivityJob?.cancel()
-      inactivityJob = null
+      cancelInactivityTimerLocked()
       pickerTimeoutJob?.cancel()
       pickerTimeoutJob = null
       lastLockWasManualForNav = isManual
@@ -579,14 +578,36 @@ class VaultSessionManager(
     }
   }
 
-  private fun scheduleInactivityCheckLocked() {
+  private fun cancelInactivityTimerLocked() {
     inactivityJob?.cancel()
+    inactivityJob = null
+    _state.update { it.copy(autoLockSecondsLeft = null) }
+  }
+
+  private fun scheduleInactivityCheckLocked() {
+    cancelInactivityTimerLocked()
     if ((activeSession?.isActive != true && !hasPendingCreation) || isInactivityTimerPausedLocked()) return
     val timeoutMs = _state.value.autoLockTimeout.durationMs
     val elapsedSinceInteraction = (clockMs() - lastInteractionElapsedMs).coerceAtLeast(0L)
     val remainingMs = (timeoutMs - elapsedSinceInteraction).coerceAtLeast(0L)
     inactivityJob = scope.launch {
-      delay(remainingMs)
+      var leftMs = minOf(remainingMs, AUTO_LOCK_WARNING_MS)
+      delay(remainingMs - leftMs)
+      while (leftMs > 0L) {
+        val seconds = ((leftMs + 999L) / 1_000L).toInt()
+        synchronized(lockObj) {
+          // Cancelling happens under the same lock, so a stale timer can never bring the warning back.
+          if (!isActive) return@launch
+          if (activeSession?.isActive != true && !hasPendingCreation) {
+            _state.update { it.copy(autoLockSecondsLeft = null) }
+            return@launch
+          }
+          _state.update { it.copy(autoLockSecondsLeft = seconds) }
+        }
+        val stepMs = (leftMs - 1L) % 1_000L + 1L
+        delay(stepMs)
+        leftMs -= stepMs
+      }
       val lockVaultNow: Boolean
       val interruptCreationNow: Boolean
       synchronized(lockObj) {
@@ -605,5 +626,10 @@ class VaultSessionManager(
         lock()
       }
     }
+  }
+
+  companion object {
+    /** How long before auto-lock the countdown appears. */
+    const val AUTO_LOCK_WARNING_MS = 15_000L
   }
 }

@@ -205,6 +205,8 @@ Serialized with magic `"AVIX"` (`4B`), `formatVersion` (`4B`), monotonic `revisi
 
 **Version 2** is written only when a vault uses folders, favourites, or Trash; otherwise version 1 is written. Both are readable. Version 2 adds a folder list after `itemCount` (`folderCount` `4B BE`, then each name as `4B` length + strict UTF-8; at most 60 characters, no duplicates) and, at the end of every item record, `folder` (`4B` length + UTF-8, empty for none, otherwise a name in the folder list), `favourite` (`1B`: `0x00` or `0x01`), and `trashedAt` (`int64_be`, `0` when not in Trash). App version 1.0 cannot open a version 2 index or backup.
 
+**Version 3** is written only while at least one item is pinned. It is version 2 with the `favourite` byte read as flags: bit 0 favourite, bit 1 pinned; any other bit is rejected. In version 2 only `0x00` and `0x01` are accepted. App versions before 1.2 cannot open a version 3 index or backup; unpinning everything returns the vault to version 2 or 1.
+
 Encrypted as one file with `XChaCha20Poly1305` using `indexKey` and length-prefixed AD (`purpose = "index"`, `vaultId`, `securityMode`). Written atomically (temp file -> `fsync` -> rename). Ciphertext object files live under `<vaultDir>/objects/<hex-object-id>` (where `<vaultDir>` is `filesDir/vault` or `filesDir/vault2`).
 
 ## 12. Portable Encrypted Backup Format (`.aegisbackup`)
@@ -238,7 +240,7 @@ No bytes may follow the final object ciphertext. Any trailing data causes parsin
 | `8` bytes | `indexRevision` | `int64_be` monotonic vault index counter at backup time (`>= 0`) |
 | `4` bytes | `itemCount` | `uint32_be` (`0..100000`) |
 
-Manifest format version `2` adds the same folder list and per-item fields as index version 2 (Section 11), under the same "only when used" rule.
+Manifest format versions `2` and `3` add the same folder list and per-item fields as index versions 2 and 3 (Section 11), under the same "only when used" rule.
 
 Followed by `itemCount` consecutive item records:
 

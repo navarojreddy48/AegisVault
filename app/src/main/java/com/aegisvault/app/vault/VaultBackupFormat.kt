@@ -137,12 +137,13 @@ class BackupManifest(
       throw IllegalArgumentException("Invalid backup manifest metadata.")
     }
     val seenIds = HashSet<String>(items.size)
-    val extended = VaultItemExtrasCodec.needsExtendedFormat(folders, items.map { it.metadata })
+    val version = VaultItemExtrasCodec.requiredVersion(folders, items.map { it.metadata })
+    val extended = VaultItemExtrasCodec.hasExtras(version)
     val folderSet = folders.toHashSet()
     val baos = ByteArrayOutputStream()
     DataOutputStream(baos).use { out ->
       out.write(VaultConstants.BACKUP_MANIFEST_MAGIC)
-      out.writeInt(if (extended) VaultConstants.EXTENDED_LIST_VERSION else VaultConstants.FORMAT_VERSION)
+      out.writeInt(version)
       out.writeLong(createdAtEpochMs)
       out.writeLong(indexRevision)
       if (extended) VaultItemExtrasCodec.writeFolders(out, folders)
@@ -206,7 +207,7 @@ class BackupManifest(
           }
 
           val version = input.readInt()
-          if (version != VaultConstants.FORMAT_VERSION && version != VaultConstants.EXTENDED_LIST_VERSION) {
+          if (!VaultItemExtrasCodec.isKnownVersion(version)) {
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
 
@@ -216,7 +217,7 @@ class BackupManifest(
             return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           }
 
-          val folders = if (version == VaultConstants.EXTENDED_LIST_VERSION) {
+          val folders = if (VaultItemExtrasCodec.hasExtras(version)) {
             VaultItemExtrasCodec.readFolders(input)
               ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
           } else {
@@ -293,8 +294,8 @@ class BackupManifest(
             val sha256 = ByteArray(shaLen)
             input.readFully(sha256)
 
-            val extras = if (version == VaultConstants.EXTENDED_LIST_VERSION) {
-              VaultItemExtrasCodec.readExtras(input, folderSet)
+            val extras = if (VaultItemExtrasCodec.hasExtras(version)) {
+              VaultItemExtrasCodec.readExtras(input, folderSet, version)
                 ?: return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
             } else {
               null
@@ -311,6 +312,7 @@ class BackupManifest(
               ciphertextLengthBytes = ciphertextLen,
               folder = extras?.folder.orEmpty(),
               isFavourite = extras?.isFavourite ?: false,
+              isPinned = extras?.isPinned ?: false,
               trashedAtEpochMs = extras?.trashedAtEpochMs ?: 0L,
             )
             // Fail closed on duplicate object IDs.

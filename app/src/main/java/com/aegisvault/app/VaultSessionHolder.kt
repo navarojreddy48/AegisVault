@@ -119,6 +119,10 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
   @Volatile
   var selectedViewerItemId: String? = null
 
+  /** The photos around the open one, in the order the list showed them, for swiping. Memory only. */
+  @Volatile
+  var viewerPhotoIds: List<String> = emptyList()
+
   @Volatile
   var selectedNoteItemId: String? = null
 
@@ -324,6 +328,7 @@ class VaultSessionHolder(application: Application) : AndroidViewModel(applicatio
 
   fun clearInMemorySelection() {
     selectedViewerItemId = null
+    viewerPhotoIds = emptyList()
     selectedNoteItemId = null
     activeNoteEditingSessionId = null
     pendingExportTarget = null

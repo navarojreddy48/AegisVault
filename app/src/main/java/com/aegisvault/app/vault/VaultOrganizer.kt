@@ -66,6 +66,12 @@ fun VaultRepository.setFavourite(
   favourite: Boolean,
 ): VaultOperationResult<Unit> = changeItems(session, ids) { it.withDetails(isFavourite = favourite) }
 
+fun VaultRepository.setPinned(
+  session: VaultSession,
+  ids: Set<String>,
+  pinned: Boolean,
+): VaultOperationResult<Unit> = changeItems(session, ids) { it.withDetails(isPinned = pinned) }
+
 fun VaultRepository.listFolders(session: VaultSession): VaultOperationResult<List<String>> =
   when (val index = loadIndex(session)) {
     is VaultOperationResult.Success ->
@@ -253,6 +259,7 @@ private fun VaultRepository.moveOne(
         createdAtEpochMs = item.createdAtEpochMs,
         updatedAtEpochMs = item.updatedAtEpochMs,
         isFavourite = item.isFavourite,
+        isPinned = item.isPinned,
       )
     ) {
       is VaultOperationResult.Success -> added.value

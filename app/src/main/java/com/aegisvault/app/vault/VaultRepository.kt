@@ -1671,6 +1671,7 @@ class VaultRepository(
           ciphertextLengthBytes = ciphertextBytesWritten,
           folder = currentIndex.items.getOrNull(existingIdx)?.folder.orEmpty(),
           isFavourite = currentIndex.items.getOrNull(existingIdx)?.isFavourite ?: false,
+          isPinned = currentIndex.items.getOrNull(existingIdx)?.isPinned ?: false,
         )
 
         val nextItems = currentIndex.items.toMutableList()
@@ -1877,6 +1878,7 @@ class VaultRepository(
     createdAtEpochMs: Long,
     updatedAtEpochMs: Long,
     isFavourite: Boolean = false,
+    isPinned: Boolean = false,
     folder: String = "",
   ): VaultOperationResult<VaultItemMetadata> {
     verifySessionMatchesRepository(session)?.let { return VaultOperationResult.Failure(it) }
@@ -1937,6 +1939,7 @@ class VaultRepository(
         updatedAtEpochMs = updatedAtEpochMs,
         ciphertextLengthBytes = expected,
         isFavourite = isFavourite,
+        isPinned = isPinned,
       )
       val saved = updateIndex(session) { index ->
         if (index.items.size >= VaultConstants.MAX_ITEM_COUNT) {

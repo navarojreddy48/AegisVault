@@ -6,7 +6,7 @@ import android.content.SharedPreferences
 /**
  * Minimal preferences wrapper.
  *
- * Security rule: stores ONLY the boolean note-autosave toggle. No user content, file names,
+ * Security rule: stores ONLY two on/off choices: note autosave and photo grid. No user content, file names,
  * timestamps, passphrases, or keys may ever be placed in SharedPreferences.
  */
 class AppPreferences(context: Context) {
@@ -19,8 +19,15 @@ class AppPreferences(context: Context) {
     prefs.edit().putBoolean(KEY_NOTE_AUTOSAVE_ENABLED, enabled).apply()
   }
 
+  fun isPhotoGridEnabled(): Boolean = prefs.getBoolean(KEY_PHOTO_GRID_ENABLED, true)
+
+  fun setPhotoGridEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_PHOTO_GRID_ENABLED, enabled).apply()
+  }
+
   companion object {
     const val PREFS_NAME = "aegisvault_prefs"
     const val KEY_NOTE_AUTOSAVE_ENABLED = "note_autosave_enabled"
+    const val KEY_PHOTO_GRID_ENABLED = "photo_grid_enabled"
   }
 }
