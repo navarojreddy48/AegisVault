@@ -1437,6 +1437,15 @@ fun AegisVaultApp(
           },
           onTogglePassword = loginViewModel::toggleShowPassword,
           onGenerate = loginViewModel::generatePassword,
+          onStartScan = {
+            sessionManager.recordUserInteraction()
+            loginViewModel.startScan()
+          },
+          onScanned = { text ->
+            sessionManager.recordUserInteraction()
+            loginViewModel.onScanned(text)
+          },
+          onCancelScan = loginViewModel::cancelScan,
           onCopy = { secret -> loginViewModel.showCopied(SecretClipboard.copy(context, secret)) },
           onSave = { withBinding { loginViewModel.save(it, onSaved = ::reloadItems) } },
           onBack = { loginViewModel.requestBack(::leave) },

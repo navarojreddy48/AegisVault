@@ -23,7 +23,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.aegisvault.app.ui.screens.LoginActions
+import com.aegisvault.app.ui.screens.LoginScreen
 import com.aegisvault.app.ui.screens.NoteEditorScreen
+import com.aegisvault.app.ui.viewmodel.LoginForm
+import com.aegisvault.app.ui.viewmodel.LoginUiState
+import androidx.compose.ui.test.performScrollTo
 import com.aegisvault.app.ui.theme.AegisVaultTheme
 import com.aegisvault.app.ui.viewmodel.NoteEditorUiState
 import com.aegisvault.app.ui.viewmodel.NoteSaveStatus
@@ -42,6 +47,36 @@ class NoteEditorLayoutTest {
 
   @get:Rule
   val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+  @Test
+  fun loginScreenLeavesNoBlankSpaceAboveTheKeyboard() {
+    var hostView: View? = null
+    var form by mutableStateOf(LoginForm())
+    composeTestRule.setContent {
+      hostView = LocalView.current
+      AegisVaultTheme {
+        LoginScreen(
+          LoginUiState(isOpen = true, isEditing = true, form = form),
+          isFortress = false,
+          actions = LoginActions(onChange = { change -> form = change(form) }),
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    val scroll = composeTestRule.onNodeWithTag("login_scroll")
+    val full = scroll.fetchSemanticsNode().boundsInRoot
+    dispatchImeInsets(hostView!!, 320)
+    composeTestRule.waitForIdle()
+    val open = scroll.fetchSemanticsNode().boundsInRoot
+    assertEquals("The form must end exactly where the keyboard starts", 640f - 320f, open.bottom, 1f)
+    assertEquals(full.top, open.top, 1f)
+    val password = composeTestRule.onNodeWithTag("login_field_password")
+    password.performScrollTo()
+    password.performClick()
+    password.performTextInput("secret")
+    password.assertIsDisplayed()
+    composeTestRule.runOnIdle { assertEquals("secret", form.password) }
+  }
 
   @Test
   fun bodyInputRemainsVisibleAndAtLeast160dpWithOpenKeyboard() {

@@ -182,6 +182,33 @@ class PasswordsPrintAndSnapTest {
   }
 
   @Test
+  fun scanningFillsTheFormButNeverReplacesWhatWasTyped() {
+    val link = "otpauth://totp/Shop:me%2Bx@example.com?secret=GEZDGNBVGY3TQOJQ&issuer=My%20Shop"
+    val vm = LoginViewModel()
+    vm.openNew()
+    vm.onScanned(link)
+    assertEquals("", vm.uiState.value.form.codeKey)
+    vm.startScan()
+    vm.onScanned("https://example.com")
+    assertTrue(vm.uiState.value.isScanning && vm.uiState.value.scannedWrongCode)
+    vm.onScanned(link)
+    assertFalse(vm.uiState.value.isScanning)
+    val form = vm.uiState.value.form
+    assertEquals(listOf("My Shop", "me+x@example.com", "GEZDGNBVGY3TQOJQ"), listOf(form.title, form.username, form.codeKey))
+    assertTrue(items().isEmpty())
+
+    vm.openNew()
+    vm.edit { it.copy(title = "Mine", username = "typed") }
+    vm.startScan()
+    vm.onScanned(link)
+    assertEquals(listOf("Mine", "typed"), vm.uiState.value.form.let { listOf(it.title, it.username) })
+    var saved = false
+    vm.save(SessionBinding(session, repo)) { saved = true }
+    waitUntil { saved }
+    assertEquals(TotpConfig("GEZDGNBVGY3TQOJQ"), LoginEntry.fromText(String(read(items().single())))?.totp)
+  }
+
+  @Test
   fun copiedSecretsAreClearedButOtherTextIsNot() {
     val clipboard = app.getSystemService(ClipboardManager::class.java)
     fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))

@@ -7,6 +7,7 @@ import com.aegisvault.app.R
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.login.LoginEntry
 import com.aegisvault.app.login.PasswordGenerator
+import com.aegisvault.app.login.ScannedLoginCode
 import com.aegisvault.app.login.Totp
 import com.aegisvault.app.login.isLogin
 import com.aegisvault.app.vault.SessionBinding
@@ -45,6 +46,8 @@ data class LoginUiState(
   val loadFailed: Boolean = false,
   /** The item could be opened but isn't in the login form, so it can only be shown as text. */
   val isPlainText: Boolean = false,
+  val isScanning: Boolean = false,
+  val scannedWrongCode: Boolean = false,
   @param:StringRes val errorRes: Int? = null,
   @param:StringRes val noticeRes: Int? = null,
 ) {
@@ -116,6 +119,33 @@ class LoginViewModel : ViewModel() {
     val password = PasswordGenerator.generate(length, symbols)
     _uiState.update {
       if (it.isBusy || !it.isEditing) it else it.copy(form = it.form.copy(password = password), showPassword = true, errorRes = null)
+    }
+  }
+
+  fun startScan() = _uiState.update {
+    if (it.isBusy || !it.isEditing) it else it.copy(isScanning = true, scannedWrongCode = false, errorRes = null, noticeRes = null)
+  }
+
+  fun cancelScan() = _uiState.update { it.copy(isScanning = false, scannedWrongCode = false) }
+
+  /** Fills in the code key, and the name and username only if they are still empty. Nothing is saved yet. */
+  fun onScanned(text: String) {
+    val scanned = ScannedLoginCode.from(text)
+    _uiState.update {
+      when {
+        !it.isScanning || !it.isEditing -> it
+        scanned == null -> it.copy(scannedWrongCode = true)
+        else -> it.copy(
+          isScanning = false,
+          scannedWrongCode = false,
+          noticeRes = R.string.login_scan_done,
+          form = it.form.copy(
+            codeKey = Totp.format(scanned.config),
+            title = it.form.title.ifBlank { scanned.website },
+            username = it.form.username.ifBlank { scanned.account },
+          ),
+        )
+      }
     }
   }
 

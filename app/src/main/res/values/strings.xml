@@ -855,8 +855,8 @@
     <string name="login_website">Website (optional)</string>
     <string name="login_notes">Notes (optional)</string>
     <string name="login_code_key">Login code key (optional)</string>
-    <string name="login_code_key_hint">For 6-digit codes. In the website\'s two-step settings, choose to set up by typing a key, then paste it here. Keep the website\'s backup codes too.</string>
-    <string name="login_code_key_hint_blackbox">For 6-digit codes. In the website\'s two-step settings, choose to set up by typing a key, then paste it here. Keep the website\'s backup codes too.\n\nAnyone who opens this vault gets both the password and the code. For important accounts, keep the code key in Fortress.</string>
+    <string name="login_code_key_hint">For 6-digit codes. In the website\'s two-step settings, scan the QR code, or choose to type a key and paste it here. Keep the website\'s backup codes too.</string>
+    <string name="login_code_key_hint_blackbox">For 6-digit codes. In the website\'s two-step settings, scan the QR code, or choose to type a key and paste it here. Keep the website\'s backup codes too.\n\nAnyone who opens this vault gets both the password and the code. For important accounts, keep the code key in Fortress.</string>
     <string name="login_code_label">Login code · changes in %1$d s</string>
     <string name="login_show_password">Show password</string>
     <string name="login_hide_password">Hide password</string>
@@ -938,4 +938,12 @@
     <string name="snap_setting_title">Camera on the unlock screen</string>
     <string name="snap_setting_body">Take photos into Blackbox without unlocking it. Anyone holding your unlocked phone can add photos, but nobody can see them until you unlock Blackbox. Photos are not in a backup until you have unlocked.</string>
     <string name="snap_setting_failed">This could not be changed. Photos may still be waiting to be added.</string>
+
+    <!-- 1.4.1: scanning login codes -->
+    <string name="login_scan">Scan QR code</string>
+    <string name="login_scan_hint">Point the camera at the QR code in the website\'s two-step settings. If the website is open on this phone, open it on another screen or paste the key instead.</string>
+    <string name="login_scan_wrong">This QR code isn\'t for 6-digit login codes. Look for one in the website\'s two-step or authenticator app settings.</string>
+    <string name="login_scan_permission">AegisVault needs the camera to read the QR code. The picture is never saved.</string>
+    <string name="login_scan_denied">The camera isn\'t allowed. Allow it here or in your phone\'s settings for AegisVault, or paste the key instead.</string>
+    <string name="login_scan_done">Code added. Save the login, then type the 6-digit code on the website to finish.</string>
 </resources>

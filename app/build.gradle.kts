@@ -11,8 +11,8 @@ android {
     applicationId = "com.aegisvault.app"
     minSdk = 30
     targetSdk = 37
-    versionCode = 9
-    versionName = "1.4"
+    versionCode = 10
+    versionName = "1.4.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -103,6 +103,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.tink.android)
+  implementation(libs.zxing.core)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

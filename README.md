@@ -48,7 +48,7 @@ The recovery code opens either vault without its passphrase, so keep it on paper
 
 - **Notes** with autosave, and search inside note text
 - **Images (including HEIC), PDFs, text files and videos** up to 50 MB each, opened inside the app
-- **Saved logins** with a password generator, 6-digit login codes that work offline, and copied text that clears after 30 seconds
+- **Saved logins** with a password generator, 6-digit login codes that work offline and can be added by scanning a QR code, and copied text that clears after 30 seconds
 - **Camera scan** straight into the vault, as photos or one PDF, with crop and rotate
 - **Photo grid**, and swiping from one photo to the next
 - **Folders, favourites, pinned items, sorting** and encrypted image previews
@@ -77,7 +77,7 @@ The recovery code opens either vault without its passphrase, so keep it on paper
 | Photos taken while locked | HPKE with X25519 and AES-256-GCM |
 | Fortress and fingerprint keys | AES-256-GCM in the Android Keystore, hardware-backed |
 
-The encryption comes from [Google Tink](https://github.com/tink-crypto/tink-java) and [Bouncy Castle](https://www.bouncycastle.org/). Changes to encrypted files are detected, and damaged files are refused.
+The encryption comes from [Google Tink](https://github.com/tink-crypto/tink-java) and [Bouncy Castle](https://www.bouncycastle.org/). Changes to encrypted files are detected, and damaged files are refused. QR codes are read on the phone with [ZXing](https://github.com/zxing/zxing).
 
 ## What it can't protect against
 

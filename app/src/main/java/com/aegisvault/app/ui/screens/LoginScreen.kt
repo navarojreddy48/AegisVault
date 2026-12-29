@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -19,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +70,9 @@ data class LoginActions(
   val onTogglePassword: () -> Unit = {},
   val onGenerate: (length: Int, symbols: Boolean) -> Unit = { _, _ -> },
   val onCopy: (String) -> Unit = {},
+  val onStartScan: () -> Unit = {},
+  val onScanned: (String) -> Unit = {},
+  val onCancelScan: () -> Unit = {},
   val onSave: () -> Unit = {},
   val onBack: () -> Unit = {},
   val onDismissDiscard: () -> Unit = {},
@@ -81,6 +84,10 @@ data class LoginActions(
 @Composable
 fun LoginScreen(state: LoginUiState, isFortress: Boolean, actions: LoginActions) {
   var showGenerator by remember { mutableStateOf(false) }
+  if (state.isScanning) {
+    QrScanScreen(state.scannedWrongCode, actions.onScanned, onNavigateBack = actions.onCancelScan, onLockVault = actions.onLockVault)
+    return
+  }
   BackHandler { actions.onBack() }
   AegisBackground {
     Scaffold(
@@ -112,11 +119,13 @@ fun LoginScreen(state: LoginUiState, isFortress: Boolean, actions: LoginActions)
         )
       },
     ) { innerPadding ->
-      Box(Modifier.fillMaxSize().padding(innerPadding).imePadding(), contentAlignment = Alignment.TopCenter) {
+      // innerPadding already leaves room for the keyboard. Adding it again leaves a blank area.
+      Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.TopCenter) {
         Column(
           modifier = Modifier
             .widthIn(max = 640.dp)
             .fillMaxSize()
+            .testTag("login_scroll")
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
           verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -301,6 +310,15 @@ private fun LoginEditor(state: LoginUiState, isFortress: Boolean, actions: Login
     modifier = Modifier.fillMaxWidth().testTag("login_field_code_key"),
     label = { Text(stringResource(R.string.login_code_key)) },
     keyboardOptions = plain.copy(keyboardType = KeyboardType.Password),
+  )
+  GlassButton(
+    text = stringResource(R.string.login_scan),
+    onClick = actions.onStartScan,
+    modifier = Modifier.fillMaxWidth(),
+    isPrimary = false,
+    leadingIcon = Icons.Outlined.QrCodeScanner,
+    minHeight = 48.dp,
+    testTag = "login_scan_qr",
   )
   Text(
     stringResource(if (isFortress) R.string.login_code_key_hint else R.string.login_code_key_hint_blackbox),
