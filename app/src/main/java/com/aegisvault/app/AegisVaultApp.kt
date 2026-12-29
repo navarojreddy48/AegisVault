@@ -619,6 +619,8 @@ fun AegisVaultApp(
       override fun clearSelection() = organizerViewModel.clearSelection()
       override fun openDialog(dialog: OrganizerDialog) = organizerViewModel.openDialog(dialog)
       override fun dismissMessage() = organizerViewModel.dismissMessage()
+      override fun markNoticesSeen() = organizerViewModel.markNoticesSeen()
+      override fun dismissNotice(index: Int) = organizerViewModel.dismissNotice(index)
       override fun setFavourite(ids: Set<String>, favourite: Boolean) =
         withBinding { organizerViewModel.setFavourite(it, ids, favourite, ::reloadItems) }
       override fun setPinned(ids: Set<String>, pinned: Boolean) =

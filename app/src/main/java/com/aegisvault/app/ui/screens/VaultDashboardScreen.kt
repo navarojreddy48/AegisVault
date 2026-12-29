@@ -1,7 +1,6 @@
 package com.aegisvault.app.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,8 +29,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +39,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,7 +57,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
 import com.aegisvault.app.ui.components.AegisBackground
-import com.aegisvault.app.ui.components.BackupReminderRow
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DamagedItemDialog
 import com.aegisvault.app.ui.components.DeleteItemDialog
@@ -68,14 +67,14 @@ import com.aegisvault.app.ui.components.GlassCard
 import com.aegisvault.app.ui.components.GlassIconTile
 import com.aegisvault.app.ui.components.GlassTextField
 import com.aegisvault.app.ui.components.OrganizerActions
-import com.aegisvault.app.ui.components.OrganizerMessageBanner
+import com.aegisvault.app.ui.components.HomeNotices
+import com.aegisvault.app.ui.components.NotificationBell
+import com.aegisvault.app.ui.components.NotificationsDialog
 import com.aegisvault.app.ui.components.RenameItemDialog
 import com.aegisvault.app.ui.components.SectionCard
-import com.aegisvault.app.ui.components.ShareGrantActiveBanner
 import com.aegisvault.app.ui.components.VaultItemRowCard
 import com.aegisvault.app.ui.components.aegisGlassBorderStroke
 import com.aegisvault.app.ui.model.VaultCategory
-import com.aegisvault.app.ui.theme.AegisButtonShape
 import com.aegisvault.app.ui.theme.AegisCardShape
 import com.aegisvault.app.ui.theme.AegisGlassFillMid
 import com.aegisvault.app.ui.theme.AegisTypeDocument
@@ -160,6 +159,34 @@ fun VaultDashboardScreen(
     totalItems?.sumOf { it.metadata.plaintextSizeBytes.coerceAtLeast(0L) } ?: 0L
   }
   val fontScale = LocalDensity.current.fontScale
+  var showNotices by remember { mutableStateOf(false) }
+  val notices = HomeNotices(
+    items = totalItems.orEmpty(),
+    backupRecord = uiState.backupRecord,
+    shareGrantActive = shareGrantActive,
+    recoveryWithoutPassphrase = recoveryWithoutPassphraseNotice,
+    importLocked = importLockedNotice,
+    errorRes = uiState.transientBannerErrorRes,
+    messages = organizer.notices,
+    unseenMessages = organizer.unseenNotices,
+  )
+  if (showNotices) {
+    NotificationsDialog(
+      notices = notices,
+      onOpenBackup = {
+        showNotices = false
+        onOpenBackupRecovery()
+      },
+      onStopSharing = onStopSharing,
+      onDismissImportLocked = onDismissImportLockedNotice,
+      onDismissError = onDismissBannerError,
+      onDismissMessage = { organizerActions?.dismissNotice(it) },
+      onClose = {
+        organizerActions?.markNoticesSeen()
+        showNotices = false
+      },
+    )
+  }
 
   AegisBackground {
     Scaffold(
@@ -168,6 +195,13 @@ fun VaultDashboardScreen(
       topBar = {
         AegisTopAppBar(
           title = resolvedTitle,
+          compactLockIcon = true,
+          extraActions = {
+            NotificationBell(notices, onClick = {
+              organizerActions?.markNoticesSeen()
+              showNotices = true
+            })
+          },
           onSettingsClick = onOpenSettings,
           settingsContentDescription = stringResource(R.string.settings_open_content_desc),
           onLockClick = onLockVault,
@@ -251,151 +285,7 @@ fun VaultDashboardScreen(
             }
           }
 
-          if (!totalItems.isNullOrEmpty()) {
-            item(key = "backup_reminder") {
-              BackupReminderRow(items = totalItems, record = uiState.backupRecord, onClick = onOpenBackupRecovery)
-            }
-          }
-
-          // 2. Existing notices
-          if (shareGrantActive) {
-            item(key = "share_active_banner") {
-              ShareGrantActiveBanner(onStopSharing = onStopSharing)
-            }
-          }
-
-          if (recoveryWithoutPassphraseNotice) {
-            item(key = "recovery_without_passphrase_notice") {
-              Surface(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("dashboard_recovery_backup_notice"),
-                shape = AegisCardShape,
-                color = MaterialTheme.colorScheme.errorContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-              ) {
-                Column(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                  verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  Row(
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Outlined.WarningAmber,
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.onErrorContainer,
-                      modifier = Modifier.padding(top = 2.dp),
-                    )
-                    Text(
-                      text = stringResource(R.string.dashboard_recovery_backup_notice),
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onErrorContainer,
-                      modifier = Modifier.weight(1f),
-                    )
-                  }
-                  Button(
-                    onClick = onOpenBackupRecovery,
-                    modifier = Modifier
-                      .align(Alignment.End)
-                      .heightIn(min = 48.dp)
-                      .testTag("dashboard_recovery_backup_button"),
-                    shape = AegisButtonShape,
-                  ) {
-                    Text(text = stringResource(R.string.dashboard_recovery_backup_action))
-                  }
-                }
-              }
-            }
-          }
-
-          if (importLockedNotice) {
-            item(key = "import_locked_notice") {
-              Surface(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("dashboard_import_locked_notice"),
-                shape = AegisCardShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                border = aegisGlassBorderStroke(topColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
-              ) {
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Outlined.WarningAmber,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.size(20.dp),
-                  )
-                  Text(
-                    text = stringResource(R.string.import_locked_while_picker_open),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.weight(1f),
-                  )
-                  IconButton(
-                    onClick = onDismissImportLockedNotice,
-                    modifier = Modifier.testTag("dashboard_import_locked_dismiss"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Outlined.Close,
-                      contentDescription = stringResource(R.string.dashboard_action_dismiss),
-                      tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                  }
-                }
-              }
-            }
-          }
-
-          uiState.transientBannerErrorRes?.let { errorRes ->
-            item(key = "banner_error") {
-              Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = AegisCardShape,
-                color = MaterialTheme.colorScheme.errorContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-              ) {
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(20.dp),
-                  )
-                  Text(
-                    text = stringResource(errorRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.weight(1f),
-                  )
-                  IconButton(onClick = onDismissBannerError) {
-                    Icon(
-                      imageVector = Icons.Outlined.Close,
-                      contentDescription = stringResource(R.string.dashboard_action_dismiss),
-                      tint = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                  }
-                }
-              }
-            }
-          }
-
-          // 3. Search field
+          // 2. Search field
           item(key = "search_bar") {
             val searchDesc = stringResource(R.string.dashboard_search_content_desc)
             GlassTextField(
@@ -435,11 +325,6 @@ fun VaultDashboardScreen(
           }
 
           if (organizerActions != null) {
-            organizer.message?.let { message ->
-              item(key = "organizer_message") {
-                OrganizerMessageBanner(message, organizerActions::dismissMessage)
-              }
-            }
             if (!isSearching) {
               item(key = "folder_filters") {
                 FolderFilterRow(
@@ -461,7 +346,7 @@ fun VaultDashboardScreen(
             }
           }
 
-          // 4. Category tiles OR search results
+          // 3. Category tiles OR search results
           when (uiState.contentState) {
             DashboardContentState.Loading -> {
               item(key = "state_loading") {

@@ -215,6 +215,8 @@ class OrganizerFeatureTest {
       override fun openTrash() = Unit
       override fun openCamera() = Unit
       override fun dismissMessage() = vm.dismissMessage()
+      override fun markNoticesSeen() = vm.markNoticesSeen()
+      override fun dismissNotice(index: Int) = vm.dismissNotice(index)
       override suspend fun loadThumbnail(item: DashboardVaultItem) = Unit
     }
     var opened = 0

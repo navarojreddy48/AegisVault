@@ -946,4 +946,13 @@
     <string name="login_scan_permission">AegisVault needs the camera to read the QR code. The picture is never saved.</string>
     <string name="login_scan_denied">The camera isn\'t allowed. Allow it here or in your phone\'s settings for AegisVault, or paste the key instead.</string>
     <string name="login_scan_done">Code added. Save the login, then type the 6-digit code on the website to finish.</string>
+
+    <string name="notifications_title">Notifications</string>
+    <string name="notifications_open">Notifications</string>
+    <plurals name="notifications_open_count">
+        <item quantity="one">Notifications, %1$d needs a look</item>
+        <item quantity="other">Notifications, %1$d need a look</item>
+    </plurals>
+    <string name="notifications_close">Close</string>
+    <string name="notifications_none">Nothing new.</string>
 </resources>

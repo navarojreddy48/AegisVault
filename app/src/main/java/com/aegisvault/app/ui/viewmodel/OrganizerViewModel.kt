@@ -101,7 +101,23 @@ data class OrganizerUiState(
   val progressDone: Int = 0,
   val progressTotal: Int = 0,
   val message: OrganizerMessage? = null,
-)
+  /** Everything reported since the vault was unlocked and not dismissed, oldest first. Shown behind the bell on Home. */
+  val notices: List<OrganizerMessage> = emptyList(),
+  val unseenNotices: Int = 0,
+) {
+  fun withMessage(new: OrganizerMessage?): OrganizerUiState = if (new == null) {
+    copy(message = null)
+  } else {
+    // A repeated message replaces the earlier one, so the same notice never piles up.
+    val seen = notices.dropLast(unseenNotices).filterNot { it == new }
+    val unseen = notices.takeLast(unseenNotices).filterNot { it == new } + new
+    copy(message = new, notices = (seen + unseen).takeLast(MAX_NOTICES), unseenNotices = unseen.size.coerceAtMost(MAX_NOTICES))
+  }
+
+  companion object {
+    const val MAX_NOTICES = 20
+  }
+}
 
 /**
  * Trash, folders, favourites, previews, note text search, and actions on several items.
@@ -163,9 +179,29 @@ class OrganizerViewModel : ViewModel() {
 
   fun clearSelection() = _uiState.update { it.copy(selection = emptySet()) }
 
-  fun dismissMessage() = _uiState.update { it.copy(message = null) }
+  /** Closes the message where it is shown, and removes it from behind the bell because it has been read. */
+  fun dismissMessage() = _uiState.update { state ->
+    val index = state.notices.indexOfLast { it === state.message }
+    if (index < 0) state.copy(message = null) else state.without(index)
+  }
 
-  fun showMessage(message: OrganizerMessage) = _uiState.update { it.copy(message = message) }
+  fun markNoticesSeen() = _uiState.update { it.copy(unseenNotices = 0) }
+
+  fun dismissNotice(index: Int) = _uiState.update { if (index in it.notices.indices) it.without(index) else it }
+
+  private fun OrganizerUiState.without(index: Int): OrganizerUiState {
+    val removed = notices[index]
+    val left = notices.filterIndexed { i, _ -> i != index }
+    // The newest ones are the unseen ones.
+    val wasUnseen = index >= notices.size - unseenNotices
+    return copy(
+      message = message.takeUnless { it === removed },
+      notices = left,
+      unseenNotices = if (wasUnseen) unseenNotices - 1 else unseenNotices,
+    )
+  }
+
+  fun showMessage(message: OrganizerMessage) = _uiState.update { it.withMessage(message) }
 
   // ---- Note text search ----
 
@@ -304,15 +340,14 @@ class OrganizerViewModel : ViewModel() {
               input = "",
               inputErrorRes = null,
               selection = emptySet(),
-              message = message(result.value),
-            )
+            ).withMessage(message(result.value))
           }
         }
         is VaultOperationResult.Failure -> {
           val custom = onFailure?.invoke(result.error)
           _uiState.update {
             custom?.invoke(it.copy(isBusy = false))
-              ?: it.copy(isBusy = false, dialog = null, input = "", message = failureMessage(result.error))
+              ?: it.copy(isBusy = false, dialog = null, input = "").withMessage(failureMessage(result.error))
           }
         }
       }
@@ -334,7 +369,7 @@ class OrganizerViewModel : ViewModel() {
     if (error == VaultError.INVALID_NAME) {
       copy(inputErrorRes = R.string.folder_name_error)
     } else {
-      copy(dialog = null, input = "", message = failureMessage(error))
+      copy(dialog = null, input = "").withMessage(failureMessage(error))
     }
   }
 
@@ -496,7 +531,7 @@ class OrganizerViewModel : ViewModel() {
         } else {
           OrganizerMessage(R.string.move_vault_partial, listOf(result.moved, result.failed), isError = true)
         }
-        _uiState.update { it.copy(isBusy = false, dialog = null, selection = emptySet(), message = message) }
+        _uiState.update { it.copy(isBusy = false, dialog = null, selection = emptySet()).withMessage(message) }
         reload(binding, startedAt)
         onChanged()
       } finally {
@@ -584,7 +619,8 @@ class OrganizerViewModel : ViewModel() {
           isBusy = false,
           dialog = null,
           selection = emptySet(),
-          message = if (failed == 0) {
+        ).withMessage(
+          if (failed == 0) {
             OrganizerMessage(R.string.export_many_done, listOf(saved))
           } else {
             OrganizerMessage(R.string.export_many_partial, listOf(saved, failed), isError = true)

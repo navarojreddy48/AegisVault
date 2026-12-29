@@ -33,7 +33,7 @@ class OldVaultUpgradeUnitTest {
     assertTrue((4 until photo.size).all { photo[it] == (it * 7).toByte() })
     assertEquals(if (organised) "Family" else "", item("Note one").folder)
     assertEquals(organised, item("Note one").isFavourite)
-    assertEquals(version.startsWith("1.2") || version == "1.3", item("Note two").isPinned)
+    assertEquals(version.startsWith("1.2") || version == "1.3" || version == "1.4", item("Note two").isPinned)
     assertEquals(if (organised) listOf("Binned") else emptyList<String>(), repo.listTrashedItems(s).ok().map { it.metadata.name })
     assertTrue(repo.checkHealth(s).ok().damagedNames.isEmpty())
   }
@@ -88,4 +88,6 @@ class OldVaultUpgradeUnitTest {
   @Test fun from1_2_1() = upgrade("1.2.1")
 
   @Test fun from1_3() = upgrade("1.3")
+
+  @Test fun from1_4() = upgrade("1.4")
 }

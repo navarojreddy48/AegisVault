@@ -230,6 +230,8 @@ class PinGridCropAndWarningTest {
       override fun openTrash() = Unit
       override fun openCamera() = Unit
       override fun dismissMessage() = Unit
+      override fun markNoticesSeen() = Unit
+      override fun dismissNotice(index: Int) = Unit
       override suspend fun loadThumbnail(item: DashboardVaultItem) = Unit
     }
     var grid by mutableStateOf(true)

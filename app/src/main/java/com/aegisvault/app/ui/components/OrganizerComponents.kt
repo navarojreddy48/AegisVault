@@ -61,6 +61,8 @@ interface OrganizerActions {
   fun openTrash()
   fun openCamera()
   fun dismissMessage()
+  fun markNoticesSeen()
+  fun dismissNotice(index: Int)
   suspend fun loadThumbnail(item: DashboardVaultItem)
 }
 
@@ -121,12 +123,16 @@ fun FolderFilterRow(
 
 @Composable
 fun OrganizerMessageBanner(message: OrganizerMessage, onDismiss: () -> Unit) {
-  val container = if (message.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
-  val content = if (message.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+  val text = stringResource(message.textRes, *message.args.toTypedArray())
+  NoticeBanner(text, message.isError, onDismiss, Modifier.testTag("organizer_message"))
+}
+
+@Composable
+fun NoticeBanner(text: String, isError: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+  val container = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
+  val content = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
   Surface(
-    modifier = Modifier
-      .fillMaxWidth()
-      .testTag("organizer_message"),
+    modifier = modifier.fillMaxWidth(),
     shape = AegisCardShape,
     color = container,
     border = BorderStroke(1.dp, content.copy(alpha = 0.3f)),
@@ -136,7 +142,7 @@ fun OrganizerMessageBanner(message: OrganizerMessage, onDismiss: () -> Unit) {
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = stringResource(message.textRes, *message.args.toTypedArray()),
+        text = text,
         style = MaterialTheme.typography.bodySmall,
         color = content,
         modifier = Modifier.weight(1f),
