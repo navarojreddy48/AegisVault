@@ -203,7 +203,7 @@ private fun CropCanvas(
 private val HANDLE_MARGIN = 12.dp
 
 /** Where the photo is drawn: as large as fits, centered, with room for the handles. */
-private fun fittedArea(container: Size, image: Size, margin: Float): Rect {
+internal fun fittedArea(container: Size, image: Size, margin: Float): Rect {
   val scale = min(
     (container.width - 2 * margin).coerceAtLeast(1f) / image.width,
     (container.height - 2 * margin).coerceAtLeast(1f) / image.height,

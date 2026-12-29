@@ -16,6 +16,8 @@ import com.aegisvault.app.platform.BiometricPromptOutcome
 import com.aegisvault.app.share.CreatedShareGrant
 import com.aegisvault.app.share.ShareGrantStore
 import com.aegisvault.app.ui.model.passphraseCheckErrorRes
+import com.aegisvault.app.ui.viewer.PhotoCopyEdit
+import com.aegisvault.app.ui.viewer.PhotoCopyMaker
 import com.aegisvault.app.vault.UnlockBackoffTracker
 import com.aegisvault.app.vault.VaultError
 import com.aegisvault.app.vault.VaultItemMetadata
@@ -71,6 +73,7 @@ class ShareFlowViewModel : ViewModel() {
   val uiState: StateFlow<ShareUiState> = _uiState.asStateFlow()
 
   private var targetItem: VaultItemMetadata? = null
+  private var targetEdit: PhotoCopyEdit? = null
   private var targetRepository: VaultRepository? = null
   private var targetSession: VaultSession? = null
   private var targetBackoffTracker: UnlockBackoffTracker? = null
@@ -107,10 +110,12 @@ class ShareFlowViewModel : ViewModel() {
     vaultLabel: String,
     canOfferBiometric: Boolean,
     onFlowFinished: (() -> Unit)? = null,
+    edit: PhotoCopyEdit? = null,
   ) {
     if (!session.isActive || repository.verifySessionMatchesRepository(session) != null) return
     cancelBiometricPrompt()
     targetItem = item
+    targetEdit = edit
     targetRepository = repository
     targetSession = session
     targetBackoffTracker = backoffTracker
@@ -167,6 +172,7 @@ class ShareFlowViewModel : ViewModel() {
     cooldownJob?.cancel()
     cooldownJob = null
     targetItem = null
+    targetEdit = null
     targetRepository = null
     targetSession = null
     targetBackoffTracker = null
@@ -446,6 +452,7 @@ class ShareFlowViewModel : ViewModel() {
     context: Context?,
     onGrantReady: (CreatedShareGrant) -> Unit,
   ) {
+    val edit = targetEdit
     val okItem = authorizedItemId
     val okSession = authorizedSession
     // Single-use approval: consume immediately.
@@ -474,6 +481,7 @@ class ShareFlowViewModel : ViewModel() {
     when (decRes) {
       null, is VaultOperationResult.Failure -> {
         targetItem = null
+        targetEdit = null
         targetRepository = null
         targetSession = null
         targetBackoffTracker = null
@@ -487,7 +495,23 @@ class ShareFlowViewModel : ViewModel() {
         finished?.invoke()
       }
       is VaultOperationResult.Success -> {
-        val plaintext = decRes.value
+        val original = decRes.value
+        // With an edit, only the edited copy may leave the vault. If it can't be made, share nothing.
+        val plaintext = if (edit == null) {
+          original
+        } else {
+          try {
+            withContext(Dispatchers.Default) { PhotoCopyMaker.make(original, edit) }
+          } finally {
+            MemoryWipe.zero(original)
+          }
+        }
+        if (plaintext == null) {
+          clearOnLock()
+          _uiState.value = ShareUiState(statusMessageRes = R.string.share_error_copy, statusIsError = true)
+          finished?.invoke()
+          return
+        }
         if (!session.isActive || repository.verifySessionMatchesRepository(session) != null) {
           MemoryWipe.zero(plaintext)
           clearOnLock()
@@ -496,12 +520,14 @@ class ShareFlowViewModel : ViewModel() {
         }
         val grant = ShareGrantStore.createGrantTakeOwnership(
           plaintextBytes = plaintext,
-          rawName = item.fileNameWithExtension(),
-          mimeType = item.mimeType,
+          // The original name may itself hold a detail that was covered.
+          rawName = if (edit == null) item.fileNameWithExtension() else "Photo copy.jpg",
+          mimeType = if (edit == null) item.mimeType else "image/jpeg",
           authority = authority,
           context = context,
         )
         targetItem = null
+        targetEdit = null
         targetRepository = null
         targetSession = null
         targetBackoffTracker = null
@@ -528,6 +554,7 @@ class ShareFlowViewModel : ViewModel() {
     cooldownJob?.cancel()
     cooldownJob = null
     targetItem = null
+    targetEdit = null
     targetRepository = null
     targetSession = null
     targetBackoffTracker = null

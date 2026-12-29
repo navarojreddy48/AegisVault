@@ -62,7 +62,9 @@ import com.aegisvault.app.ui.screens.BackupRecoveryScreen
 import com.aegisvault.app.ui.screens.CameraScreen
 import com.aegisvault.app.ui.screens.CategoryScreen
 import com.aegisvault.app.ui.screens.CreateVaultScreen
+import com.aegisvault.app.ui.screens.HideDetailsActions
 import com.aegisvault.app.ui.screens.ItemViewerScreen
+import com.aegisvault.app.ui.viewer.PhotoCopyEdit
 import com.aegisvault.app.ui.screens.NoteEditorScreen
 import com.aegisvault.app.ui.screens.PassphraseUpdateScreen
 import com.aegisvault.app.ui.screens.RestoreVaultScreen
@@ -247,6 +249,7 @@ fun AegisVaultApp(
     repo: VaultRepository,
     session: VaultSession,
     onFlowFinished: (() -> Unit)? = null,
+    edit: PhotoCopyEdit? = null,
   ) {
     // Pause any playing video immediately when Share is tapped.
     itemViewerViewModel.pauseVideo()
@@ -267,6 +270,7 @@ fun AegisVaultApp(
       vaultLabel = label,
       canOfferBiometric = canOfferBiometric,
       onFlowFinished = onFlowFinished,
+      edit = edit,
     )
   }
 
@@ -1225,6 +1229,7 @@ fun AegisVaultApp(
             vaultRepository = originRepo,
             session = originSession,
             expectedCategory = category,
+            offerRemovingOriginals = true,
           )
         }
       }
@@ -1291,6 +1296,11 @@ fun AegisVaultApp(
         },
         onCancelImport = dashboardViewModel::cancelImport,
         onDismissImportSummary = dashboardViewModel::dismissImportSummary,
+        onRemoveOriginals = {
+          sessionManager.currentBinding()?.let { current ->
+            dashboardViewModel.removeOriginals(context.contentResolver, current.repository, current.session)
+          }
+        },
         onRetryLoad = {
           sessionManager.currentBinding()?.let { current ->
             dashboardViewModel.loadItems(current.repository, current.session)
@@ -1494,6 +1504,30 @@ fun AegisVaultApp(
         onShowDetails = {
           uiState.item?.let { organizerViewModel.openDialog(OrganizerDialog.Details(it)) }
         },
+        onOpenHideDetails = {
+          sessionManager.recordUserInteraction()
+          itemViewerViewModel.openHideDetails()
+        },
+        hideDetailsActions = HideDetailsActions(
+          onAddBox = { box ->
+            sessionManager.recordUserInteraction()
+            itemViewerViewModel.addHiddenBox(box)
+          },
+          onUndo = itemViewerViewModel::undoHiddenBox,
+          onWatermarkChange = { text ->
+            sessionManager.recordUserInteraction()
+            itemViewerViewModel.updateWatermark(text)
+          },
+          onShareCopy = {
+            val item = uiState.item
+            val edit = uiState.hideDetails
+            val current = sessionManager.currentBinding()
+            if (item != null && edit != null && !edit.isEmpty && current != null) {
+              startShareFlow(item, current.repository, current.session, edit = edit)
+            }
+          },
+          onClose = itemViewerViewModel::closeHideDetails,
+        ),
       )
     }
 

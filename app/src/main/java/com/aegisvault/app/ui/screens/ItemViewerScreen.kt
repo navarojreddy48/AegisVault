@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.ZoomOutMap
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -113,7 +114,14 @@ fun ItemViewerScreen(
   photoCount: Int = 0,
   onSelectPhoto: (Int) -> Unit = {},
   onShowDetails: () -> Unit = {},
+  onOpenHideDetails: () -> Unit = {},
+  hideDetailsActions: HideDetailsActions = HideDetailsActions(),
 ) {
+  val photo = uiState.content as? ViewerContent.ImageContent
+  if (uiState.hideDetails != null && photo != null) {
+    HideDetailsScreen(photo.bitmap, uiState.hideDetails, hideDetailsActions, onLockVault)
+    return
+  }
   val inPhotoSeries = photoCount > 1 && photoIndex in 0 until photoCount
   var menuExpanded by remember { mutableStateOf(false) }
   val topTitle = when {
@@ -170,6 +178,17 @@ fun ItemViewerScreen(
                         onRequestShare()
                       },
                       modifier = Modifier.testTag("viewer_share_action"),
+                    )
+                  }
+                  if (photo != null) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.hide_details_action)) },
+                      leadingIcon = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onOpenHideDetails()
+                      },
+                      modifier = Modifier.testTag("viewer_hide_details_action"),
                     )
                   }
                   DropdownMenuItem(

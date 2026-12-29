@@ -109,6 +109,7 @@ fun CategoryScreen(
   onAddClick: () -> Unit,
   onCancelImport: () -> Unit,
   onDismissImportSummary: () -> Unit,
+  onRemoveOriginals: () -> Unit = {},
   onRetryLoad: () -> Unit,
   onDismissBannerError: () -> Unit,
   onRequestRename: (DashboardVaultItem) -> Unit,
@@ -575,6 +576,7 @@ fun CategoryScreen(
       batch = batch,
       onCancel = onCancelImport,
       onDismiss = onDismissImportSummary,
+      onRemoveOriginals = onRemoveOriginals,
     )
   }
 

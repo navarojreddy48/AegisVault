@@ -650,6 +650,8 @@ class VideoAndBugFixesTest {
     viewerVm.toggleVideoPlayPause()
     val filesAfter = snapshotFiles(app.filesDir, app.cacheDir, app.codeCacheDir)
     assertEquals("Playing video must not create files in filesDir/cacheDir/codeCacheDir", filesBefore, filesAfter)
+    // The last-used time is saved in the background. Wait, so its temporary file is not read half-written.
+    repo.flushPendingUsageWritesForTest()
     listOf(app.filesDir, app.cacheDir, app.codeCacheDir, File(tempDir, "viewer_video_vault")).forEach { root ->
       root.walkTopDown().filter { it.isFile }.forEach { f ->
         val content = f.readBytes()

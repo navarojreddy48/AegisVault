@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.R
 import com.aegisvault.app.ui.components.AegisBackground
+import com.aegisvault.app.ui.components.BackupReminderRow
 import com.aegisvault.app.ui.components.AegisTopAppBar
 import com.aegisvault.app.ui.components.DamagedItemDialog
 import com.aegisvault.app.ui.components.DeleteItemDialog
@@ -245,6 +246,12 @@ fun VaultDashboardScreen(
                   .padding(horizontal = 4.dp)
                   .testTag("dashboard_summary_line"),
               )
+            }
+          }
+
+          if (!totalItems.isNullOrEmpty()) {
+            item(key = "backup_reminder") {
+              BackupReminderRow(items = totalItems, record = uiState.backupRecord, onClick = onOpenBackupRecovery)
             }
           }
 

@@ -59,6 +59,7 @@ import com.aegisvault.app.ui.components.GlassButton
 import com.aegisvault.app.ui.components.GlassCard
 import com.aegisvault.app.ui.components.GlassDialogSurfaceModifier
 import com.aegisvault.app.ui.components.GlassTextField
+import com.aegisvault.app.ui.components.PassphraseSuggestButton
 import com.aegisvault.app.ui.components.aegisGlassBorderStroke
 import com.aegisvault.app.ui.theme.AegisCardShape
 import com.aegisvault.app.ui.theme.AegisDialogSurface
@@ -463,9 +464,14 @@ fun RestoreVaultScreen(
                       Text(
                         text = strengthLabel,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (uiState.strength == PassphraseStrength.MINIMUM_MET) {
+                          MaterialTheme.colorScheme.error
+                        } else {
+                          MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                       )
                     }
+                    PassphraseSuggestButton(onUse = onNewPassphraseChange)
 
                     GlassTextField(
                       value = uiState.confirmPassphrase,

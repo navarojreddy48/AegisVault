@@ -11,6 +11,8 @@ import com.aegisvault.app.R
 import com.aegisvault.app.crypto.MemoryWipe
 import com.aegisvault.app.ui.model.passphraseCheckErrorRes
 import com.aegisvault.app.ui.viewer.AndroidMediaPlayerAdapter
+import com.aegisvault.app.ui.model.CropRect
+import com.aegisvault.app.ui.viewer.PhotoCopyEdit
 import com.aegisvault.app.ui.viewer.BoundedUtf8TextDecoder
 import com.aegisvault.app.ui.viewer.DecodedTextPreview
 import com.aegisvault.app.ui.viewer.InMemoryImageDecoder
@@ -73,6 +75,8 @@ data class ItemViewerUiState(
   val item: VaultItemMetadata? = null,
   val content: ViewerContent = ViewerContent.Empty,
   val export: ExportUiState = ExportUiState(),
+  /** Set while the user prepares a copy with hidden details. Dropped with everything else on lock. */
+  val hideDetails: PhotoCopyEdit? = null,
 )
 
 /**
@@ -443,6 +447,25 @@ class ItemViewerViewModel internal constructor(
       it.copy(export = ExportUiState())
     }
   }
+
+  fun openHideDetails() = _uiState.update {
+    if (it.content is ViewerContent.ImageContent) it.copy(hideDetails = PhotoCopyEdit(emptyList(), "")) else it
+  }
+
+  fun closeHideDetails() = _uiState.update { it.copy(hideDetails = null) }
+
+  fun addHiddenBox(box: CropRect) = updateHideDetails {
+    if (it.boxes.size < PhotoCopyEdit.MAX_BOXES) it.copy(boxes = it.boxes + box) else it
+  }
+
+  fun undoHiddenBox() = updateHideDetails { it.copy(boxes = it.boxes.dropLast(1)) }
+
+  fun updateWatermark(text: String) = updateHideDetails {
+    it.copy(watermark = text.take(PhotoCopyEdit.MAX_WATERMARK_CHARS))
+  }
+
+  private fun updateHideDetails(change: (PhotoCopyEdit) -> PhotoCopyEdit) =
+    _uiState.update { state -> state.copy(hideDetails = state.hideDetails?.let(change)) }
 
   fun clearExportPassphraseInput() {
     _uiState.update {

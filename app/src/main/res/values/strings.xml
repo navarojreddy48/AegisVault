@@ -56,7 +56,7 @@
     <string name="create_vault_strength_hint">Use 5 or more random words for stronger protection against offline guessing.</string>
     <string name="create_vault_strength_short">At least 8 characters required.</string>
     <string name="create_vault_strength_common">This passphrase is too common. Choose a different one.</string>
-    <string name="create_vault_strength_min">Meets minimum length. Adding more random words improves resistance.</string>
+    <string name="create_vault_strength_min">Weak: someone who copies your vault files could guess it. Tap Suggest for five random words.</string>
     <string name="create_vault_strength_good">Good length. Five or more unrelated words are recommended.</string>
     <string name="create_vault_strength_strong">Long multi-word passphrase.</string>
     <string name="create_vault_mismatch">Passphrases do not match.</string>
@@ -135,7 +135,7 @@
     <string name="dashboard_error_body">The vault index could not be read or verified. Nothing was modified.</string>
     <string name="dashboard_retry">Retry</string>
     <string name="dashboard_empty_title">No items in vault</string>
-    <string name="dashboard_empty_body">Your vault is unlocked. Import PDF, JPEG, PNG, WebP, or plain text files (up to 50 MB each) to encrypt them locally.</string>
+    <string name="dashboard_empty_body">Your vault is unlocked. Import PDF, JPEG, PNG, WebP, HEIC, or plain text files (up to 50 MB each) to encrypt them locally.</string>
     <string name="dashboard_empty_category_body">No items in %1$s yet.</string>
     <string name="dashboard_empty_search_body">No items match your current filter in %1$s. Search is kept in memory only.</string>
     <string name="dashboard_action_import">Import files</string>
@@ -199,14 +199,14 @@
     <string name="import_status_failed">Failed to import</string>
     <string name="import_summary_title">Import complete</string>
     <string name="import_summary_counts">Imported %1$d · Skipped or failed %2$d</string>
-    <string name="import_original_warning">The original file still exists outside the vault and may be in cloud backups. AegisVault does not delete originals automatically.</string>
+    <string name="import_original_warning">The original file still exists outside the vault and may be in cloud backups. AegisVault never deletes originals by itself.</string>
     <string name="import_locked_while_picker_open">The vault locked while the file picker was open. Nothing was imported.</string>
     <string name="vault_full_error">This vault is full. Delete unused items before adding or renaming entries.</string>
 
     <!-- Add bottom sheet -->
     <string name="add_sheet_title">Add to vault</string>
     <string name="add_sheet_subtitle">Import encrypted files or open a vault tool</string>
-    <string name="add_sheet_import_sub">PDF, JPEG, PNG, WebP, or plain text (up to 50 MB each)</string>
+    <string name="add_sheet_import_sub">PDF, JPEG, PNG, WebP, HEIC, or plain text (up to 50 MB each)</string>
 
     <!-- Item viewer screen -->
     <string name="item_viewer_title">Item viewer</string>
@@ -220,7 +220,7 @@
     <string name="item_viewer_decrypting">Decrypting and verifying integrity…</string>
     <string name="item_viewer_error_title">Could not open item</string>
     <string name="item_viewer_error_damaged">The file failed integrity verification and was not displayed.</string>
-    <string name="item_viewer_error_image">This image could not be decoded safely in memory.</string>
+    <string name="item_viewer_error_image">This phone can\'t show this image. It is still safe in your vault, and you can export it.</string>
     <string name="item_viewer_error_pdf_encrypted">This PDF is password-protected or encrypted and cannot be rendered here.</string>
     <string name="item_viewer_error_pdf_malformed">This PDF could not be parsed or appears damaged.</string>
     <string name="item_viewer_error_pdf_empty">This PDF has no readable pages.</string>
@@ -571,7 +571,7 @@
     <string name="category_notes_empty_title">No notes yet</string>
     <string name="category_notes_empty_body">Tap the + button below to write and encrypt a new note.</string>
     <string name="category_images_empty_title">No images yet</string>
-    <string name="category_images_empty_body">Tap the + button below to import and encrypt JPEG, PNG, or WebP images.</string>
+    <string name="category_images_empty_body">Tap the + button below to import and encrypt JPEG, PNG, WebP, or HEIC images.</string>
     <string name="category_documents_empty_title">No documents yet</string>
     <string name="category_documents_empty_body">Tap the + button below to import and encrypt PDF or plain text files.</string>
     <string name="category_add_note_cd">New encrypted note</string>
@@ -803,4 +803,40 @@
     <string name="restore_success_incomplete">Everything that could be read was restored. The damaged files below are missing. Unlock the vault with your new passphrase. Fingerprint unlock is off; turn it back on in Security settings if wanted.</string>
     <string name="trash_delete_expired">Delete items older than 30 days (%1$d)</string>
     <string name="trash_expired">over 30 days</string>
+
+    <!-- 1.3 -->
+    <string name="dashboard_item_type_heic">HEIC</string>
+    <string name="passphrase_suggest">Suggest a passphrase</string>
+    <string name="passphrase_suggest_title">Five random words</string>
+    <string name="passphrase_suggest_body">Write them down on paper before you use them, and keep the spaces between the words. AegisVault can\'t show them again.</string>
+    <string name="passphrase_suggest_again">Show other words</string>
+    <string name="passphrase_suggest_use">Use these words</string>
+    <string name="backup_reminder_none">No complete backup recorded yet. Tap to make one, because a lost phone can\'t be recovered without it.</string>
+    <string name="backup_reminder_complete">Everything here is in your last backup, made %1$s.</string>
+    <string name="backup_reminder_today">today</string>
+    <plurals name="backup_reminder_days">
+        <item quantity="one">%1$d day ago</item>
+        <item quantity="other">%1$d days ago</item>
+    </plurals>
+    <plurals name="backup_reminder_missing">
+        <item quantity="one">%1$d item was added or changed since your last backup, made %2$s.</item>
+        <item quantity="other">%1$d items were added or changed since your last backup, made %2$s.</item>
+    </plurals>
+    <string name="hide_details_action">Hide details and share a copy</string>
+    <string name="hide_details_title">Hide details</string>
+    <string name="hide_details_hint">Drag over each part you want to hide. The photo in your vault doesn\'t change.</string>
+    <string name="hide_details_undo">Undo</string>
+    <string name="hide_details_image_cd">Photo. Drag to cover a part with a solid box.</string>
+    <string name="hide_details_watermark_label">Text across the copy (optional)</string>
+    <string name="hide_details_watermark_example">For SIM purchase only</string>
+    <string name="hide_details_share">Share this copy</string>
+    <string name="share_error_copy">The copy could not be made, so nothing was shared.</string>
+    <string name="originals_remove_action">Remove originals from phone</string>
+    <string name="originals_confirm_title">Remove originals (%1$d)?</string>
+    <string name="originals_confirm_body">Each file is deleted from your phone only after its vault copy is checked. The vault copy will then be your only one until you make a backup.\n\nCopies in Google Photos, other cloud apps, or your gallery\'s recently deleted folder may remain. Delete those yourself.</string>
+    <string name="originals_confirm_action">Remove</string>
+    <string name="originals_keep_action">Keep them</string>
+    <string name="originals_removing">Checking each vault copy, then removing its original…</string>
+    <string name="originals_removed_all">Originals removed: %1$d. Copies in cloud apps or your gallery\'s recently deleted folder may remain.</string>
+    <string name="originals_removed_some">Originals removed: %1$d. Still on your phone: %2$d. Delete those yourself in your gallery or files app.</string>
 </resources>

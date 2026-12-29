@@ -285,15 +285,19 @@ class VaultBackupManager(
         )
       }
       return when (verifyRes) {
-        is BackupResult.Success -> BackupResult.Success(
-          BackupPreview(
+        is BackupResult.Success -> {
+          // An incomplete backup must not silence the reminder, so only a complete one is recorded.
+          if (skipped.isEmpty()) {
+            BackupRecordStore(engine).save(session, repository.vaultDirForBackup(), index.items, nowEpochMs)
+          }
+          BackupResult.Success(BackupPreview(
             createdAtEpochMs = nowEpochMs,
             itemCount = manifestItems.size,
             indexRevision = index.revision,
             securityMode = vaultHeader.securityMode,
             skippedNames = skipped,
-          ),
-        )
+          ))
+        }
         is BackupResult.Failure -> verifyRes
       }
     } catch (e: CancellationException) {

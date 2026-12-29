@@ -33,7 +33,7 @@ class OldVaultUpgradeUnitTest {
     assertTrue((4 until photo.size).all { photo[it] == (it * 7).toByte() })
     assertEquals(if (organised) "Family" else "", item("Note one").folder)
     assertEquals(organised, item("Note one").isFavourite)
-    assertEquals(version == "1.2", item("Note two").isPinned)
+    assertEquals(version.startsWith("1.2"), item("Note two").isPinned)
     assertEquals(if (organised) listOf("Binned") else emptyList<String>(), repo.listTrashedItems(s).ok().map { it.metadata.name })
     assertTrue(repo.checkHealth(s).ok().damagedNames.isEmpty())
   }
@@ -59,7 +59,7 @@ class OldVaultUpgradeUnitTest {
       // Updating adds the safety copies. It must not change any file that was already there.
       val after = files(dir)
       assertEquals(before - "passphrase_check", after.filterKeys { it in before } - "passphrase_check")
-      assertEquals(setOf("header.copy", "index.copy"), after.keys - before.keys)
+      assertEquals(setOf("header.copy", "index.copy") - before.keys, after.keys - before.keys)
       VaultRepository(dir).unlockWithRecoveryCode(code.toCharArray()).ok().lock()
 
       val target = File(root, "restored")
@@ -84,4 +84,6 @@ class OldVaultUpgradeUnitTest {
   @Test fun from1_1_3() = upgrade("1.1.3")
 
   @Test fun from1_2() = upgrade("1.2")
+
+  @Test fun from1_2_1() = upgrade("1.2.1")
 }

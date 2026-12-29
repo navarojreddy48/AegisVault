@@ -29,6 +29,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -52,10 +56,24 @@ fun ImportBatchDialog(
   batch: ImportBatchState,
   onCancel: () -> Unit,
   onDismiss: () -> Unit,
+  onRemoveOriginals: () -> Unit = {},
 ) {
+  var askingToRemove by remember { mutableStateOf(false) }
+  val isRemoving = batch.removal?.isRunning == true
+  if (askingToRemove && batch.removal == null) {
+    RemoveOriginalsDialog(
+      count = batch.removableCount,
+      onConfirm = {
+        askingToRemove = false
+        onRemoveOriginals()
+      },
+      onKeep = { askingToRemove = false },
+    )
+    return
+  }
   AlertDialog(
     onDismissRequest = {
-      if (!batch.isRunning) onDismiss()
+      if (!batch.isRunning && !isRemoving) onDismiss()
     },
     modifier = GlassDialogSurfaceModifier(),
     containerColor = AegisDialogSurface,
@@ -145,11 +163,18 @@ fun ImportBatchDialog(
                   .size(18.dp),
               )
               Text(
-                text = stringResource(R.string.import_original_warning),
+                text = originalsMessage(batch),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.testTag("import_originals_message"),
               )
             }
+          }
+          if (batch.removableCount > 0 && batch.removal == null) {
+            TextButton(
+              onClick = { askingToRemove = true },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("import_remove_originals_button"),
+            ) { Text(stringResource(R.string.originals_remove_action)) }
           }
         }
       }
@@ -170,6 +195,7 @@ fun ImportBatchDialog(
       } else {
         Button(
           onClick = onDismiss,
+          enabled = !isRemoving,
           modifier = Modifier
             .heightIn(min = 48.dp)
             .testTag("import_summary_dismiss_button"),
@@ -180,6 +206,38 @@ fun ImportBatchDialog(
         ) {
           Text(text = stringResource(R.string.dashboard_action_dismiss))
         }
+      }
+    },
+  )
+}
+
+@Composable
+private fun originalsMessage(batch: ImportBatchState): String {
+  val removal = batch.removal ?: return stringResource(R.string.import_original_warning)
+  return when {
+    removal.isRunning -> stringResource(R.string.originals_removing)
+    removal.keptCount == 0 -> stringResource(R.string.originals_removed_all, removal.removedCount)
+    else -> stringResource(R.string.originals_removed_some, removal.removedCount, removal.keptCount)
+  }
+}
+
+@Composable
+private fun RemoveOriginalsDialog(count: Int, onConfirm: () -> Unit, onKeep: () -> Unit) {
+  AlertDialog(
+    onDismissRequest = onKeep,
+    modifier = GlassDialogSurfaceModifier(),
+    containerColor = AegisDialogSurface,
+    shape = AegisCardShape,
+    title = { Text(stringResource(R.string.originals_confirm_title, count)) },
+    text = { Text(stringResource(R.string.originals_confirm_body)) },
+    confirmButton = {
+      TextButton(onClick = onConfirm, modifier = Modifier.testTag("originals_confirm_button")) {
+        Text(stringResource(R.string.originals_confirm_action), color = MaterialTheme.colorScheme.error)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onKeep, modifier = Modifier.testTag("originals_keep_button")) {
+        Text(stringResource(R.string.originals_keep_action))
       }
     },
   )

@@ -374,6 +374,7 @@ internal fun itemTypeLabelRes(mimeType: String, itemType: VaultItemType): Int = 
   "image/jpeg" -> R.string.dashboard_item_type_jpeg
   "image/png" -> R.string.dashboard_item_type_png
   "image/webp" -> R.string.dashboard_item_type_webp
+  "image/heic" -> R.string.dashboard_item_type_heic
   "text/plain" -> R.string.dashboard_item_type_text
   "video/mp4" -> R.string.dashboard_item_type_mp4
   "video/quicktime" -> R.string.dashboard_item_type_mov

@@ -50,6 +50,7 @@ import com.aegisvault.app.ui.components.EyebrowLabel
 import com.aegisvault.app.ui.components.GlassButton
 import com.aegisvault.app.ui.components.GlassCard
 import com.aegisvault.app.ui.components.GlassTextField
+import com.aegisvault.app.ui.components.PassphraseSuggestButton
 import com.aegisvault.app.ui.components.aegisGlassBorderStroke
 import com.aegisvault.app.ui.theme.AegisCardShape
 import com.aegisvault.app.ui.theme.AegisGlassFillMid
@@ -388,7 +389,8 @@ private fun EnterPassphraseStep(
       val strengthColor = when {
         uiState.passphrase.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
         uiState.strength == PassphraseStrength.TOO_SHORT ||
-          uiState.strength == PassphraseStrength.COMMON_PASSWORD -> MaterialTheme.colorScheme.error
+          uiState.strength == PassphraseStrength.COMMON_PASSWORD ||
+          uiState.strength == PassphraseStrength.MINIMUM_MET -> MaterialTheme.colorScheme.error
         uiState.strength == PassphraseStrength.STRONG -> MaterialTheme.colorScheme.secondary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
       }
@@ -397,6 +399,7 @@ private fun EnterPassphraseStep(
         style = MaterialTheme.typography.bodySmall,
         color = strengthColor,
       )
+      PassphraseSuggestButton(enabled = !uiState.isWorking, onUse = onPassphraseChange)
 
       GlassTextField(
         value = uiState.confirmPassphrase,

@@ -57,6 +57,8 @@ object VaultConstants {
     "image/jpeg",
     "image/png",
     "image/webp",
+    "image/heic",
+    "image/heif",
     "text/plain",
     "video/mp4",
     "video/quicktime",
@@ -67,6 +69,8 @@ object VaultConstants {
     "image/jpeg",
     "image/png",
     "image/webp",
+    "image/heic",
+    "image/heif",
   )
   val DOCUMENT_IMPORT_MIME_TYPES: Array<String> = arrayOf(
     "application/pdf",
@@ -96,6 +100,8 @@ object VaultConstants {
   const val MAX_BACKUP_OBJECT_BYTES: Long = 64L * 1024L * 1024L // 64 MiB (50 MiB plaintext + overhead)
   const val BACKUP_STAGING_PREFIX: String = "vault.staging-"
   const val BACKUP_TEST_TS_FILE_NAME: String = "backup_test"
+  const val BACKUP_RECORD_FILE_NAME: String = "backup_record"
+  const val MAX_BACKUP_RECORD_FILE_BYTES: Int = 1024 * 1024
   const val BACKUP_MIME_TYPE: String = "application/octet-stream"
   const val BACKUP_FILE_EXTENSION: String = ".aegisbackup"
 

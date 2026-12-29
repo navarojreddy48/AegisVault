@@ -6,7 +6,11 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.R
+import com.aegisvault.app.crypto.MemoryWipe
+import com.aegisvault.app.platform.OriginalRemover
 import com.aegisvault.app.ui.model.VaultCategory
+import com.aegisvault.app.vault.BackupRecord
+import com.aegisvault.app.vault.BackupRecordStore
 import com.aegisvault.app.vault.DashboardVaultItem
 import com.aegisvault.app.vault.ItemNameSanitizer
 import com.aegisvault.app.vault.VaultError
@@ -60,6 +64,9 @@ data class ImportBatchState(
   val currentIndex: Int = 0,
   val files: List<ImportFileProgress> = emptyList(),
   val expectedCategory: VaultCategory? = null,
+  /** Imported files whose originals can be offered for removal. Zero for shared files. */
+  val removableCount: Int = 0,
+  val removal: OriginalRemovalState? = null,
 ) {
   val importedCount: Int get() = files.count { it.status == ImportFileStatus.IMPORTED }
   val skippedOrFailedCount: Int
@@ -67,6 +74,9 @@ data class ImportBatchState(
   val redirectedCount: Int
     get() = files.count { it.status == ImportFileStatus.IMPORTED && it.importedToOtherCategory }
 }
+
+/** Removing the originals of one import. Files that could not be removed are still on the phone. */
+data class OriginalRemovalState(val isRunning: Boolean, val removedCount: Int = 0, val keptCount: Int = 0)
 
 sealed interface DashboardContentState {
   data object Loading : DashboardContentState
@@ -80,6 +90,8 @@ data class VaultDashboardUiState(
   val usageTimes: Map<String, Long> = emptyMap(),
   val contentState: DashboardContentState = DashboardContentState.Loading,
   val importBatch: ImportBatchState? = null,
+  /** What the last complete backup held, or null if none was recorded. */
+  val backupRecord: BackupRecord? = null,
   val renameTarget: DashboardVaultItem? = null,
   val renameInput: String = "",
   val renameError: Boolean = false,
@@ -170,13 +182,16 @@ data class VaultDashboardUiState(
  * imports. No decrypted names, search queries, sort choices, scroll offsets, or import metadata
  * are written to disk or saved instance state.
  */
-class VaultDashboardViewModel : ViewModel() {
+class VaultDashboardViewModel internal constructor(private val originalRemover: OriginalRemover) : ViewModel() {
+  constructor() : this(OriginalRemover())
   private val _uiState = MutableStateFlow(VaultDashboardUiState())
   val uiState: StateFlow<VaultDashboardUiState> = _uiState.asStateFlow()
 
   private val clearEpoch = AtomicInteger(0)
   private var importJob: Job? = null
   private var importCancelFlag: AtomicBoolean? = null
+  /** Where the files of the import on screen came from, with their new item IDs. Memory only. */
+  private var importedOriginals: List<Pair<Uri, String>> = emptyList()
   // Integer scroll positions only, kept strictly in memory and cleared on lock.
   private val scrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
@@ -196,6 +211,9 @@ class VaultDashboardViewModel : ViewModel() {
     viewModelScope.launch {
       val result = vaultRepository.listDashboardItemsAsync(session)
       val usage = vaultRepository.loadUsageAsync(session)
+      val backupRecord = withContext(Dispatchers.IO) {
+        BackupRecordStore().load(session, vaultRepository.vaultDirForBackup())
+      }
       if (!isStillValid(session, epoch)) return@launch
       _uiState.update { state ->
         if (!isStillValid(session, epoch)) return@update state
@@ -203,6 +221,7 @@ class VaultDashboardViewModel : ViewModel() {
           is VaultOperationResult.Success -> state.copy(
             contentState = DashboardContentState.Ready(result.value),
             usageTimes = usage,
+            backupRecord = backupRecord,
           )
           is VaultOperationResult.Failure -> state.copy(contentState = DashboardContentState.Error)
         }
@@ -395,9 +414,12 @@ class VaultDashboardViewModel : ViewModel() {
     vaultRepository: VaultRepository,
     session: VaultSession,
     expectedCategory: VaultCategory? = null,
+    offerRemovingOriginals: Boolean = false,
   ) {
     if (uris.isEmpty() || !session.isActive) return
     if (importJob?.isActive == true) return
+    importedOriginals = emptyList()
+    val originals = ArrayList<Pair<Uri, String>>()
 
     val epoch = clearEpoch.get()
     val cancelFlag = AtomicBoolean(false)
@@ -511,6 +533,7 @@ class VaultDashboardViewModel : ViewModel() {
         }
         if (importedPair != null) {
           val (dashboardItem, importTime) = importedPair
+          if (offerRemovingOriginals) originals.add(uri to dashboardItem.id)
           _uiState.update { state ->
             if (!isStillValid(session, epoch)) return@update state
             val updatedContent = when (val cur = state.contentState) {
@@ -528,10 +551,11 @@ class VaultDashboardViewModel : ViewModel() {
       }
 
       if (!isStillValid(session, epoch)) return@launch
+      importedOriginals = originals
       _uiState.update { state ->
         if (!isStillValid(session, epoch)) return@update state
         state.copy(
-          importBatch = state.importBatch?.copy(isRunning = false, isCompleted = true),
+          importBatch = state.importBatch?.copy(isRunning = false, isCompleted = true, removableCount = originals.size),
         )
       }
       refreshItemsSilently(vaultRepository, session, epoch)
@@ -542,8 +566,57 @@ class VaultDashboardViewModel : ViewModel() {
     importCancelFlag?.set(true)
   }
 
+  /**
+   * Deletes the originals of the import on screen, after the user confirmed it. Each one is deleted
+   * only if its vault copy was just decrypted and has exactly the same content.
+   */
+  fun removeOriginals(contentResolver: ContentResolver, vaultRepository: VaultRepository, session: VaultSession) {
+    val batch = _uiState.value.importBatch ?: return
+    val originals = importedOriginals
+    if (!batch.isCompleted || batch.removal != null || originals.isEmpty() || !session.isActive) return
+    importedOriginals = emptyList()
+    val epoch = clearEpoch.get()
+    _uiState.update { it.copy(importBatch = batch.copy(removal = OriginalRemovalState(isRunning = true))) }
+    viewModelScope.launch {
+      var removed = 0
+      withContext(Dispatchers.IO) {
+        for ((uri, itemId) in originals) {
+          if (!isStillValid(session, epoch)) return@withContext
+          if (removeOneOriginal(contentResolver, vaultRepository, session, uri, itemId)) removed++
+        }
+      }
+      _uiState.update { state ->
+        if (!isStillValid(session, epoch)) return@update state
+        val done = OriginalRemovalState(isRunning = false, removedCount = removed, keptCount = originals.size - removed)
+        state.copy(importBatch = state.importBatch?.copy(removal = done))
+      }
+    }
+  }
+
+  private fun removeOneOriginal(
+    contentResolver: ContentResolver,
+    vaultRepository: VaultRepository,
+    session: VaultSession,
+    uri: Uri,
+    itemId: String,
+  ): Boolean {
+    var vaultCopy: ByteArray? = null
+    return try {
+      val item = vaultRepository.findDashboardItemById(session, itemId) as? VaultOperationResult.Success ?: return false
+      val read = vaultRepository.readDecryptedItemBytes(session, item.value.metadata)
+      vaultCopy = (read as? VaultOperationResult.Success)?.value ?: return false
+      originalRemover.removeIfSame(contentResolver, uri, vaultCopy)
+    } catch (_: OutOfMemoryError) {
+      false
+    } finally {
+      MemoryWipe.zero(vaultCopy)
+    }
+  }
+
   fun dismissImportSummary() {
-    if (_uiState.value.importBatch?.isRunning == true) return
+    val batch = _uiState.value.importBatch
+    if (batch?.isRunning == true || batch?.removal?.isRunning == true) return
+    importedOriginals = emptyList()
     _uiState.update { it.copy(importBatch = null) }
   }
 
@@ -553,6 +626,7 @@ class VaultDashboardViewModel : ViewModel() {
     importJob?.cancel()
     importJob = null
     importCancelFlag = null
+    importedOriginals = emptyList()
     scrollPositions.clear()
     _uiState.value = VaultDashboardUiState()
   }

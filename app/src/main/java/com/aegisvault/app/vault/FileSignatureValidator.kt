@@ -12,6 +12,7 @@ enum class SupportedImportType(
   JPEG("image/jpeg", VaultItemType.IMAGE),
   PNG("image/png", VaultItemType.IMAGE),
   WEBP("image/webp", VaultItemType.IMAGE),
+  HEIC("image/heic", VaultItemType.IMAGE),
   PLAIN_TEXT("text/plain", VaultItemType.DOCUMENT),
   MP4("video/mp4", VaultItemType.VIDEO),
   MOV("video/quicktime", VaultItemType.VIDEO),
@@ -37,6 +38,9 @@ object FileSignatureValidator {
   private const val EBML_ID_DOC_TYPE = 0x4282L
   private const val MAX_DOC_TYPE_BYTES = 64L
 
+  // Still photos. Image sequences ("hevc", "msf1") and AVIF are not supported.
+  private val HEIC_BRANDS = setOf("heic", "heix", "heim", "heis")
+  private val AVIF_BRANDS = setOf("avif", "avis")
   private val DISALLOWED_IMAGE_BRANDS = setOf(
     "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs",
     "avif", "avis", "mif1", "msf1", "miaf", "j2ki", "j2is", "jp2 ",
@@ -78,6 +82,7 @@ object FileSignatureValidator {
       base.isEmpty() -> null
       base == "image/jpg" || base == "image/pjpeg" -> "image/jpeg"
       base == "application/x-pdf" -> "application/pdf"
+      base == "image/heif" -> "image/heic"
       else -> base
     }
   }
@@ -117,6 +122,7 @@ object FileSignatureValidator {
       normalizedMime == SupportedImportType.JPEG.mimeType ||
       normalizedMime == SupportedImportType.PNG.mimeType ||
       normalizedMime == SupportedImportType.WEBP.mimeType ||
+      normalizedMime == SupportedImportType.HEIC.mimeType ||
       normalizedMime == SupportedImportType.MP4.mimeType ||
       normalizedMime == SupportedImportType.MOV.mimeType ||
       normalizedMime == SupportedImportType.THREE_GP.mimeType ||
@@ -175,7 +181,7 @@ object FileSignatureValidator {
     ) {
       return SupportedImportType.WEBP
     }
-    if (isFtypBox(bytes, len)) return detectIsoBmffVideo(bytes, len)
+    if (isFtypBox(bytes, len)) return detectIsoBmff(bytes, len)
     if (startsWith(bytes, len, EBML_MAGIC)) return detectWebmVideo(bytes, len)
     return null
   }
@@ -183,7 +189,7 @@ object FileSignatureValidator {
   private fun isFtypBox(bytes: ByteArray, len: Int): Boolean =
     len >= 8 && matchesAt(bytes, len, 4, FTYP_MAGIC)
 
-  private fun detectIsoBmffVideo(bytes: ByteArray, len: Int): SupportedImportType? {
+  private fun detectIsoBmff(bytes: ByteArray, len: Int): SupportedImportType? {
     if (len < 16) return null
     val boxSize32 = readUint32Be(bytes, 0)
     val headerSize: Long
@@ -208,6 +214,10 @@ object FileSignatureValidator {
     if ((boxEnd - compatStart) % 4 != 0) return null
 
     val majorBrand = readFourCc(bytes, headerSize.toInt()) ?: return null
+    if (majorBrand in HEIC_BRANDS || majorBrand == "mif1") {
+      val brands = (compatStart until boxEnd step 4).map { readFourCc(bytes, it) ?: return null } + majorBrand
+      return if (brands.any { it in HEIC_BRANDS } && brands.none { it in AVIF_BRANDS }) SupportedImportType.HEIC else null
+    }
     if (majorBrand in DISALLOWED_IMAGE_BRANDS || majorBrand in DISALLOWED_AUDIO_BRANDS) {
       return null
     }

@@ -347,3 +347,9 @@ JPEG previews of at most 256 px, encrypted with `XChaCha20Poly1305` under `index
 ## 17. Fortress Visibility File (`filesDir/fortress_visibility`)
 
 Exists only while Fortress is hidden. **It is not part of the encryption.** Layout: magic `"AVHP"` (`4B`), version `0x01`, 16-byte random salt, 32-byte Argon2id v1.3 hash (64 MiB, 3 iterations, 1 lane) of the 4-digit code. Anyone who copies this file can try all 10,000 codes quickly, which reveals the code but opens nothing. Its presence, and the second vault folder, show that a hidden Fortress exists. A missing or damaged file means "not hidden".
+
+## 18. Last Backup Record (`<vaultDir>/backup_record`, since 1.3)
+
+Convenience-only file behind the backup reminder on Home. Written after a complete backup was verified, never after one that left items out. Encrypted like Section 13 (`backupManifestKey`, `purpose = "small-data"`); the magic keeps the two files apart. Excluded from `.aegisbackup`. If it is missing, damaged, or from another vault, the app says that no backup is recorded.
+
+Layout: magic `"AVBR"` (`4B`), backup time in epoch milliseconds (`8B BE`), `count` (`4B BE`), then `count` marks of `8B`. A mark is the first 8 bytes of `SHA-256(objectId || updatedAt (8B BE) || name UTF-8 || 0x00 || folder UTF-8)`. Trailing bytes are refused, and the file is limited to 1 MiB.

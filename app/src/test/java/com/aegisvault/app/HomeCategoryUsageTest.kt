@@ -300,7 +300,7 @@ class HomeCategoryUsageTest {
   @Test
   fun categoryPickerMimeTypesAndRedirectedImportClassification() {
     assertEquals(
-      listOf("image/jpeg", "image/png", "image/webp"),
+      listOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"),
       VaultConstants.IMAGE_IMPORT_MIME_TYPES.toList(),
     )
     assertEquals(
