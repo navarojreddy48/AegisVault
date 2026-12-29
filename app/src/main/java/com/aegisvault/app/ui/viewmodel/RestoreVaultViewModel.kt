@@ -54,6 +54,9 @@ data class RestoreVaultUiState(
   val hasUnfinishedSetup: Boolean = false,
   val showFortressDowngradeDialog: Boolean = false,
   val fortressDialogIsTemporary: Boolean = false,
+  // Not empty: the backup has these damaged files, and [healthyCount] others can still be restored.
+  val damagedNames: List<String> = emptyList(),
+  val healthyCount: Int = 0,
 )
 
 class RestoreVaultViewModel(
@@ -63,6 +66,7 @@ class RestoreVaultViewModel(
   val uiState: StateFlow<RestoreVaultUiState> = _uiState.asStateFlow()
 
   private var selectedBackupUri: Uri? = null
+  private var lastRestoreAllowedDowngrade = false
 
   fun syncVaultExists(exists: Boolean, unfinishedSetup: Boolean = false) {
     _uiState.update { it.copy(vaultAlreadyExists = exists, hasUnfinishedSetup = unfinishedSetup) }
@@ -288,6 +292,30 @@ class RestoreVaultViewModel(
     )
   }
 
+  /** Restores everything except the damaged files that were just listed to the user. */
+  fun restoreHealthyItems(
+    contentResolver: ContentResolver,
+    registry: VaultRegistry,
+    onRestoreRunningChanged: (Boolean) -> Unit = {},
+    onSuccess: () -> Unit = {},
+  ) {
+    if (_uiState.value.damagedNames.isEmpty()) return
+    dismissDamagedRestore()
+    startRestoreInternal(
+      contentResolver = contentResolver,
+      singleRepo = null,
+      registry = registry,
+      allowFortressDowngradeToStandard = lastRestoreAllowedDowngrade,
+      onRestoreRunningChanged = onRestoreRunningChanged,
+      onSuccess = onSuccess,
+      skipDamagedItems = true,
+    )
+  }
+
+  fun dismissDamagedRestore() {
+    _uiState.update { it.copy(damagedNames = emptyList(), healthyCount = 0) }
+  }
+
   fun dismissFortressDowngradeDialog() {
     _uiState.update {
       it.copy(
@@ -337,6 +365,7 @@ class RestoreVaultViewModel(
     allowFortressDowngradeToStandard: Boolean,
     onRestoreRunningChanged: (Boolean) -> Unit,
     onSuccess: () -> Unit,
+    skipDamagedItems: Boolean = false,
   ) {
     val targetRepo = when {
       registry != null -> registry.findFreeRepository() ?: run {
@@ -391,6 +420,7 @@ class RestoreVaultViewModel(
         conversionBlockedStandardExists = false,
       )
     }
+    lastRestoreAllowedDowngrade = allowFortressDowngradeToStandard
     onRestoreRunningChanged(true)
 
     viewModelScope.launch {
@@ -405,6 +435,7 @@ class RestoreVaultViewModel(
           onProgress = { progress ->
             _uiState.update { it.copy(restoreProgress = progress) }
           },
+          skipDamagedItems = skipDamagedItems,
         )
         when (result) {
           is BackupResult.Success -> {
@@ -426,7 +457,17 @@ class RestoreVaultViewModel(
             val isTempError = result.error == BackupError.FORTRESS_HARDWARE_TEMPORARY_ERROR
             val isUnavailable = result.error == BackupError.FORTRESS_HARDWARE_UNAVAILABLE
             val standardAlreadyExists = registry?.snapshot()?.hasStandardVault() == true
-            if (isTempError) {
+            if (result.damagedNames.isNotEmpty() && result.healthyCount > 0) {
+              handleRestoreFailure(R.string.restore_error_some_damaged, vaultExists = false)
+              // Offered only while the recovery code and passphrase are still filled in.
+              _uiState.update {
+                if (it.step == RestoreStep.SET_PASSPHRASE) {
+                  it.copy(damagedNames = result.damagedNames, healthyCount = result.healthyCount)
+                } else {
+                  it
+                }
+              }
+            } else if (isTempError) {
               // Temporary Keystore errors must offer Try again (never claim conversion is required).
               _uiState.update { current ->
                 current.copy(
@@ -495,6 +536,7 @@ class RestoreVaultViewModel(
     BackupError.INVALID_PASSPHRASE -> R.string.restore_error_passphrase_short
     BackupError.COMMON_PASSPHRASE -> R.string.restore_error_passphrase_common
     BackupError.CORRUPTED_OR_INVALID_BACKUP -> R.string.restore_error_corrupt
+    BackupError.NEWER_VERSION -> R.string.backup_error_newer_version
     BackupError.IO_ERROR -> R.string.restore_error_io
     else -> R.string.restore_error_io
   }
@@ -535,6 +577,8 @@ class RestoreVaultViewModel(
         confirmPassphrase = "",
         showPassphrase = false,
         strength = PassphraseStrength.TOO_SHORT,
+        damagedNames = emptyList(),
+        healthyCount = 0,
       )
     }
   }

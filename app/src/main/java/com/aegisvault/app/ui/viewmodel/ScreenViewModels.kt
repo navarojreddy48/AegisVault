@@ -459,6 +459,7 @@ enum class UnlockMode {
 enum class UnlockErrorType {
   GENERIC,
   CORRUPTED,
+  NEWER_VERSION,
   VAULT_MISSING,
   HARDWARE_KEY_MISSING,
   HARDWARE_KEY_TEMPORARY_ERROR,
@@ -752,7 +753,11 @@ class UnlockViewModel : ViewModel() {
                         _uiState.update {
                           it.copy(
                             isWorking = false,
-                            errorType = UnlockErrorType.CORRUPTED,
+                            errorType = if (unlockRes.error == VaultError.NEWER_VERSION) {
+                              UnlockErrorType.NEWER_VERSION
+                            } else {
+                              UnlockErrorType.CORRUPTED
+                            },
                           )
                         }
                       }
@@ -922,6 +927,7 @@ class UnlockViewModel : ViewModel() {
             val errType = when (result.error) {
               VaultError.VAULT_NOT_FOUND -> UnlockErrorType.VAULT_MISSING
               VaultError.CORRUPTED_OR_INVALID_VAULT -> UnlockErrorType.CORRUPTED
+              VaultError.NEWER_VERSION -> UnlockErrorType.NEWER_VERSION
               VaultError.HARDWARE_KEY_UNAVAILABLE -> UnlockErrorType.HARDWARE_KEY_MISSING
               VaultError.HARDWARE_KEY_TEMPORARY_ERROR -> UnlockErrorType.HARDWARE_KEY_TEMPORARY_ERROR
               VaultError.HARDWARE_KEY_MISMATCH -> UnlockErrorType.HARDWARE_KEY_MISMATCH
@@ -929,7 +935,8 @@ class UnlockViewModel : ViewModel() {
             }
             val isHardwareFailure = errType == UnlockErrorType.HARDWARE_KEY_MISSING ||
               errType == UnlockErrorType.HARDWARE_KEY_TEMPORARY_ERROR ||
-              errType == UnlockErrorType.HARDWARE_KEY_MISMATCH
+              errType == UnlockErrorType.HARDWARE_KEY_MISMATCH ||
+              errType == UnlockErrorType.NEWER_VERSION
             if (isHardwareFailure) {
               if (stillSameSlot) {
                 _uiState.update {

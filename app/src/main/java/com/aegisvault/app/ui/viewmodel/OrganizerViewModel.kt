@@ -33,7 +33,6 @@ import com.aegisvault.app.vault.listFolders
 import com.aegisvault.app.vault.moveItemsToVault
 import com.aegisvault.app.vault.moveToFolder
 import com.aegisvault.app.vault.moveToTrash
-import com.aegisvault.app.vault.purgeExpiredTrash
 import com.aegisvault.app.vault.renameFolder
 import com.aegisvault.app.vault.restoreFromTrash
 import com.aegisvault.app.vault.setFavourite
@@ -124,15 +123,9 @@ class OrganizerViewModel : ViewModel() {
 
   // ---- Loading ----
 
-  fun refresh(binding: SessionBinding, purgeTrash: Boolean = false, onPurged: () -> Unit = {}) {
+  fun refresh(binding: SessionBinding) {
     val startedAt = epoch.get()
-    viewModelScope.launch {
-      val purged = withContext(Dispatchers.IO) {
-        if (purgeTrash) binding.repository.purgeExpiredTrash(binding.session) else null
-      }
-      reload(binding, startedAt)
-      if (purged is VaultOperationResult.Success && purged.value > 0 && stillValid(binding, startedAt)) onPurged()
-    }
+    viewModelScope.launch { reload(binding, startedAt) }
   }
 
   private suspend fun reload(binding: SessionBinding, startedAt: Int) {

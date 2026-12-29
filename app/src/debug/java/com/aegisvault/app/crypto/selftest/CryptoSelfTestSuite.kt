@@ -687,13 +687,16 @@ object CryptoSelfTestSuite {
           for ((label, index, attempt) in mutations) {
             val mutatedHeader = originalHeader.copyOf()
             mutatedHeader[index] = (mutatedHeader[index].toInt() xor 0x01).toByte()
+            // The app repairs one damaged file from its copy, so both must be changed.
             AtomicFileWriter.writeAtomically(headerFile, mutatedHeader)
+            AtomicFileWriter.writeAtomically(File(headerFile.parentFile, "header.copy"), mutatedHeader)
             check(attempt() is VaultOperationResult.Failure) {
               "Modified header ($label) was accepted."
             }
           }
         } finally {
           AtomicFileWriter.writeAtomically(headerFile, originalHeader)
+          AtomicFileWriter.writeAtomically(File(headerFile.parentFile, "header.copy"), originalHeader)
         }
         "1-byte modifications in outer metadata, passphrase envelope, and recovery envelope rejected."
       }
@@ -705,12 +708,14 @@ object CryptoSelfTestSuite {
         val mutatedIndex = originalIndex.copyOf()
         mutatedIndex[mutatedIndex.lastIndex] = (mutatedIndex[mutatedIndex.lastIndex].toInt() xor 0x01).toByte()
         AtomicFileWriter.writeAtomically(indexFile, mutatedIndex)
+        AtomicFileWriter.writeAtomically(File(indexFile.parentFile, "index.copy"), mutatedIndex)
         try {
           check(repo.unlockWithPassphrase(passB) is VaultOperationResult.Failure) {
             "Modified index was accepted."
           }
         } finally {
           AtomicFileWriter.writeAtomically(indexFile, originalIndex)
+          AtomicFileWriter.writeAtomically(File(indexFile.parentFile, "index.copy"), originalIndex)
         }
         "1-byte index modification rejected."
       }

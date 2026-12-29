@@ -10,6 +10,7 @@ import com.aegisvault.app.crypto.AndroidFortressKeyProvider
 import com.aegisvault.app.crypto.Argon2Parameters
 import com.aegisvault.app.crypto.CryptoConstants
 import com.aegisvault.app.crypto.CryptoEngine
+import com.aegisvault.app.crypto.CryptoErrorReason
 import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
 import com.aegisvault.app.crypto.FortressCryptoResult
@@ -59,6 +60,7 @@ enum class VaultError {
   HARDWARE_KEY_TEMPORARY_ERROR,
   HARDWARE_KEY_MISMATCH,
   FORTRESS_HARDWARE_UNAVAILABLE,
+  NEWER_VERSION,
 }
 
 enum class VaultItemIntegrity {
@@ -96,6 +98,10 @@ class VaultRepository(
   val slotId: String = vaultDir.name,
 ) {
   private val indexLock = Any()
+
+  // Set once the item list came from its copy. The main file is then not trusted for clean-up.
+  @Volatile
+  private var indexWasRescued = false
   private val headerLock = Any()
   private val biometricLock = Any()
   private val usageLock = Any()
@@ -105,13 +111,16 @@ class VaultRepository(
     }
   private val headerFile: File get() = File(vaultDir, VaultConstants.HEADER_FILE_NAME)
   private val indexFile: File get() = File(vaultDir, VaultConstants.INDEX_FILE_NAME)
+  private val headerCopyFile: File get() = File(vaultDir, VaultConstants.HEADER_COPY_FILE_NAME)
+  private val indexCopyFile: File get() = File(vaultDir, VaultConstants.INDEX_COPY_FILE_NAME)
+  private val keepUnlistedFile: File get() = File(vaultDir, VaultConstants.KEEP_UNLISTED_FILE_NAME)
   private val usageFile: File get() = File(vaultDir, VaultConstants.USAGE_FILE_NAME)
   private val objectsDir: File get() = File(vaultDir, VaultConstants.OBJECTS_DIR_NAME)
   private val biometricFile: File get() = File(vaultDir, VaultConstants.BIOMETRIC_FILE_NAME)
   // Memory aid only (tracks when passphrase was last typed to remind every 7 days); NOT a security control.
   private val passphraseCheckFile: File get() = File(vaultDir, VaultConstants.PASSPHRASE_CHECK_FILE_NAME)
 
-  fun vaultExists(): Boolean = headerFile.exists() && headerFile.isFile
+  fun vaultExists(): Boolean = headerFile.isFile || headerCopyFile.isFile
 
   /**
    * In-memory prepared vault that has NOT written anything to disk yet.
@@ -423,6 +432,7 @@ class VaultRepository(
           AtomicFileWriter.writeAtomically(headerFile, headerBytes)
           wroteHeader = true
           succeeded = true
+          healHeaderFiles()
           recordPassphraseTypedNow()
           VaultOperationResult.Success(prepared.session)
         } catch (_: IOException) {
@@ -433,7 +443,11 @@ class VaultRepository(
           MemoryWipe.zero(headerBytes)
           if (!succeeded) {
             if (wroteHeader && headerFile.exists()) headerFile.delete()
-            if (wroteIndex && indexFile.exists()) indexFile.delete()
+            if (!wroteHeader) headerCopyFile.delete()
+            if (wroteIndex) {
+              indexFile.delete()
+              indexCopyFile.delete()
+            }
             if (createdObjectsDir && objectsDir.exists()) objectsDir.delete()
             if (createdVaultDir && vaultDir.exists()) vaultDir.delete()
             if (!wroteHeader && prepared.header.securityMode == SecurityMode.HARDWARE_BOUND) {
@@ -477,6 +491,7 @@ class VaultRepository(
   internal fun hasExistingVaultArtifacts(): Boolean {
     if (vaultDir.exists() && !vaultDir.isDirectory) return true
     if (headerFile.exists() || indexFile.exists()) return true
+    if (headerCopyFile.exists() || indexCopyFile.exists()) return true
     if (objectsDir.exists() && objectsDir.isDirectory) {
       val children = objectsDir.listFiles()
       if (children != null && children.isNotEmpty()) return true
@@ -498,7 +513,7 @@ class VaultRepository(
    * (such as an `index` or temp file from an interrupted setup) remain in `vaultDir`.
    */
   fun hasUnfinishedSetupArtifacts(): Boolean {
-    if (headerFile.exists()) return false
+    if (headerFile.exists() || headerCopyFile.exists()) return false
     if (objectsDir.exists() && objectsDir.isDirectory) {
       val objChildren = objectsDir.listFiles() ?: return false
       if (objChildren.isNotEmpty()) return false
@@ -560,7 +575,7 @@ class VaultRepository(
     openSessionOrWipe { unlockWithPassphrase(passphrase) }
 
   fun unlockWithPassphrase(passphrase: CharArray): VaultOperationResult<VaultSession> {
-    val header = when (val res = readAndParseHeader()) {
+    var header = when (val res = readAndParseHeader()) {
       is VaultOperationResult.Success -> res.value
       is VaultOperationResult.Failure -> return res
     }
@@ -569,7 +584,21 @@ class VaultRepository(
       return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
     }
 
-    val vmk = when (val openRes = openPassphraseEnvelopeForMode(header, passphrase)) {
+    var opened = openPassphraseEnvelopeForMode(header, passphrase)
+    if (opened is VaultOperationResult.Failure) {
+      // The two header files are always written together, so a difference means one is damaged.
+      readDifferentHeaderCopy(header) { samePassphrasePart(it, header) }?.let { copy ->
+        val fromCopy = openPassphraseEnvelopeForMode(copy, passphrase)
+        if (fromCopy is VaultOperationResult.Success) {
+          header.argon2Parameters.wipeSalt()
+          header = copy
+          opened = fromCopy
+        } else {
+          copy.argon2Parameters.wipeSalt()
+        }
+      }
+    }
+    val vmk = when (val openRes = opened) {
       is VaultOperationResult.Success -> openRes.value
       is VaultOperationResult.Failure -> {
         header.argon2Parameters.wipeSalt()
@@ -578,6 +607,7 @@ class VaultRepository(
     }
 
     return try {
+      healHeaderFiles(provenPassphrase = header)
       val derivedKeys = engine.deriveVaultKeys(vmk)
       val session = VaultSession(
         vaultId = header.vaultId,
@@ -586,7 +616,7 @@ class VaultRepository(
         derivedKeys = derivedKeys,
       )
       // Fail closed if the encrypted index is missing, corrupted, or tampered with.
-      when (loadIndexAndCleanUp(session)) {
+      when (val loaded = loadIndexAndCleanUp(session)) {
         is VaultOperationResult.Success -> {
           if (header.securityMode == SecurityMode.HARDWARE_BOUND && hasBiometricEnvelope()) {
             deleteBiometricEnrollment(header.vaultId)
@@ -596,7 +626,9 @@ class VaultRepository(
         }
         is VaultOperationResult.Failure -> {
           session.lock()
-          VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+          VaultOperationResult.Failure(
+            if (loaded.error == VaultError.NEWER_VERSION) loaded.error else VaultError.CORRUPTED_OR_INVALID_VAULT,
+          )
         }
       }
     } finally {
@@ -638,6 +670,7 @@ class VaultRepository(
       if (!matchesDiskHeader) {
         return VaultOperationResult.Failure(VaultError.SESSION_VAULT_MISMATCH)
       }
+      healHeaderFiles()
       val derivedKeys = engine.deriveVaultKeys(decryptedVmk)
       val session = VaultSession(
         vaultId = header.vaultId,
@@ -645,13 +678,15 @@ class VaultRepository(
         vmk = decryptedVmk,
         derivedKeys = derivedKeys,
       )
-      when (loadIndexAndCleanUp(session)) {
+      when (val loaded = loadIndexAndCleanUp(session)) {
         is VaultOperationResult.Success -> {
           VaultOperationResult.Success(session)
         }
         is VaultOperationResult.Failure -> {
           session.lock()
-          VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+          VaultOperationResult.Failure(
+            if (loaded.error == VaultError.NEWER_VERSION) loaded.error else VaultError.CORRUPTED_OR_INVALID_VAULT,
+          )
         }
       }
     } catch (_: Exception) {
@@ -806,8 +841,25 @@ class VaultRepository(
     var vmk: ByteArray? = null
     return try {
       vmk = when (val openRes = engine.openVmkWithRecoveryCode(header.recoveryEnvelope, recoverySecret)) {
-        is CryptoResult.Success -> openRes.value
-        is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+        is CryptoResult.Success -> {
+          healHeaderFiles(provenRecovery = header)
+          openRes.value
+        }
+        is CryptoResult.Failure -> {
+          val copy = readDifferentHeaderCopy(header) { sameRecoveryPart(it, header) }
+            ?: return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+          try {
+            when (val fromCopy = engine.openVmkWithRecoveryCode(copy.recoveryEnvelope, recoverySecret)) {
+              is CryptoResult.Success -> {
+                healHeaderFiles(provenRecovery = copy)
+                fromCopy.value
+              }
+              is CryptoResult.Failure -> return VaultOperationResult.Failure(VaultError.UNLOCK_FAILED)
+            }
+          } finally {
+            copy.argon2Parameters.wipeSalt()
+          }
+        }
       }
       val derivedKeys = engine.deriveVaultKeys(vmk)
       val session = VaultSession(
@@ -816,13 +868,15 @@ class VaultRepository(
         vmk = vmk,
         derivedKeys = derivedKeys,
       )
-      when (loadIndexAndCleanUp(session)) {
+      when (val loaded = loadIndexAndCleanUp(session)) {
         is VaultOperationResult.Success -> {
           VaultOperationResult.Success(session)
         }
         is VaultOperationResult.Failure -> {
           session.lock()
-          VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+          VaultOperationResult.Failure(
+            if (loaded.error == VaultError.NEWER_VERSION) loaded.error else VaultError.CORRUPTED_OR_INVALID_VAULT,
+          )
         }
       }
     } finally {
@@ -951,7 +1005,7 @@ class VaultRepository(
           passphraseEnvelope = sealedEnvelope,
           recoveryEnvelope = existingHeader.recoveryEnvelope,
         )
-        AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+        writeHeaderFiles(updatedHeader, newPassphrase = true)
         headerCommitted = true
         deleteBiometricEnrollment(existingHeader.vaultId)
         recordPassphraseTypedNow()
@@ -1026,7 +1080,7 @@ class VaultRepository(
           passphraseEnvelope = newEnvelope,
           recoveryEnvelope = existingHeader.recoveryEnvelope,
         )
-        AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+        writeHeaderFiles(updatedHeader, newPassphrase = true)
         deleteBiometricEnrollment(existingHeader.vaultId)
         recordPassphraseTypedNow()
         VaultOperationResult.Success(Unit)
@@ -1051,8 +1105,40 @@ class VaultRepository(
     verifySessionMatchesRepository(session)?.let { err ->
       return VaultOperationResult.Failure(err)
     }
-    val ciphertext = AtomicFileWriter.readBounded(indexFile, VaultConstants.MAX_INDEX_FILE_BYTES)
-      ?: return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    val main = readIndexFile(session, indexFile)
+    if (main is VaultOperationResult.Success ||
+      (main is VaultOperationResult.Failure && main.error == VaultError.NEWER_VERSION)
+    ) {
+      return main
+    }
+    val copy = readIndexFile(session, indexCopyFile)
+    if (copy !is VaultOperationResult.Success) return main
+    indexWasRescued = true
+    // The copy could be one change behind if the phone stopped between the two writes, so from now
+    // on never delete files just because the list does not mention them.
+    try {
+      if (!keepUnlistedFile.exists()) AtomicFileWriter.writeAtomically(keepUnlistedFile, ByteArray(0))
+    } catch (_: IOException) {
+      // Without the marker the list must not be repaired, or the next unlock would clean up.
+      return copy
+    }
+    synchronized(indexLock) {
+      try {
+        AtomicFileWriter.readBounded(indexCopyFile, VaultConstants.MAX_INDEX_FILE_BYTES)
+          ?.let { AtomicFileWriter.writeAtomically(indexFile, it) }
+      } catch (_: IOException) {
+        // Still readable from the copy. Repaired at the next chance.
+      }
+    }
+    return copy
+  }
+
+  private fun readIndexFile(session: VaultSession, file: File): VaultOperationResult<VaultIndex> {
+    val ciphertext = try {
+      AtomicFileWriter.readBounded(file, VaultConstants.MAX_INDEX_FILE_BYTES)
+    } catch (_: IOException) {
+      null
+    } ?: return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
 
     val indexAd = AssociatedDataBuilder.build(
       AssociatedDataContext(
@@ -1071,7 +1157,7 @@ class VaultRepository(
         try {
           when (val parsed = VaultIndex.decode(decrypted.value)) {
             is CryptoResult.Success -> VaultOperationResult.Success(parsed.value)
-            is CryptoResult.Failure -> VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+            is CryptoResult.Failure -> VaultOperationResult.Failure(parsed.reason.toVaultFileError())
           }
         } finally {
           MemoryWipe.zero(decrypted.value)
@@ -1783,7 +1869,12 @@ class VaultRepository(
     // One lock for both steps, so a save that is just finishing can never lose its new file.
     synchronized(indexLock) {
       loadIndex(session).also {
-        if (it is VaultOperationResult.Success) cleanupOrphanFiles(it.value)
+        if (it is VaultOperationResult.Success) {
+          if (!indexWasRescued) {
+            cleanupOrphanFiles(it.value)
+            copyIndexFile()
+          }
+        }
       }
     }
 
@@ -1795,15 +1886,35 @@ class VaultRepository(
     if (!objectsDir.exists() || !objectsDir.isDirectory) return
     val validNames = verifiedIndex.items.map { it.objectFileName() }.toHashSet()
     val files = objectsDir.listFiles() ?: return
+    val keepUnlisted = indexWasRescued || keepUnlistedFile.exists()
     for (file in files) {
       if (!file.isFile) continue
       val name = file.name
-      if (name.endsWith(VaultConstants.PARTIAL_SUFFIX) || !validNames.contains(name)) {
+      if (name.endsWith(VaultConstants.PARTIAL_SUFFIX) || (!keepUnlisted && !validNames.contains(name))) {
         file.delete()
       }
     }
     thumbsDir.listFiles()?.forEach { file ->
       if (file.isFile && file.name !in validNames) file.delete()
+    }
+  }
+
+  /** Keeps the second copy of the item list identical to the main one. Never fails the caller. */
+  private fun copyIndexFile() {
+    val main: ByteArray?
+    val copy: ByteArray?
+    try {
+      main = AtomicFileWriter.readBounded(indexFile, VaultConstants.MAX_INDEX_FILE_BYTES)
+      copy = AtomicFileWriter.readBounded(indexCopyFile, VaultConstants.MAX_INDEX_FILE_BYTES)
+    } catch (_: IOException) {
+      return
+    }
+    if (main == null || (copy != null && copy.contentEquals(main))) return
+    try {
+      AtomicFileWriter.writeAtomically(indexCopyFile, main)
+    } catch (_: IOException) {
+      // An out-of-date copy could bring back deleted entries, so having none is better.
+      indexCopyFile.delete()
     }
   }
 
@@ -2147,7 +2258,7 @@ class VaultRepository(
         passphraseEnvelope = existingHeader.passphraseEnvelope,
         recoveryEnvelope = pending.newRecoveryEnvelope,
       )
-      AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+      writeHeaderFiles(updatedHeader, newPassphrase = false)
       VaultOperationResult.Success(Unit)
     } catch (_: IOException) {
       VaultOperationResult.Failure(VaultError.IO_ERROR)
@@ -2215,7 +2326,7 @@ class VaultRepository(
         passphraseEnvelope = existingHeader.passphraseEnvelope,
         recoveryEnvelope = newRecoveryEnvelope,
       )
-      AtomicFileWriter.writeAtomically(headerFile, updatedHeader.encode())
+      writeHeaderFiles(updatedHeader, newPassphrase = false)
       VaultOperationResult.Success(newCode)
     } catch (_: IOException) {
       MemoryWipe.zero(newCode)
@@ -2313,6 +2424,11 @@ class VaultRepository(
         return VaultOperationResult.Failure(VaultError.VAULT_FULL)
       }
       AtomicFileWriter.writeAtomically(indexFile, encrypted)
+      try {
+        AtomicFileWriter.writeAtomically(indexCopyFile, encrypted)
+      } catch (_: IOException) {
+        indexCopyFile.delete()
+      }
       VaultOperationResult.Success(updated)
     } catch (_: IOException) {
       VaultOperationResult.Failure(VaultError.IO_ERROR)
@@ -2684,15 +2800,158 @@ class VaultRepository(
     }
   }
 
+  /** Reads the header, or its second copy when the main file is missing or unreadable. */
   private fun readAndParseHeader(): VaultOperationResult<VaultHeader> {
     if (!vaultExists()) {
       return VaultOperationResult.Failure(VaultError.VAULT_NOT_FOUND)
     }
-    val bytes = AtomicFileWriter.readBounded(headerFile, VaultConstants.MAX_HEADER_FILE_BYTES)
-      ?: return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+    val main = readHeaderFile(headerFile)
+    if (main is VaultOperationResult.Success) return main
+    val copy = readHeaderFile(headerCopyFile)
+    return if (copy is VaultOperationResult.Success) copy else main
+  }
+
+  private fun readHeaderFile(file: File): VaultOperationResult<VaultHeader> {
+    val bytes = try {
+      AtomicFileWriter.readBounded(file, VaultConstants.MAX_HEADER_FILE_BYTES)
+    } catch (_: IOException) {
+      null
+    } ?: return VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
     return when (val parsed = VaultHeader.decode(bytes)) {
       is CryptoResult.Success -> VaultOperationResult.Success(parsed.value)
-      is CryptoResult.Failure -> VaultOperationResult.Failure(VaultError.CORRUPTED_OR_INVALID_VAULT)
+      is CryptoResult.Failure -> VaultOperationResult.Failure(parsed.reason.toVaultFileError())
     }
   }
+
+  private fun CryptoErrorReason.toVaultFileError(): VaultError =
+    if (this == CryptoErrorReason.NEWER_VERSION) VaultError.NEWER_VERSION else VaultError.CORRUPTED_OR_INVALID_VAULT
+
+  private fun samePassphrasePart(a: VaultHeader, b: VaultHeader): Boolean =
+    a.passphraseEnvelope.encode().contentEquals(b.passphraseEnvelope.encode()) &&
+      a.argon2Parameters.salt.contentEquals(b.argon2Parameters.salt) &&
+      a.argon2Parameters.memoryKiB == b.argon2Parameters.memoryKiB &&
+      a.argon2Parameters.iterations == b.argon2Parameters.iterations &&
+      a.argon2Parameters.parallelism == b.argon2Parameters.parallelism
+
+  private fun sameRecoveryPart(a: VaultHeader, b: VaultHeader): Boolean =
+    a.recoveryEnvelope.encode().contentEquals(b.recoveryEnvelope.encode())
+
+  private fun readDifferentHeaderCopy(main: VaultHeader, same: (VaultHeader) -> Boolean): VaultHeader? {
+    val copy = (readHeaderFile(headerCopyFile) as? VaultOperationResult.Success)?.value ?: return null
+    if (copy.vaultId.contentEquals(main.vaultId) && copy.securityMode == main.securityMode && !same(copy)) return copy
+    copy.argon2Parameters.wipeSalt()
+    return null
+  }
+
+  private fun VaultHeader.combinedWith(passphraseFrom: VaultHeader, recoveryFrom: VaultHeader) = VaultHeader(
+    formatVersion = formatVersion,
+    vaultId = vaultId,
+    securityMode = securityMode,
+    argon2Parameters = passphraseFrom.argon2Parameters,
+    passphraseEnvelope = passphraseFrom.passphraseEnvelope,
+    recoveryEnvelope = recoveryFrom.recoveryEnvelope,
+  )
+
+  /**
+   * Saves a changed header. The copy is removed first, so an old passphrase or recovery code can never
+   * stay usable through it. The part that did not change is kept separately in each file, because if
+   * the two differ, only one of them is good and it is not known which.
+   */
+  private fun writeHeaderFiles(updated: VaultHeader, newPassphrase: Boolean) {
+    val oldCopy = (readHeaderFile(headerCopyFile) as? VaultOperationResult.Success)?.value
+      ?.takeIf { it.vaultId.contentEquals(updated.vaultId) && it.securityMode == updated.securityMode }
+    val copyBytes = when {
+      oldCopy == null -> updated.encode()
+      newPassphrase -> updated.combinedWith(passphraseFrom = updated, recoveryFrom = oldCopy).encode()
+      else -> updated.combinedWith(passphraseFrom = oldCopy, recoveryFrom = updated).encode()
+    }
+    if (headerFile.isFile && headerCopyFile.exists() && !headerCopyFile.delete()) {
+      throw IOException("Could not replace the header copy.")
+    }
+    AtomicFileWriter.writeAtomically(headerFile, updated.encode())
+    try {
+      AtomicFileWriter.writeAtomically(headerCopyFile, copyBytes)
+    } catch (_: IOException) {
+      headerCopyFile.delete()
+    }
+  }
+
+  /**
+   * Recreates a missing or unreadable header file from the other one. A part that has just opened the
+   * vault is proven good, so it also replaces a differing part. Never fails the caller.
+   */
+  private fun healHeaderFiles(provenPassphrase: VaultHeader? = null, provenRecovery: VaultHeader? = null) {
+    synchronized(headerLock) {
+      try {
+        val main = (readHeaderFile(headerFile) as? VaultOperationResult.Success)?.value
+        val copy = (readHeaderFile(headerCopyFile) as? VaultOperationResult.Success)?.value
+        val any = main ?: copy ?: return
+        val proven = provenPassphrase ?: provenRecovery
+        if (proven != null && !proven.vaultId.contentEquals(any.vaultId)) return
+        // Something else saved a newer header in the meantime. Leave it alone.
+        val known = listOfNotNull(main, copy)
+        if (provenPassphrase != null && known.none { samePassphrasePart(it, provenPassphrase) }) return
+        if (provenRecovery != null && known.none { sameRecoveryPart(it, provenRecovery) }) return
+        for ((file, current) in listOf(headerFile to main, headerCopyFile to copy)) {
+          val base = current ?: any
+          val wanted = base.combinedWith(provenPassphrase ?: base, provenRecovery ?: base)
+          if (current == null || !samePassphrasePart(current, wanted) || !sameRecoveryPart(current, wanted)) {
+            AtomicFileWriter.writeAtomically(file, wanted.encode())
+          }
+        }
+      } catch (_: IOException) {
+        // The vault still opens from the good file. Repaired at the next unlock.
+      }
+    }
+  }
+
+  /** True when the stored recovery part is damaged in one of the two header files. */
+  internal fun isRecoveryPartInDoubt(): Boolean = synchronized(headerLock) {
+    val main = (readHeaderFile(headerFile) as? VaultOperationResult.Success)?.value ?: return false
+    readDifferentHeaderCopy(main) { sameRecoveryPart(it, main) } != null
+  }
+
+  /** Decrypts one item completely in memory to prove that it is readable. Null means it is good. */
+  internal fun checkItem(session: VaultSession, item: VaultItemMetadata): VaultError? =
+    when (val res = readDecryptedItemBytes(session, item)) {
+      is VaultOperationResult.Success -> {
+        val sizeMatches = res.value.size.toLong() == item.plaintextSizeBytes
+        MemoryWipe.zero(res.value)
+        if (sizeMatches) null else VaultError.DAMAGED_ITEM
+      }
+      is VaultOperationResult.Failure -> res.error
+    }
+
+  /** Reads and decrypts everything in the vault. Changes nothing. */
+  fun checkHealth(
+    session: VaultSession,
+    isCancelled: () -> Boolean = { false },
+    onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+  ): VaultOperationResult<VaultHealthReport> {
+    val items = when (val index = loadIndex(session)) {
+      is VaultOperationResult.Success -> index.value.items
+      is VaultOperationResult.Failure -> return index
+    }
+    val damaged = ArrayList<String>()
+    for ((i, item) in items.withIndex()) {
+      if (isCancelled()) return VaultOperationResult.Failure(VaultError.IMPORT_CANCELLED)
+      when (val error = checkItem(session, item)) {
+        null -> Unit
+        // The item may have been edited or deleted since the list was read.
+        VaultError.DAMAGED_ITEM -> {
+          val latest = (loadIndex(session) as? VaultOperationResult.Success)?.value?.items ?: items
+          if (latest.any { it.objectId.contentEquals(item.objectId) }) damaged.add(item.name)
+        }
+        else -> return VaultOperationResult.Failure(error)
+      }
+      onProgress(i + 1, items.size)
+    }
+    return VaultOperationResult.Success(VaultHealthReport(items.size, damaged, isRecoveryPartInDoubt()))
+  }
 }
+
+class VaultHealthReport(
+  val itemCount: Int,
+  val damagedNames: List<String>,
+  val recoveryPartInDoubt: Boolean,
+)

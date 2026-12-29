@@ -15,6 +15,7 @@ import com.aegisvault.app.vault.BackupResult
 import com.aegisvault.app.vault.VaultBackupManager
 import com.aegisvault.app.vault.VaultError
 import com.aegisvault.app.vault.VaultOperationResult
+import com.aegisvault.app.vault.VaultHealthReport
 import com.aegisvault.app.vault.VaultRepository
 import com.aegisvault.app.vault.VaultSession
 import com.aegisvault.app.vault.VaultSessionManager
@@ -52,7 +53,18 @@ data class BackupRecoveryUiState(
   val backupStatusRes: Int? = null,
   val backupStatusIsError: Boolean = false,
   val backupPreview: BackupPreview? = null,
+  // Not empty: these files are damaged, and [healthyCount] others can still be backed up.
+  val damagedNames: List<String> = emptyList(),
+  val healthyCount: Int = 0,
+  // Vault health check
+  val isCheckingHealth: Boolean = false,
+  val healthDone: Int = 0,
+  val healthTotal: Int = 0,
+  val healthReport: VaultHealthReport? = null,
+  val healthErrorRes: Int? = null,
   // Test restore state
+  val testDamagedNames: List<String> = emptyList(),
+  val testHealthyCount: Int = 0,
   val testRestoreStep: TestRestoreStep = TestRestoreStep.NONE,
   val testRecoveryInput: String = "",
   val showTestRecoveryInput: Boolean = false,
@@ -107,8 +119,9 @@ class BackupRecoveryViewModel(
     repository: VaultRepository,
     session: VaultSession,
     sessionManager: VaultSessionManager,
+    skipDamagedItems: Boolean = false,
   ) {
-    if (_uiState.value.isCreatingBackup || !session.isActive) return
+    if (_uiState.value.isCreatingBackup || _uiState.value.isCheckingHealth || !session.isActive) return
     val epoch = clearEpoch.get()
     backupCancelled.set(false)
     activeBackupUri = uri
@@ -122,10 +135,13 @@ class BackupRecoveryViewModel(
         backupStatusRes = null,
         backupStatusIsError = false,
         backupPreview = null,
+        damagedNames = emptyList(),
+        healthyCount = 0,
       )
     }
 
     viewModelScope.launch {
+      var waitingForAnswer = false
       try {
         val result = backupManager.createAndVerifyBackupAsync(
           repository = repository,
@@ -138,6 +154,7 @@ class BackupRecoveryViewModel(
               _uiState.update { it.copy(backupProgress = progress) }
             }
           },
+          skipDamagedItems = skipDamagedItems,
         )
         when (result) {
           is BackupResult.Success -> {
@@ -145,21 +162,43 @@ class BackupRecoveryViewModel(
               deleteDocumentQuietly(contentResolver, uri)
               return@launch
             }
+            if (result.value.skippedNames.isNotEmpty()) {
+              withContext(Dispatchers.IO) { markIncomplete(contentResolver, uri, result.value.createdAtEpochMs) }
+              if (!isStillValid(session, epoch)) return@launch
+            }
             _uiState.update {
               it.copy(
                 isCreatingBackup = false,
                 backupProgress = null,
                 backupPreview = result.value,
-                backupStatusRes = R.string.backup_create_success,
-                backupStatusIsError = false,
+                backupStatusRes = if (result.value.skippedNames.isEmpty()) {
+                  R.string.backup_create_success
+                } else {
+                  R.string.backup_create_success_incomplete
+                },
+                backupStatusIsError = result.value.skippedNames.isNotEmpty(),
               )
             }
           }
           is BackupResult.Failure -> {
+            if (result.damagedNames.isNotEmpty() && result.healthyCount > 0 && isStillValid(session, epoch)) {
+              // Keep the still empty file while the user decides. Locking or cancelling deletes it.
+              waitingForAnswer = true
+              _uiState.update {
+                it.copy(
+                  isCreatingBackup = false,
+                  backupProgress = null,
+                  damagedNames = result.damagedNames,
+                  healthyCount = result.healthyCount,
+                )
+              }
+              return@launch
+            }
             val deleted = deleteDocumentQuietly(contentResolver, uri)
             if (!isStillValid(session, epoch)) return@launch
             val errRes = when (result.error) {
               BackupError.CANCELLED, BackupError.VAULT_LOCKED -> R.string.backup_create_cancelled
+              BackupError.RECOVERY_PART_DAMAGED -> R.string.backup_create_failed_recovery_part
               BackupError.DAMAGED_SOURCE_ITEM -> R.string.backup_create_failed_damaged
               else -> if (deleted) R.string.backup_create_failed_deleted else R.string.backup_create_failed_manual_delete
             }
@@ -189,10 +228,85 @@ class BackupRecoveryViewModel(
           )
         }
       } finally {
-        if (activeBackupUri == uri) {
+        if (activeBackupUri == uri && !waitingForAnswer) {
           activeBackupUri = null
           activeContentResolver = null
         }
+        sessionManager.setBackupInProgress(false)
+      }
+    }
+  }
+
+  /** Continues into the file the user already chose, leaving out the damaged items just listed. */
+  fun backupHealthyItems(repository: VaultRepository, session: VaultSession, sessionManager: VaultSessionManager) {
+    val uri = activeBackupUri ?: return
+    val resolver = activeContentResolver ?: return
+    if (_uiState.value.damagedNames.isEmpty()) return
+    startBackup(uri, resolver, repository, session, sessionManager, skipDamagedItems = true)
+  }
+
+  fun dismissDamagedBackup() {
+    val uri = activeBackupUri
+    val resolver = activeContentResolver
+    activeBackupUri = null
+    activeContentResolver = null
+    _uiState.update {
+      it.copy(
+        damagedNames = emptyList(),
+        healthyCount = 0,
+        backupStatusRes = R.string.backup_create_cancelled,
+        backupStatusIsError = true,
+      )
+    }
+    if (uri != null && resolver != null) cleanupScope.launch { deleteDocumentQuietly(resolver, uri) }
+  }
+
+  /** Puts "incomplete" in the file name, where the storage app allows renaming. */
+  private fun markIncomplete(resolver: ContentResolver, uri: Uri, createdAtEpochMs: Long) {
+    try {
+      val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(createdAtEpochMs))
+      DocumentsContract.renameDocument(resolver, uri, "aegisvault-incomplete-backup-$day.aegisbackup")
+    } catch (_: Exception) {
+      // The result message still says that the backup is incomplete.
+    }
+  }
+
+  fun checkHealth(repository: VaultRepository, session: VaultSession, sessionManager: VaultSessionManager) {
+    val state = _uiState.value
+    if (state.isCheckingHealth || state.isCreatingBackup || !session.isActive) return
+    val epoch = clearEpoch.get()
+    _uiState.update {
+      it.copy(isCheckingHealth = true, healthDone = 0, healthTotal = 0, healthReport = null, healthErrorRes = null)
+    }
+    sessionManager.setBackupInProgress(true)
+    viewModelScope.launch {
+      try {
+        val result = withContext(Dispatchers.IO) {
+          repository.checkHealth(
+            session = session,
+            isCancelled = { !isStillValid(session, epoch) },
+            onProgress = { done, total ->
+              if (isStillValid(session, epoch)) {
+                _uiState.update { it.copy(healthDone = done, healthTotal = total) }
+              }
+            },
+          )
+        }
+        if (!isStillValid(session, epoch)) return@launch
+        _uiState.update {
+          when (result) {
+            is VaultOperationResult.Success -> it.copy(isCheckingHealth = false, healthReport = result.value)
+            is VaultOperationResult.Failure ->
+              it.copy(isCheckingHealth = false, healthErrorRes = R.string.health_failed)
+          }
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: OutOfMemoryError) {
+        if (isStillValid(session, epoch)) {
+          _uiState.update { it.copy(isCheckingHealth = false, healthErrorRes = R.string.health_failed) }
+        }
+      } finally {
         sessionManager.setBackupInProgress(false)
       }
     }
@@ -221,6 +335,7 @@ class BackupRecoveryViewModel(
         testRecoveryInput = "",
         showTestRecoveryInput = false,
         testRestoreErrorRes = null,
+        testDamagedNames = emptyList(),
         testRestorePreview = null,
         testRestoreSucceeded = false,
         testRestoreOtherVault = false,
@@ -230,7 +345,7 @@ class BackupRecoveryViewModel(
   }
 
   fun updateTestRecoveryInput(value: String) {
-    _uiState.update { it.copy(testRecoveryInput = value, testRestoreErrorRes = null) }
+    _uiState.update { it.copy(testRecoveryInput = value, testRestoreErrorRes = null, testDamagedNames = emptyList()) }
   }
 
   fun toggleShowTestRecoveryInput() {
@@ -270,6 +385,8 @@ class BackupRecoveryViewModel(
       it.copy(
         testRestoreStep = TestRestoreStep.VERIFYING,
         testRestoreErrorRes = null,
+        testDamagedNames = emptyList(),
+        testHealthyCount = 0,
         testRestoreProgress = BackupProgress(0, 0, isVerifying = true),
         testRestoreSucceeded = false,
         testRestoreOtherVault = false,
@@ -347,6 +464,12 @@ class BackupRecoveryViewModel(
             val errRes = when (result.error) {
               BackupError.WRONG_RECOVERY_CODE -> R.string.backup_test_wrong_code
               BackupError.IO_ERROR -> R.string.backup_test_open_failed
+              BackupError.NEWER_VERSION -> R.string.backup_error_newer_version
+              BackupError.CORRUPTED_OR_INVALID_BACKUP -> if (result.damagedNames.isNotEmpty()) {
+                R.string.backup_test_some_damaged
+              } else {
+                R.string.backup_test_failed
+              }
               else -> R.string.backup_test_failed
             }
             _uiState.update {
@@ -354,6 +477,8 @@ class BackupRecoveryViewModel(
                 testRestoreStep = TestRestoreStep.ENTER_CODE,
                 testRestoreProgress = null,
                 testRestoreErrorRes = errRes,
+                testDamagedNames = result.damagedNames,
+                testHealthyCount = result.healthyCount,
                 testRestoreSucceeded = false,
                 testRestoreOtherVault = false,
               )

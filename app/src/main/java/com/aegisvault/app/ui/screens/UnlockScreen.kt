@@ -263,6 +263,7 @@ fun UnlockScreen(
               uiState.errorType?.let { error ->
                 val msg = when (error) {
                   UnlockErrorType.CORRUPTED -> stringResource(R.string.unlock_error_corrupted)
+                  UnlockErrorType.NEWER_VERSION -> stringResource(R.string.unlock_error_newer_version)
                   UnlockErrorType.VAULT_MISSING -> stringResource(R.string.unlock_error_missing)
                   UnlockErrorType.HARDWARE_KEY_MISSING -> stringResource(R.string.unlock_error_hardware_key_missing)
                   UnlockErrorType.HARDWARE_KEY_TEMPORARY_ERROR -> stringResource(R.string.unlock_error_hardware_key_temporary)

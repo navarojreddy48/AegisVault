@@ -86,6 +86,8 @@ fun RestoreVaultScreen(
   onConfirmFortressDowngrade: () -> Unit = {},
   onRetryFortressRestore: () -> Unit = {},
   onDismissFortressDowngrade: () -> Unit = {},
+  onRestoreHealthyItems: () -> Unit = {},
+  onDismissDamagedRestore: () -> Unit = {},
   onGoToUnlock: () -> Unit,
 ) {
   val dateFormatter = remember {
@@ -571,10 +573,17 @@ fun RestoreVaultScreen(
                       )
                     }
                     Text(
-                      text = stringResource(R.string.restore_success_body),
+                      text = stringResource(
+                        if (uiState.preview?.skippedNames.isNullOrEmpty()) {
+                          R.string.restore_success_body
+                        } else {
+                          R.string.restore_success_incomplete
+                        },
+                      ),
                       style = MaterialTheme.typography.bodyMedium,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    uiState.preview?.skippedNames?.takeIf { it.isNotEmpty() }?.let { DamagedNamesText(it) }
                     GlassButton(
                       text = stringResource(R.string.restore_go_unlock),
                       onClick = onGoToUnlock,
@@ -591,6 +600,17 @@ fun RestoreVaultScreen(
         }
       }
     }
+  }
+
+  if (uiState.damagedNames.isNotEmpty()) {
+    DamagedItemsDialog(
+      title = stringResource(R.string.damaged_restore_title),
+      body = stringResource(R.string.damaged_restore_body),
+      names = uiState.damagedNames,
+      confirmLabel = stringResource(R.string.damaged_restore_action, uiState.healthyCount),
+      onConfirm = onRestoreHealthyItems,
+      onDismiss = onDismissDamagedRestore,
+    )
   }
 
   if (uiState.showFortressDowngradeDialog && !uiState.conversionBlockedStandardExists) {

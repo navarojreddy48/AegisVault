@@ -38,6 +38,7 @@ enum class CryptoErrorReason {
   MALFORMED_FORMAT,
   INTEGRITY_CHECK_FAILED,
   CRYPTO_FAILURE,
+  NEWER_VERSION,
 }
 
 sealed class CryptoResult<out T> {

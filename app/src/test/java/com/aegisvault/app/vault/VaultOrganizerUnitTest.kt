@@ -90,8 +90,14 @@ class VaultOrganizerUnitTest {
     assertEquals(0, repo.deleteFromTrash(session, setOf(a)).ok())
 
     repo.moveToTrash(session, setOf(a), nowEpochMs = 1_000L).ok()
-    assertEquals(0, repo.purgeExpiredTrash(session, 999L + VaultConstants.TRASH_RETENTION_MS).ok())
-    assertEquals(1, repo.purgeExpiredTrash(session, 1_000L + VaultConstants.TRASH_RETENTION_MS).ok())
+    val trashed = repo.listTrashedItems(session).ok().single().metadata
+    assertFalse(trashed.isTrashExpired(999L + VaultConstants.TRASH_RETENTION_MS))
+    assertTrue(trashed.isTrashExpired(1_000L + VaultConstants.TRASH_RETENTION_MS))
+    // However old it looks, unlocking again keeps it. Only the user deletes it.
+    session.lock()
+    session = repo.unlockWithPassphrase("maple river stone".toCharArray()).ok()
+    assertEquals(setOf(a), repo.listTrashedItems(session).ok().map { it.id }.toSet())
+    assertEquals(1, repo.deleteFromTrash(session, setOf(a)).ok())
     assertFalse(File(repo.objectsDirForTest(), a).exists())
     assertEquals(setOf(b), ids())
   }

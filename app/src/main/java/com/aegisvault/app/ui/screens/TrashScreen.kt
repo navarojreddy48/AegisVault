@@ -35,6 +35,7 @@ import com.aegisvault.app.ui.viewmodel.OrganizerDialog
 import com.aegisvault.app.ui.viewmodel.OrganizerUiState
 import com.aegisvault.app.vault.ByteSizeFormatter
 import com.aegisvault.app.vault.VaultConstants
+import com.aegisvault.app.vault.isTrashExpired
 
 @Composable
 fun TrashScreen(
@@ -71,6 +72,19 @@ fun TrashScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+              val expired = state.trash.filter { it.metadata.isTrashExpired(nowEpochMs) }.map { it.id }.toSet()
+              if (expired.isNotEmpty()) {
+                TextButton(
+                  onClick = { onOpenDialog(OrganizerDialog.DeleteForever(expired)) },
+                  enabled = !state.isBusy,
+                  modifier = Modifier.testTag("trash_delete_expired_button"),
+                ) {
+                  Text(
+                    stringResource(R.string.trash_delete_expired, expired.size),
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                }
+              }
               if (state.trash.isNotEmpty()) {
                 TextButton(
                   onClick = { onOpenDialog(OrganizerDialog.EmptyTrash) },
@@ -96,7 +110,11 @@ fun TrashScreen(
               )
               Text(
                 text = ByteSizeFormatter.format(item.metadata.plaintextSizeBytes) + " · " +
-                  pluralStringResource(R.plurals.trash_days_left, daysLeft, daysLeft),
+                  if (daysLeft == 0) {
+                    stringResource(R.string.trash_expired)
+                  } else {
+                    pluralStringResource(R.plurals.trash_days_left, daysLeft, daysLeft)
+                  },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

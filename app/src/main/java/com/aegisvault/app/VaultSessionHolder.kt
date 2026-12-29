@@ -54,7 +54,9 @@ enum class ExportTarget {
 class VaultSessionHolder(application: Application) : AndroidViewModel(application) {
   val vaultRegistry = VaultRegistry(application.filesDir)
   val sessionManager = VaultSessionManager(scope = viewModelScope)
-  val appPreferences = AppPreferences(application)
+  val appPreferences = AppPreferences(application).also {
+    sessionManager.setAutoLockTimeout(it.autoLockTimeout())
+  }
 
   private val _registrySnapshot = MutableStateFlow(VaultRegistrySnapshot())
   val registrySnapshot: StateFlow<VaultRegistrySnapshot> = _registrySnapshot.asStateFlow()

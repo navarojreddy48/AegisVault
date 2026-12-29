@@ -500,9 +500,12 @@ class HomeCategoryUsageTest {
 
     // Verify putting valid usage bytes into index file fails to read index
     val savedIndex = indexBytesA.copyOf()
+    val indexCopyA = File(repoA.vaultDirForBackup(), VaultConstants.INDEX_COPY_FILE_NAME)
     indexFileA.writeBytes(validUsageBytesA)
+    indexCopyA.writeBytes(validUsageBytesA)
     assertTrue(repoA.listDashboardItems(sessionA) is VaultOperationResult.Failure)
     indexFileA.writeBytes(savedIndex)
+    indexCopyA.writeBytes(savedIndex)
     assertTrue(repoA.listDashboardItems(sessionA) is VaultOperationResult.Success)
 
     sessionA.lock()

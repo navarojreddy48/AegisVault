@@ -267,6 +267,19 @@ Followed by `itemCount` consecutive item records:
    - Restoring a **Fortress** backup generates a new hardware-backed Keystore key on the target device (verified with both a hardware level check and a random round-trip check) and seals a new nested passphrase envelope. If hardware backing is unavailable or encounters a temporary error, restore fails closed unless the user explicitly confirms downgrading to Standard mode; the dialog also offers retrying. Once the user confirms Standard mode, hardware key steps are skipped so the dialog does not reopen, every object is decrypted in memory, re-encrypted with a fresh random DEK under `STANDARD` (`DEK_WRAP` and `FILE_STREAM` AD), and `recoveryEnvelope`, `passphraseEnvelope`, and `index` are sealed under `STANDARD` without ever writing plaintext to disk.
 6. **Freshness disclaimer**: `createdAtEpochMs` records when the backup was created; the app cannot know whether a newer backup exists elsewhere.
 
+### Second copies and rescue (since 1.2.1)
+
+`<vaultDir>/header.copy` and `<vaultDir>/index.copy` hold the same bytes as `header` and `index`. They use the same encryption and add no new key or format. Older app versions ignore them.
+
+- **Writing:** `index` is replaced first, then `index.copy`. For `header`, the copy is deleted first, then `header` is replaced, then the copy is written, so an old passphrase or recovery code never stays usable through it. If a copy cannot be written, it is removed.
+- **Header rescue:** an unreadable header is replaced from the copy. If both parse but one part (passphrase or recovery) differs, the part that has just opened the vault is written to both files. A differing recovery part that is not yet proven stops backups until a new recovery code is made.
+- **Index rescue:** if `index` fails authentication, `index.copy` is used and written back. An empty file `keep_unlisted` is created first. While it exists, files that are not in the index are never cleaned up, because the copy could be one change behind.
+- **Newer versions:** an index, header, or backup with a higher format version is reported as newer. It is never replaced from an index copy.
+
+### Damaged items (since 1.2.1)
+
+Every item is decrypted in memory before a backup is written. Damaged items are named and left out only if the user agrees. A restore can likewise skip damaged items after the user agrees; item lengths come from the authenticated manifest. Trailing bytes are still refused. The backup format is unchanged.
+
 ## 13. Last Successful Test-Restore Timestamp (`filesDir/vault/backup_test`)
 
 Stores an 8-byte big-endian UTC epoch millisecond timestamp of the most recent successful **Test restore**, encrypted with `XChaCha20Poly1305` under `backupManifestKey` using length-prefixed AD (`purpose = "small-data"`, `formatVersion`, `vaultId`, `securityMode`, empty `objectId`, `hasArgon2 = 0x00`). Written atomically without using `SharedPreferences`.

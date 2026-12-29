@@ -6,6 +6,13 @@ object VaultConstants {
   val VAULT_SLOT_DIR_NAMES: List<String> = listOf(VAULT_DIR_NAME, VAULT_DIR_NAME_2)
   const val HEADER_FILE_NAME = "header"
   const val INDEX_FILE_NAME = "index"
+
+  // Identical second copies of the two small files that a vault cannot open without.
+  const val HEADER_COPY_FILE_NAME = "header.copy"
+  const val INDEX_COPY_FILE_NAME = "index.copy"
+
+  // Present after the item list was rescued from its copy: files missing from the list are then kept.
+  const val KEEP_UNLISTED_FILE_NAME = "keep_unlisted"
   const val OBJECTS_DIR_NAME = "objects"
 
   const val FORMAT_VERSION: Int = 1

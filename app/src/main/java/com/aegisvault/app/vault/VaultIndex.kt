@@ -146,7 +146,7 @@ data class VaultIndex(
           }
           val version = input.readInt()
           if (!VaultItemExtrasCodec.isKnownVersion(version)) {
-            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+            return CryptoResult.Failure(VaultItemExtrasCodec.unknownVersionReason(version))
           }
           val revision = input.readLong()
           if (revision < 0L) {

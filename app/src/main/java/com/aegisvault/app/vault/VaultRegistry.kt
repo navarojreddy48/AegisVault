@@ -281,8 +281,8 @@ class VaultRegistry(
       return VaultSlotInfo.Damaged(slot)
     }
     val headerFile = repo.headerFileForTest()
-    if (headerFile.exists()) {
-      if (!headerFile.isFile) return VaultSlotInfo.Damaged(slot)
+    if (headerFile.exists() || repo.vaultExists()) {
+      if (headerFile.exists() && !headerFile.isFile) return VaultSlotInfo.Damaged(slot)
       return when (val headerRes = repo.readHeaderForInspection()) {
         is VaultOperationResult.Success -> {
           val header = headerRes.value

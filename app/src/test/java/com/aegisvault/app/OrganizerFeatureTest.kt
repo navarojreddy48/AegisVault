@@ -246,14 +246,14 @@ class OrganizerFeatureTest {
   }
 
   @Test
-  fun trashRefreshPurgesExpiredItems() {
+  fun trashRefreshNeverDeletesOldItems() {
     val id = repo.saveNote(session, null, "Old", "1".toByteArray()).ok().objectFileName()
     repo.moveToTrash(session, setOf(id), nowEpochMs = 1L).ok()
     val vm = OrganizerViewModel()
-    var purged = false
-    vm.refresh(binding, purgeTrash = true) { purged = true }
-    waitUntil { purged }
-    assertTrue(vm.uiState.value.trash.isEmpty())
+    vm.refresh(binding)
+    waitUntil { vm.uiState.value.trash.isNotEmpty() }
+    assertEquals(listOf(id), vm.uiState.value.trash.map { it.id })
+    assertEquals(setOf(id), repo.listTrashedItems(session).ok().map { it.id }.toSet())
     assertEquals(30, daysLeftInTrash(1_000L, 1_000L))
     assertEquals(1, daysLeftInTrash(0L, VaultConstants.TRASH_RETENTION_MS - 1L))
     assertEquals(0, daysLeftInTrash(0L, VaultConstants.TRASH_RETENTION_MS + 1L))

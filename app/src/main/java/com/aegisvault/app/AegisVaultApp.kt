@@ -610,7 +610,7 @@ fun AegisVaultApp(
   val activeSession = sessionManager.currentBinding()?.session
   LaunchedEffect(activeSession, sessionState.isUnlocked, sessionState.requireNewPassphrase) {
     if (sessionState.isUnlocked && !sessionState.requireNewPassphrase) {
-      withBinding { organizerViewModel.refresh(it, purgeTrash = true, onPurged = ::reloadItems) }
+      withBinding { organizerViewModel.refresh(it) }
     }
   }
 
@@ -770,6 +770,15 @@ fun AegisVaultApp(
           )
         },
         onDismissFortressDowngrade = restoreVm::dismissFortressDowngradeDialog,
+        onRestoreHealthyItems = {
+          restoreVm.restoreHealthyItems(
+            contentResolver = context.contentResolver,
+            registry = vaultRegistry,
+            onRestoreRunningChanged = sessionHolder::setRestoreInProgress,
+            onSuccess = { sessionHolder.refreshRegistrySnapshot() },
+          )
+        },
+        onDismissDamagedRestore = restoreVm::dismissDamagedRestore,
         onGoToUnlock = {
           restoreVm.clearAll()
           sessionHolder.refreshRegistrySnapshot()
@@ -1754,6 +1763,17 @@ fun AegisVaultApp(
         onLockVault = { lockVault() },
         onCreateBackupClick = { launchCreateBackupPicker() },
         onCancelBackupClick = backupRecoveryViewModel::cancelBackup,
+        onBackupHealthyItems = {
+          sessionManager.currentBinding()?.let { current ->
+            backupRecoveryViewModel.backupHealthyItems(current.repository, current.session, sessionManager)
+          }
+        },
+        onDismissDamagedBackup = backupRecoveryViewModel::dismissDamagedBackup,
+        onCheckHealthClick = {
+          sessionManager.currentBinding()?.let { current ->
+            backupRecoveryViewModel.checkHealth(current.repository, current.session, sessionManager)
+          }
+        },
         onTestRestoreClick = { launchTestRestorePicker() },
         onTestRecoveryInputChange = { value ->
           sessionManager.recordUserInteraction()
@@ -1826,7 +1846,10 @@ fun AegisVaultApp(
         showSwitchVault = registrySnapshot.existingVaults.size > 1,
         showAddAnotherVault = registrySnapshot.canAddAnotherVault,
         onNavigateBack = { navController.popBackStack() },
-        onSelectAutoLockTimeout = sessionManager::setAutoLockTimeout,
+        onSelectAutoLockTimeout = { timeout ->
+          sessionManager.setAutoLockTimeout(timeout)
+          sessionHolder.appPreferences.setAutoLockTimeout(timeout)
+        },
         onToggleBiometric = { enable ->
           if (enable) {
             securitySettingsViewModel.openEnableBiometricDialog()

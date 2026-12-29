@@ -51,7 +51,8 @@ The recovery code opens either vault without its passphrase, so keep it on paper
 - **Camera scan** straight into the vault, as photos or one PDF, with crop and rotate
 - **Photo grid**, and swiping from one photo to the next
 - **Folders, favourites, pinned items, sorting** and encrypted image previews
-- **Trash** that keeps deleted items for 30 days
+- **Trash** that keeps deleted items until you delete them for good
+- **Vault health check** that opens every file to make sure it can still be read
 - **Share to AegisVault** from other apps, and share single items out after confirming
 - **Move items** between the two vaults
 - **Encrypted backups** that open only with the recovery code, with a test restore

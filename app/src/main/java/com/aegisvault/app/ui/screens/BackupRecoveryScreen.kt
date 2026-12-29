@@ -85,6 +85,9 @@ fun BackupRecoveryScreen(
   onLockVault: () -> Unit,
   onCreateBackupClick: () -> Unit,
   onCancelBackupClick: () -> Unit,
+  onBackupHealthyItems: () -> Unit = {},
+  onDismissDamagedBackup: () -> Unit = {},
+  onCheckHealthClick: () -> Unit = {},
   onTestRestoreClick: () -> Unit,
   onTestRecoveryInputChange: (String) -> Unit,
   onToggleShowTestRecovery: () -> Unit,
@@ -231,7 +234,7 @@ fun BackupRecoveryScreen(
                 }
               } else {
                 uiState.backupStatusRes?.let { statusRes ->
-                  val text = if (!uiState.backupStatusIsError && uiState.backupPreview != null) {
+                  val text = if (uiState.backupPreview != null) {
                     stringResource(
                       statusRes,
                       uiState.backupPreview.itemCount,
@@ -241,13 +244,14 @@ fun BackupRecoveryScreen(
                     stringResource(statusRes)
                   }
                   StatusBanner(text = text, isError = uiState.backupStatusIsError)
+                  uiState.backupPreview?.skippedNames?.takeIf { it.isNotEmpty() }?.let { DamagedNamesText(it) }
                 }
 
                 GlassButton(
                   text = stringResource(R.string.backup_create_action),
                   onClick = onCreateBackupClick,
                   isPrimary = true,
-                  enabled = uiState.testRestoreStep == TestRestoreStep.NONE,
+                  enabled = uiState.testRestoreStep == TestRestoreStep.NONE && !uiState.isCheckingHealth,
                   leadingIcon = Icons.Outlined.Backup,
                   minHeight = 52.dp,
                   modifier = Modifier.fillMaxWidth(),
@@ -323,6 +327,53 @@ fun BackupRecoveryScreen(
                 minHeight = 48.dp,
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "backup_test_restore_button",
+              )
+            }
+          }
+
+          // Vault health check (changes nothing)
+          GlassCard(contentPadding = PaddingValues(18.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+              Text(
+                text = stringResource(R.string.health_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = stringResource(R.string.health_sub),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              if (uiState.isCheckingHealth) {
+                Text(
+                  text = stringResource(R.string.health_progress, uiState.healthDone, uiState.healthTotal),
+                  style = MaterialTheme.typography.bodySmall,
+                )
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+              }
+              uiState.healthErrorRes?.let { StatusBanner(text = stringResource(it), isError = true) }
+              uiState.healthReport?.let { report ->
+                if (report.damagedNames.isEmpty()) {
+                  StatusBanner(text = stringResource(R.string.health_good, report.itemCount), isError = false)
+                } else {
+                  StatusBanner(
+                    text = stringResource(R.string.health_damaged, report.damagedNames.size, report.itemCount),
+                    isError = true,
+                  )
+                  DamagedNamesText(report.damagedNames)
+                }
+                if (report.recoveryPartInDoubt) {
+                  StatusBanner(text = stringResource(R.string.health_recovery_part), isError = true)
+                }
+              }
+              GlassButton(
+                text = stringResource(R.string.health_action),
+                onClick = onCheckHealthClick,
+                isPrimary = false,
+                enabled = !uiState.isCreatingBackup && !uiState.isCheckingHealth,
+                minHeight = 48.dp,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "health_check_button",
               )
             }
           }
@@ -411,6 +462,17 @@ fun BackupRecoveryScreen(
     }
   }
 
+  if (uiState.damagedNames.isNotEmpty()) {
+    DamagedItemsDialog(
+      title = stringResource(R.string.damaged_backup_title),
+      body = stringResource(R.string.damaged_backup_body),
+      names = uiState.damagedNames,
+      confirmLabel = stringResource(R.string.damaged_backup_action, uiState.healthyCount),
+      onConfirm = onBackupHealthyItems,
+      onDismiss = onDismissDamagedBackup,
+    )
+  }
+
   // Test restore dialog
   if (uiState.testRestoreStep != TestRestoreStep.NONE) {
     val isVerifying = uiState.testRestoreStep == TestRestoreStep.VERIFYING
@@ -483,6 +545,13 @@ fun BackupRecoveryScreen(
                 text = stringResource(errRes),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
+              )
+            }
+            if (uiState.testDamagedNames.isNotEmpty()) {
+              DamagedNamesText(uiState.testDamagedNames)
+              Text(
+                text = stringResource(R.string.backup_test_healthy_left, uiState.testHealthyCount),
+                style = MaterialTheme.typography.bodySmall,
               )
             }
           }
@@ -782,4 +851,55 @@ private fun StatusBanner(text: String, isError: Boolean) {
       )
     }
   }
+}
+
+/** Lists the first few names, so that a badly damaged vault cannot fill the screen. */
+@Composable
+internal fun DamagedNamesText(names: List<String>) {
+  val shown = names.take(MAX_DAMAGED_NAMES).joinToString("\n") { "• $it" }
+  val more = names.size - MAX_DAMAGED_NAMES
+  Text(
+    text = if (more > 0) shown + "\n" + stringResource(R.string.damaged_more, more) else shown,
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+}
+
+private const val MAX_DAMAGED_NAMES = 8
+
+@Composable
+internal fun DamagedItemsDialog(
+  title: String,
+  body: String,
+  names: List<String>,
+  confirmLabel: String,
+  onConfirm: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    modifier = GlassDialogSurfaceModifier(),
+    containerColor = AegisDialogSurface,
+    shape = AegisCardShape,
+    title = { Text(text = title, style = MaterialTheme.typography.titleLarge) },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(text = body, style = MaterialTheme.typography.bodyMedium)
+        DamagedNamesText(names)
+      }
+    },
+    confirmButton = {
+      Button(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag("damaged_continue_button")) {
+        Text(confirmLabel)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(stringResource(R.string.action_cancel))
+      }
+    },
+  )
 }

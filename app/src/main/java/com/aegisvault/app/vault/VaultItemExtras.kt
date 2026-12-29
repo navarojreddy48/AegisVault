@@ -34,6 +34,14 @@ internal object VaultItemExtrasCodec {
   fun isKnownVersion(version: Int): Boolean =
     version in VaultConstants.FORMAT_VERSION..VaultConstants.PINNED_LIST_VERSION
 
+  /** The list is decrypted and authenticated before this is read, so a higher number is genuine. */
+  fun unknownVersionReason(version: Int): com.aegisvault.app.crypto.CryptoErrorReason =
+    if (version > VaultConstants.PINNED_LIST_VERSION) {
+      com.aegisvault.app.crypto.CryptoErrorReason.NEWER_VERSION
+    } else {
+      com.aegisvault.app.crypto.CryptoErrorReason.MALFORMED_FORMAT
+    }
+
   fun hasExtras(version: Int): Boolean = version >= VaultConstants.EXTENDED_LIST_VERSION
 
   fun writeFolders(out: DataOutputStream, folders: List<String>) {

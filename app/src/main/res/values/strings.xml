@@ -297,7 +297,7 @@
     <string name="backup_create_cancelled">Backup cancelled. Any partial file was removed where supported.</string>
     <string name="backup_create_failed_deleted">Backup failed and the partial file was deleted.</string>
     <string name="backup_create_failed_manual_delete">Backup failed. Delete the incomplete .aegisbackup file from the location you chose.</string>
-    <string name="backup_create_failed_damaged">Backup stopped because one or more vault items are missing or damaged.</string>
+    <string name="backup_create_failed_damaged">Backup stopped because none of the vault items can be read.</string>
     <string name="backup_create_warning_note">Keep the app open while a backup runs. Locking the vault cancels the backup and deletes the partial file where supported.</string>
 
     <string name="backup_test_title">Test restore</string>
@@ -394,7 +394,7 @@
     <string name="settings_biometric_unavailable_not_strong">Unavailable: device biometric is not strong enough.</string>
     <string name="settings_biometric_unavailable_keystore">Unavailable: hardware-backed keystore could not be verified.</string>
     <string name="settings_biometric_enable_title">Turn on fingerprint unlock</string>
-    <string name="settings_biometric_tradeoff">Faster, but anyone who can use your enrolled fingerprint or face can open this vault on this phone. Your passphrase still works.</string>
+    <string name="settings_biometric_tradeoff">Faster, but anyone who can use your enrolled fingerprint or face can open this vault on this phone. Your passphrase still works. If a new fingerprint or face is added to this phone later, this turns off by itself.</string>
     <string name="settings_biometric_passphrase_label">Current passphrase</string>
     <string name="settings_biometric_continue">Continue</string>
     <string name="settings_biometric_cancel">Cancel</string>
@@ -647,11 +647,11 @@
     <string name="folder_items_moved">Moved to %1$s.</string>
     <string name="folder_items_removed">Removed from folder.</string>
     <string name="trash_title">Trash</string>
-    <string name="trash_empty_body">Trash is empty. Deleted items stay here for 30 days.</string>
-    <string name="trash_note">Items stay encrypted and are deleted for good after 30 days, when you next unlock the vault.</string>
+    <string name="trash_empty_body">Trash is empty. Deleted items stay here until you delete them for good.</string>
+    <string name="trash_note">Items stay encrypted here until you delete them for good. After 30 days, the app offers to delete them together.</string>
     <string name="trash_item_title">Move item to Trash?</string>
-    <string name="trash_item_body">\"%1$s\" stays encrypted in Trash for 30 days. You can restore it until then.</string>
-    <string name="trash_items_body">They stay encrypted in Trash for 30 days. You can restore them until then.</string>
+    <string name="trash_item_body">\"%1$s\" stays encrypted in Trash until you delete it for good. You can restore it until then.</string>
+    <string name="trash_items_body">They stay encrypted in Trash until you delete them for good. You can restore them until then.</string>
     <string name="trash_moved">Moved to Trash: %1$d</string>
     <string name="trash_restored">Item restored.</string>
     <string name="trash_deleted">Deleted for good.</string>
@@ -776,4 +776,31 @@
     <string name="auto_lock_warning_body">Nothing was touched for a while. Locking in %1$d s.</string>
     <string name="auto_lock_warning_stay">Keep open</string>
     <string name="auto_lock_warning_lock">Lock now</string>
+
+    <!-- Version 1.2.1: damaged files, health check, newer versions -->
+    <string name="unlock_error_newer_version">This vault was last saved by a newer version of AegisVault. Update the app to open it. Nothing is damaged.</string>
+    <string name="backup_error_newer_version">This backup was made by a newer version of AegisVault. Update the app to open it. Nothing is damaged.</string>
+    <string name="health_title">Check vault health</string>
+    <string name="health_sub">Opens every file in memory to make sure it can still be read. Changes nothing.</string>
+    <string name="health_action">Check now</string>
+    <string name="health_progress">Checking (%1$d of %2$d items)</string>
+    <string name="health_good">No damage found. Items checked: %1$d.</string>
+    <string name="health_damaged">Damaged items: %1$d of %2$d. Older backups may still have good copies of these:</string>
+    <string name="health_recovery_part">The stored recovery code data may be damaged. Create a new recovery code below, then make a new backup.</string>
+    <string name="health_failed">The check could not finish. Nothing was changed. Try again.</string>
+    <string name="damaged_backup_title">Some files are damaged</string>
+    <string name="damaged_backup_body">These files can no longer be read. You can back up everything else. Keep your older backups, because they may still have good copies.</string>
+    <string name="damaged_backup_action">Back up the other %1$d</string>
+    <string name="damaged_restore_title">Some files in this backup are damaged</string>
+    <string name="damaged_restore_body">These files can\'t be restored from this backup. You can restore everything else. If you have another backup, try that one first.</string>
+    <string name="damaged_restore_action">Restore the other %1$d</string>
+    <string name="damaged_more">and %1$d more</string>
+    <string name="backup_create_success_incomplete">Incomplete backup created with %1$d items, %2$s. Keep your older backups. These damaged files are missing from it:</string>
+    <string name="backup_create_failed_recovery_part">Backup stopped. The stored recovery code data may be damaged, so this backup might not open later. Create a new recovery code below, then try again.</string>
+    <string name="backup_test_some_damaged">Some files in this backup are damaged:</string>
+    <string name="backup_test_healthy_left">Items that can still be restored: %1$d. Make a new backup now.</string>
+    <string name="restore_error_some_damaged">Some files in this backup are damaged. Nothing was restored yet.</string>
+    <string name="restore_success_incomplete">Everything that could be read was restored. The damaged files below are missing. Unlock the vault with your new passphrase. Fingerprint unlock is off; turn it back on in Security settings if wanted.</string>
+    <string name="trash_delete_expired">Delete items older than 30 days (%1$d)</string>
+    <string name="trash_expired">over 30 days</string>
 </resources>

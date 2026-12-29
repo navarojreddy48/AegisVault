@@ -8,6 +8,7 @@ import com.aegisvault.app.crypto.BiometricKeyDeleter
 import com.aegisvault.app.crypto.BiometricKeyManager
 import com.aegisvault.app.crypto.CryptoConstants
 import com.aegisvault.app.crypto.CryptoEngine
+import com.aegisvault.app.crypto.CryptoErrorReason
 import com.aegisvault.app.crypto.CryptoResult
 import com.aegisvault.app.crypto.DefaultCryptoEngine
 import com.aegisvault.app.crypto.FortressCryptoResult
@@ -55,11 +56,18 @@ enum class BackupError {
   VERIFICATION_FAILED,
   FORTRESS_HARDWARE_UNAVAILABLE,
   FORTRESS_HARDWARE_TEMPORARY_ERROR,
+  NEWER_VERSION,
+  RECOVERY_PART_DAMAGED,
 }
 
 sealed class BackupResult<out T> {
   data class Success<T>(val value: T) : BackupResult<T>()
-  data class Failure(val error: BackupError) : BackupResult<Nothing>()
+  /** [damagedNames] lists unreadable items when the other [healthyCount] items can still be saved. */
+  data class Failure(
+    val error: BackupError,
+    val damagedNames: List<String> = emptyList(),
+    val healthyCount: Int = 0,
+  ) : BackupResult<Nothing>()
 }
 
 data class BackupPreview(
@@ -68,6 +76,7 @@ data class BackupPreview(
   val indexRevision: Long,
   val belongsToOtherVault: Boolean = false,
   val securityMode: SecurityMode = SecurityMode.STANDARD,
+  val skippedNames: List<String> = emptyList(),
 )
 
 data class BackupProgress(
@@ -82,7 +91,7 @@ data class BackupProgress(
  *
  * Security invariants:
  * - Never includes the passphrase envelope in a backup file.
- * - Never decrypts object ciphertexts during backup creation.
+ * - Decrypts every object in memory before writing a backup, so silent damage is found then.
  * - Treats every backup input stream as hostile: strict lengths, duplicate ID rejection,
  *   no names from the file used as filesystem paths, SHA-256 verification, verified-end
  *   decryption on test-restore & restore, and zero trailing bytes.
@@ -102,6 +111,7 @@ class VaultBackupManager(
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
     nowEpochMs: Long = System.currentTimeMillis(),
+    skipDamagedItems: Boolean = false,
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
     runBackupIoSafely {
       createAndVerifyBackup(
@@ -112,6 +122,7 @@ class VaultBackupManager(
         isCancelled = isCancelled,
         onProgress = onProgress,
         nowEpochMs = nowEpochMs,
+        skipDamagedItems = skipDamagedItems,
       )
     }
   }
@@ -124,6 +135,7 @@ class VaultBackupManager(
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
     nowEpochMs: Long = System.currentTimeMillis(),
+    skipDamagedItems: Boolean = false,
   ): BackupResult<BackupPreview> {
     if (!session.isActive) return BackupResult.Failure(BackupError.VAULT_LOCKED)
     if (isCancelled()) return BackupResult.Failure(BackupError.CANCELLED)
@@ -144,9 +156,14 @@ class VaultBackupManager(
       is VaultOperationResult.Failure -> return BackupResult.Failure(BackupError.IO_ERROR)
     }
     val objectsDir = repository.objectsDirForTest()
+    if (repository.isRecoveryPartInDoubt()) {
+      vaultHeader.argon2Parameters.wipeSalt()
+      return BackupResult.Failure(BackupError.RECOVERY_PART_DAMAGED)
+    }
 
     return try {
-      // Phase 1: Hash every object ciphertext verbatim without decrypting.
+      // Phase 1: Prove that every object still decrypts, then hash its ciphertext.
+      val skipped = ArrayList<String>()
       val manifestItems = ArrayList<BackupManifestItem>(index.items.size)
       val sourceFiles = ArrayList<File>(index.items.size)
       for ((i, item) in index.items.withIndex()) {
@@ -158,20 +175,33 @@ class VaultBackupManager(
           objectFile.length() != item.ciphertextLengthBytes ||
           item.ciphertextLengthBytes > VaultConstants.MAX_BACKUP_OBJECT_BYTES
         ) {
-          return BackupResult.Failure(BackupError.DAMAGED_SOURCE_ITEM)
+          skipped.add(item.name)
+          continue
+        }
+        when (repository.checkItem(session, item)) {
+          null -> Unit
+          VaultError.DAMAGED_ITEM -> {
+            skipped.add(item.name)
+            continue
+          }
+          else -> return BackupResult.Failure(BackupError.VAULT_LOCKED)
         }
         val sha256 = hashFileSha256(objectFile, item.ciphertextLengthBytes, session, isCancelled)
-          ?: return if (!session.isActive) {
-            BackupResult.Failure(BackupError.VAULT_LOCKED)
-          } else if (isCancelled()) {
-            BackupResult.Failure(BackupError.CANCELLED)
-          } else {
-            BackupResult.Failure(BackupError.DAMAGED_SOURCE_ITEM)
-          }
+        if (sha256 == null) {
+          if (!session.isActive) return BackupResult.Failure(BackupError.VAULT_LOCKED)
+          if (isCancelled()) return BackupResult.Failure(BackupError.CANCELLED)
+          skipped.add(item.name)
+          continue
+        }
 
         manifestItems.add(BackupManifestItem(metadata = item, ciphertextSha256 = sha256))
         sourceFiles.add(objectFile)
         onProgress(BackupProgress(completedObjects = i, totalObjects = index.items.size, isVerifying = false))
+      }
+
+      if (skipped.isNotEmpty() && (!skipDamagedItems || manifestItems.isEmpty())) {
+        // Nothing has been written yet. The user decides whether to back up the rest.
+        return BackupResult.Failure(BackupError.DAMAGED_SOURCE_ITEM, skipped, manifestItems.size)
       }
 
       val backupHeader = BackupHeader(
@@ -261,6 +291,7 @@ class VaultBackupManager(
             itemCount = manifestItems.size,
             indexRevision = index.revision,
             securityMode = vaultHeader.securityMode,
+            skippedNames = skipped,
           ),
         )
         is BackupResult.Failure -> verifyRes
@@ -462,30 +493,42 @@ class VaultBackupManager(
     }
     return try {
       val manifest = opened.manifest
+      val damaged = ArrayList<String>()
+      var truncated = false
       for ((i, entry) in manifest.items.withIndex()) {
         if (isCancelled()) return BackupResult.Failure(BackupError.CANCELLED)
 
         val item = entry.metadata
-        val ciphertext = readExactObjectBytes(input, item.ciphertextLengthBytes, isCancelled)
-          ?: return if (isCancelled()) {
-            BackupResult.Failure(BackupError.CANCELLED)
-          } else {
-            BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
-          }
-
-        val sha = Sha256Hasher.hash(ciphertext)
-        if (!MessageDigest.isEqual(sha, entry.ciphertextSha256)) {
-          return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+        val ciphertext = if (truncated) {
+          null
+        } else {
+          readExactObjectBytes(input, item.ciphertextLengthBytes, isCancelled)
+        }
+        if (isCancelled()) return BackupResult.Failure(BackupError.CANCELLED)
+        // The length comes from the authenticated list, so a damaged item never shifts the next one.
+        if (ciphertext == null) truncated = true
+        if (ciphertext == null || !MessageDigest.isEqual(Sha256Hasher.hash(ciphertext), entry.ciphertextSha256)) {
+          damaged.add(item.name)
+          onProgress(BackupProgress(completedObjects = i + 1, totalObjects = manifest.items.size, isVerifying = true))
+          continue
         }
 
         if (!verifyObjectDecryptsToEnd(opened, item, ciphertext)) {
-          return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+          damaged.add(item.name)
         }
         onProgress(BackupProgress(completedObjects = i + 1, totalObjects = manifest.items.size, isVerifying = true))
       }
 
       if (input.read() != -1) {
         return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+      }
+
+      if (damaged.isNotEmpty()) {
+        return BackupResult.Failure(
+          BackupError.CORRUPTED_OR_INVALID_BACKUP,
+          damaged,
+          manifest.items.size - damaged.size,
+        )
       }
 
       val belongsToOtherVault = expectedVaultId != null &&
@@ -516,6 +559,7 @@ class VaultBackupManager(
     registry: VaultRegistry? = null,
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
+    skipDamagedItems: Boolean = false,
   ): BackupResult<BackupPreview> = withContext(Dispatchers.IO) {
     runBackupIoSafely {
       val stream = inputStreamProvider() ?: return@runBackupIoSafely BackupResult.Failure(BackupError.IO_ERROR)
@@ -529,6 +573,7 @@ class VaultBackupManager(
           registry = registry,
           isCancelled = isCancelled,
           onProgress = onProgress,
+          skipDamagedItems = skipDamagedItems,
         )
       }
     }
@@ -556,6 +601,7 @@ class VaultBackupManager(
     registry: VaultRegistry? = null,
     isCancelled: () -> Boolean = { false },
     onProgress: (BackupProgress) -> Unit = {},
+    skipDamagedItems: Boolean = false,
   ): BackupResult<BackupPreview> {
     if (hasExistingVaultData(targetVaultDir)) {
       return BackupResult.Failure(BackupError.VAULT_ALREADY_EXISTS)
@@ -645,46 +691,60 @@ class VaultBackupManager(
 
       val manifest = opened.manifest
       val restoredItems = ArrayList<VaultItemMetadata>(manifest.items.size)
+      val damaged = ArrayList<String>()
+      var truncated = false
 
       for ((i, entry) in manifest.items.withIndex()) {
         if (isCancelled()) return BackupResult.Failure(BackupError.CANCELLED)
 
         val item = entry.metadata
-        val ciphertext = readExactObjectBytes(input, item.ciphertextLengthBytes, isCancelled)
-          ?: return if (isCancelled()) {
-            BackupResult.Failure(BackupError.CANCELLED)
-          } else {
-            BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
-          }
-
-        val sha = Sha256Hasher.hash(ciphertext)
-        if (!MessageDigest.isEqual(sha, entry.ciphertextSha256)) {
-          return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+        val ciphertext = if (truncated) {
+          null
+        } else {
+          readExactObjectBytes(input, item.ciphertextLengthBytes, isCancelled)
+        }
+        if (isCancelled()) return BackupResult.Failure(BackupError.CANCELLED)
+        // The length comes from the authenticated list, so a damaged item never shifts the next one.
+        if (ciphertext == null) truncated = true
+        if (ciphertext == null || !MessageDigest.isEqual(Sha256Hasher.hash(ciphertext), entry.ciphertextSha256)) {
+          damaged.add(item.name)
+          onProgress(BackupProgress(completedObjects = i + 1, totalObjects = manifest.items.size, isVerifying = true))
+          continue
         }
 
         // Path derived strictly from hex-encoded raw 16-byte objectId, never from item.name.
         val outFile = File(stagingObjectsDir, item.objectFileName())
         val restoredItem = if (isDowngrading) {
           reencryptObjectInMemoryForStandard(opened, item, ciphertext, outFile)
-            ?: return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
         } else {
           // Decrypt completely to verified end in memory (never writing plaintext to disk).
           if (!verifyObjectDecryptsToEnd(opened, item, ciphertext)) {
-            return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+            null
+          } else {
+            FileOutputStream(outFile).use { fos ->
+              fos.write(ciphertext)
+              fos.flush()
+              fos.fd.sync()
+            }
+            item
           }
-          FileOutputStream(outFile).use { fos ->
-            fos.write(ciphertext)
-            fos.flush()
-            fos.fd.sync()
-          }
-          item
         }
-        restoredItems.add(restoredItem)
+        if (restoredItem == null) {
+          outFile.delete()
+          damaged.add(item.name)
+        } else {
+          restoredItems.add(restoredItem)
+        }
         onProgress(BackupProgress(completedObjects = i + 1, totalObjects = manifest.items.size, isVerifying = true))
       }
 
       if (input.read() != -1) {
         return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+      }
+
+      if (damaged.isNotEmpty() && (!skipDamagedItems || restoredItems.isEmpty())) {
+        // The staging folder is removed below. The user decides whether to restore the rest.
+        return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP, damaged, restoredItems.size)
       }
 
       // Build new VaultHeader with the user's new passphrase envelope + recovery envelope under targetMode.
@@ -839,6 +899,7 @@ class VaultBackupManager(
           itemCount = restoredItems.size,
           indexRevision = manifest.indexRevision,
           securityMode = targetMode,
+          skippedNames = damaged,
         ),
       )
     } catch (e: IOException) {
@@ -975,7 +1036,7 @@ class VaultBackupManager(
   ): BackupResult<OpenedBackup> {
     val header = when (val res = BackupHeader.readFrom(input)) {
       is CryptoResult.Success -> res.value
-      is CryptoResult.Failure -> return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+      is CryptoResult.Failure -> return BackupResult.Failure(res.reason.toBackupFileError())
     }
     if (header.securityMode != SecurityMode.STANDARD &&
       header.securityMode != SecurityMode.HARDWARE_BOUND
@@ -1018,7 +1079,7 @@ class VaultBackupManager(
           is CryptoResult.Success -> parsed.value
           is CryptoResult.Failure -> {
             derivedKeys.close()
-            return BackupResult.Failure(BackupError.CORRUPTED_OR_INVALID_BACKUP)
+            return BackupResult.Failure(parsed.reason.toBackupFileError())
           }
         }
       } finally {
@@ -1039,6 +1100,9 @@ class VaultBackupManager(
       MemoryWipe.zero(vmk)
     }
   }
+
+  private fun CryptoErrorReason.toBackupFileError(): BackupError =
+    if (this == CryptoErrorReason.NEWER_VERSION) BackupError.NEWER_VERSION else BackupError.CORRUPTED_OR_INVALID_BACKUP
 
   private fun verifyObjectDecryptsToEnd(
     opened: OpenedBackup,

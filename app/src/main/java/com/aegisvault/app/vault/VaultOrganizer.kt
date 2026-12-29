@@ -52,13 +52,12 @@ fun VaultRepository.deleteFromTrash(session: VaultSession, ids: Set<String>): Va
 fun VaultRepository.emptyTrash(session: VaultSession): VaultOperationResult<Int> =
   removePermanently(session) { it.isTrashed }
 
-/** Deletes items that have been in Trash for 30 days or more, by the phone's clock. */
-fun VaultRepository.purgeExpiredTrash(
-  session: VaultSession,
-  nowEpochMs: Long = System.currentTimeMillis(),
-): VaultOperationResult<Int> = removePermanently(session) {
-  it.isTrashed && nowEpochMs - it.trashedAtEpochMs >= VaultConstants.TRASH_RETENTION_MS
-}
+/**
+ * True when an item has been in Trash for 30 days, by the phone's clock. The clock can be wrong, so
+ * this is only used to suggest items. Nothing is ever deleted without the user confirming it.
+ */
+fun VaultItemMetadata.isTrashExpired(nowEpochMs: Long): Boolean =
+  isTrashed && nowEpochMs - trashedAtEpochMs >= VaultConstants.TRASH_RETENTION_MS
 
 fun VaultRepository.setFavourite(
   session: VaultSession,

@@ -67,7 +67,13 @@ class VaultHeader(
 
           val formatVersion = input.readInt()
           if (formatVersion != VaultConstants.FORMAT_VERSION) {
-            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+            return CryptoResult.Failure(
+              if (formatVersion in (VaultConstants.FORMAT_VERSION + 1)..99) {
+                CryptoErrorReason.NEWER_VERSION
+              } else {
+                CryptoErrorReason.MALFORMED_FORMAT
+              },
+            )
           }
 
           val vaultIdLen = input.readInt()

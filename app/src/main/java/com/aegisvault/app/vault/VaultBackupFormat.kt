@@ -63,7 +63,13 @@ class BackupHeader(
 
         val formatVersion = data.readInt()
         if (formatVersion != VaultConstants.FORMAT_VERSION) {
-          return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+          return CryptoResult.Failure(
+            if (formatVersion in (VaultConstants.FORMAT_VERSION + 1)..99) {
+              CryptoErrorReason.NEWER_VERSION
+            } else {
+              CryptoErrorReason.MALFORMED_FORMAT
+            },
+          )
         }
 
         val vaultIdLen = data.readInt()
@@ -208,7 +214,7 @@ class BackupManifest(
 
           val version = input.readInt()
           if (!VaultItemExtrasCodec.isKnownVersion(version)) {
-            return CryptoResult.Failure(CryptoErrorReason.MALFORMED_FORMAT)
+            return CryptoResult.Failure(VaultItemExtrasCodec.unknownVersionReason(version))
           }
 
           val createdAtEpochMs = input.readLong()
